@@ -9,6 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useFilters } from '../../context/FilterContext';
 import { apiClient, errorText } from '../../services/api';
 import { notify } from '../../services/dialog';
+import ZomatoAnswer, { ZomatoKind } from '../../components/ZomatoAnswer';
 import { Light, noOutline } from '../../constants/Colors';
 
 // The website's Complaints page (customer tickets) as an inbox: what needs an answer first, a few at a time.
@@ -32,6 +33,8 @@ function ComplaintCard({ c, canEdit }: { c: any; canEdit: boolean }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState(c.note || '');
+  const [answer, setAnswer] = useState<ZomatoKind | null>(null);
+  const onZomato = c.platform === 'zomato' && ['OPENED', 'FEEDBACK_SUBMITTED'].includes(c.platform_status);
   const save = useMutation({
     mutationFn: async (body: { status?: string; note?: string }) => (await apiClient.patch(`/complaints/${c.id}`, body)).data,
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['complaints'] }); qc.invalidateQueries({ queryKey: ['complaints-summary'] }); },
@@ -61,6 +64,15 @@ function ComplaintCard({ c, canEdit }: { c: any; canEdit: boolean }) {
           {kv('Customer', [c.customer_name, c.customer_context].filter(Boolean).join(' · '))}
           {kv('Platform', [c.platform_status, c.resolution].filter(Boolean).join(' · '))}
           {kv('Assigned to', c.assigned_to)}
+          {canEdit && onZomato ? (
+            <View style={s.zomatoRow}>
+              <Pressable style={s.zBtn} onPress={() => setAnswer('refund')}><Text style={s.zBtnT}>Give refund</Text></Pressable>
+              {c.platform_status === 'OPENED'
+                ? <Pressable style={s.zGhost} onPress={() => setAnswer('dismiss')}><Text style={s.zGhostT}>Dismiss</Text></Pressable>
+                : <Text style={s.tagMuted}>Dismissed on Zomato</Text>}
+            </View>
+          ) : null}
+          {answer ? <ZomatoAnswer c={c} kind={answer} onClose={() => setAnswer(null)} /> : null}
           {canEdit ? (
             <>
               <View style={s.statusRow}>
@@ -250,6 +262,11 @@ const s = StyleSheet.create({
   kv: { flexDirection: 'row', gap: 10, paddingVertical: 4 },
   k: { color: C.muted, fontSize: 12, width: 78 },
   v: { color: C.ink, fontSize: 13, flex: 1, lineHeight: 18 },
+  zomatoRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  zBtn: { backgroundColor: C.accent, borderRadius: 999, paddingVertical: 10, paddingHorizontal: 18 },
+  zBtnT: { color: '#fff', fontWeight: '800' },
+  zGhost: { borderWidth: 1, borderColor: C.line, backgroundColor: C.tile, borderRadius: 999, paddingVertical: 10, paddingHorizontal: 18 },
+  zGhostT: { color: C.ink, fontWeight: '800' },
   statusRow: { flexDirection: 'row', gap: 6, marginTop: 10 },
   sBtn: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.tile },
   sBtnT: { color: C.ink, fontSize: 12, fontWeight: '700' },
