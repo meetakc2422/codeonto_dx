@@ -268,6 +268,78 @@ def export(request, brand_id, outlet_id, platform):
     return resp
 
 
+@api_view(["GET"])
+def menu_download(request, brand_id, outlet_id, platform, res_id):
+    """One restaurant's menu as read, as an Excel file (or ?as=csv): every item with its category, prices, offer, veg, stock and photo link,
+    plus the restaurant's offers and a summary. Reads from the saved menu; nothing is fetched from the app."""
+    import csv
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    mk = _market(platform)
+    outlet = _outlet(request, brand_id, outlet_id)
+    r = MarketRestaurant.objects.filter(platform=mk.code, res_id=res_id).first()
+    if not r or not r.items:
+        return Response({"detail": "This restaurant's menu hasn't been read yet. Open it, or press Refresh, first."}, status=404)
+    head = ["Section", "Category", "Item", "Dish type", "Price (₹)", "Offer price (₹)", "Offer", "Lowest variant (₹)", "Highest variant (₹)", "Veg",
+            "In stock", "Photo", "Photo link", "Tags", "Repeat rate %", "Description"]
+    rows = [[i.get("section", ""), i.get("category", ""), i.get("name", ""), dishes.classify(i)["label"], i.get("price"), i.get("offer_price"), i.get("offer_text", ""),
+             i.get("min_price"), i.get("max_price"), "Veg" if i.get("veg") else "Non-veg", "Yes" if i.get("in_stock") else "No",
+             "Yes" if i.get("has_photo") else "No", i.get("image", ""), ", ".join(i.get("tags") or []),
+             round(i["reorder_score"] * 100) if i.get("reorder_score") is not None else None, i.get("desc", "")] for i in r.items]
+    stamp = timezone.localdate()
+    base = f"{mk.code}-menu-{_safe(r.name)}-{stamp:%Y-%m-%d}"
+    if request.query_params.get("as") == "csv":
+        resp = HttpResponse(content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = f'attachment; filename="{base}.csv"'
+        resp.write("\ufeff")  # so Excel reads the rupee sign and other characters correctly
+        w = csv.writer(resp)
+        w.writerow(head)
+        w.writerows(rows)
+        return resp
+
+    wb = Workbook()
+
+    def sheet(title, header, data, widths=None, first=False):
+        ws = wb.active if first else wb.create_sheet()
+        ws.title = title
+        ws.append(header)
+        for row in data:
+            ws.append(row)
+        for cell in ws[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="0B1229")
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+        ws.freeze_panes = "A2"
+        if ws.max_row > 1:
+            ws.auto_filter.ref = ws.dimensions
+        for n, col in enumerate(ws.columns, 1):
+            ws.column_dimensions[get_column_letter(n)].width = min(max(max(len(str(c.value or "")) for c in col) + 2, 10), (widths or {}).get(n, 40))
+
+    sheet("Menu", head, rows, {16: 60}, first=True)
+    try:
+        ins = _insights(r)
+    except Exception:  # noqa: BLE001  the summary's averages are a courtesy: never lose the menu itself because of them
+        ins = {}
+    info = r.info or {}
+    read = r.menu_refreshed_at.astimezone(IST).strftime("%d %b %Y %H:%M") if r.menu_refreshed_at else ""
+    sheet("Summary", ["", ""], [
+        ["Restaurant", r.name], ["App", mk.name], ["Rating", r.rating], ["Ratings", r.votes], ["Cost", info.get("cost_text") or info.get("cost_for_two", "")],
+        ["Cuisines", ", ".join(info.get("cuisines") or [])], ["Address", info.get("address", "")], ["Items", len(r.items)],
+        ["Average price (₹)", ins.get("avg_price")], ["Out of stock now", len(ins.get("out_of_stock") or [])], ["Menu read", read],
+        ["Compared from", outlet.display_name], ["Downloaded", f"{stamp:%d %b %Y}"]], {2: 70})
+    offers = r.offers or []
+    sheet("Offers", ["Offer", "Code"], [[o.get("text", "") if isinstance(o, dict) else str(o), o.get("code", "") if isinstance(o, dict) else ""] for o in offers] or [["No offers running when the menu was read", ""]], {1: 70})
+    wb.properties.title, wb.properties.creator = f"{r.name} menu ({mk.name})", "SocialSpork"
+    buf = BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="{base}.xlsx"'
+    return resp
+
+
 def _safe(name: str) -> str:
     return re.sub(r"[^\w\- ]+", "", name or "").strip()[:80] or "item"
 

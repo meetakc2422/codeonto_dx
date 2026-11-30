@@ -4820,6 +4820,7 @@ async function showMarketRestaurant(outletId, resId, track, refresh = false, tar
       <span class="btn-row"><small class="muted">menu read ${r.menu_refreshed_at ? timeAgo(r.menu_refreshed_at) : ""}</small>
         <button class="btn light" id="zRefresh">Refresh</button>
         ${r.is_us ? "" : `<a class="btn light" href="${API}${zBase(outletId)}/export?res_ids=${encodeURIComponent(r.res_id)}" download>${r.has_us ? "Export vs us" : "Export"}</a>`}
+        ${(r.items || []).length ? `<a class="btn light" href="${API}${zBase(outletId)}/restaurants/${encodeURIComponent(r.res_id)}/menu-export" download title="Every item with its prices, offer, veg, stock and photo link, as an Excel file">Download menu</a>` : ""}
         ${(r.items || []).some((i) => i.image) ? `<a class="btn light" href="${API}${zBase(outletId)}/restaurants/${encodeURIComponent(r.res_id)}/images" download>Download photos</a>` : ""}
         ${r.is_us || r.tracked ? "" : '<button class="btn blue" id="zTrackThis">Compare</button>'}</span></div>
     <div class="ov-tiles">
