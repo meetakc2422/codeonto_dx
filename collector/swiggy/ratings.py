@@ -33,25 +33,57 @@ def _headers(token: str) -> dict:
             "content-type": "application/json", "user-agent": "okhttp/4.12.0"}
 
 
-def fetch(token: str, ids: list[str]) -> list[dict]:
-    """[{res_id, rating, count, week_rating, week_count}] for these outlets."""
+class RefusedOutlets(RuntimeError):
+    """Swiggy refused the request because of an outlet id in it (not a number, not this login's): the whole request fails."""
+
+
+MAX_REFUSED = 10  # more refused ids than this in one login means a login problem, not a few bad outlets: stop splitting
+
+
+def _query(token: str, ids: list[str]) -> list[dict]:
+    resp = requests.post(URL, headers=_headers(token), json={"query": QUERY % ",".join(ids), "variables": {}}, timeout=cfg.http_timeout())
+    if resp.status_code in (401, 403):
+        raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
+    resp.raise_for_status()
+    body = resp.json()
+    if body.get("errors"):
+        text = str(body["errors"])
+        if "Invalid Outlet" in text or "Unauthori" in text or "ParseInt" in text:
+            raise RefusedOutlets(f"Swiggy ratings query failed: {text[:200]}")
+        raise RuntimeError(f"Swiggy ratings query failed: {text[:200]}")
+    rr = (body.get("data") or {}).get("restaurantRatings") or {}
+    out = []
+    for r in rr.get("ratings") or []:
+        out.append({"res_id": str(r["restaurantId"]), "rating": r.get("globalRating"), "count": r.get("globalRatingCount"),
+                    "week_rating": r.get("rating"), "week_count": r.get("ratingCount")})
+    for r in rr.get("missingRatings") or []:  # no ratings this week, overall rating still known
+        out.append({"res_id": str(r["restaurantId"]), "rating": r.get("globalRating"), "count": r.get("globalRatingCount"),
+                    "week_rating": None, "week_count": 0})
+    return out
+
+
+def _isolate(token: str, ids: list[str], refused: list[str]) -> list[dict]:
+    """One bad id makes Swiggy refuse a whole batch. Ask again with half each until the refused ids are alone, keep the rest."""
+    try:
+        return _query(token, ids)
+    except RefusedOutlets:
+        if len(ids) == 1:
+            refused.append(ids[0])
+            return []
+        if len(refused) > MAX_REFUSED:
+            raise
+        mid = len(ids) // 2
+        return _isolate(token, ids[:mid], refused) + _isolate(token, ids[mid:], refused)
+
+
+def fetch(token: str, ids: list[str], refused: list[str] | None = None) -> list[dict]:
+    """[{res_id, rating, count, week_rating, week_count}] for these outlets. Ids Swiggy refuses are left out and added to `refused`."""
+    refused = refused if refused is not None else []
     out = []
     for i in range(0, len(ids), BATCH):
-        resp = requests.post(URL, headers=_headers(token), json={"query": QUERY % ",".join(ids[i:i + BATCH]), "variables": {}},
-                             timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
-        resp.raise_for_status()
-        body = resp.json()
-        if body.get("errors"):
-            raise RuntimeError(f"Swiggy ratings query failed: {str(body['errors'])[:200]}")
-        rr = (body.get("data") or {}).get("restaurantRatings") or {}
-        for r in rr.get("ratings") or []:
-            out.append({"res_id": str(r["restaurantId"]), "rating": r.get("globalRating"), "count": r.get("globalRatingCount"),
-                        "week_rating": r.get("rating"), "week_count": r.get("ratingCount")})
-        for r in rr.get("missingRatings") or []:  # no ratings this week, overall rating still known
-            out.append({"res_id": str(r["restaurantId"]), "rating": r.get("globalRating"), "count": r.get("globalRatingCount"),
-                        "week_rating": None, "week_count": 0})
+        out += _isolate(token, ids[i:i + BATCH], refused)
+    if refused:
+        log.warning("swiggy ratings: Swiggy refused %s outlet id(s) for this login, so they were left out: %s", len(refused), ", ".join(refused[:10]))
     return out
 
 
