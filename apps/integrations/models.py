@@ -32,9 +32,10 @@ class PlatformSession(models.Model):
 
     kind:  merchant      the merchant dashboard login a collector account uses (cookies; Swiggy also access_token)
            merchant_app  the merchant mobile app's headers for that account (Zomato ratings screen)
-           customer_app  the customer app's headers for competitor search (one per platform, no account)"""
+           customer_app  the customer app's headers for competitor search (one per platform, no account)
+           district_app  the District consumer app login the dining collector uses (Zomato only, no account)"""
 
-    KINDS = [("merchant", "Merchant dashboard"), ("merchant_app", "Merchant app"), ("customer_app", "Customer app")]
+    KINDS = [("merchant", "Merchant dashboard"), ("merchant_app", "Merchant app"), ("customer_app", "Customer app"), ("district_app", "District app (dining)")]
 
     platform = models.CharField(max_length=20)
     account = models.ForeignKey("outlets.PlatformAccount", on_delete=models.CASCADE, null=True, blank=True, related_name="sessions")

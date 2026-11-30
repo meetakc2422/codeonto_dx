@@ -32,7 +32,9 @@ def platform_sessions(request):
         if platform not in PLATFORMS or kind not in dict(PlatformSession.KINDS):
             return Response({"detail": "Unknown platform or kind"}, status=400)
         account = None
-        if kind != "customer_app":
+        if kind == "district_app" and platform != "zomato":
+            return Response({"detail": "The District app is Zomato's"}, status=400)
+        if kind not in ("customer_app", "district_app"):
             account = PlatformAccount.objects.filter(pk=request.data.get("account_id"), platform_id=platform).first()
             if not account:
                 return Response({"detail": "Pick the account this session belongs to"}, status=400)
@@ -68,7 +70,9 @@ def platform_sessions(request):
     from pathlib import Path
     customer = [{"platform": p, "session": _row(stored.get((p, None, "customer_app"))),
                  "file": Path(getattr(settings, f"{p.upper()}_APP_SESSION_FILE", "")).exists()} for p in PLATFORMS]
-    return Response({"accounts": accounts, "customer_app": customer})
+    district = {"session": _row(stored.get(("zomato", None, "district_app"))),
+                "file": (Path(settings.BASE_DIR) / "collector" / "sessions" / "zomato_district_app.json").exists()}
+    return Response({"accounts": accounts, "customer_app": customer, "district_app": district})
 
 
 def _outlet_counts() -> dict:

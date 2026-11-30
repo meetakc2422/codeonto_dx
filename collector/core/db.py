@@ -81,6 +81,21 @@ def load_session(account: dict, kind: str) -> dict | None:
         raise ConfigError(f"Account {account['label']}: saved session cannot be decrypted; GOOGLE_TOKEN_KEY differs from the dashboard's")
 
 
+def load_platform_session(platform: str, kind: str) -> dict | None:
+    """A session not tied to any account (e.g. the District app login), saved by the Sessions page."""
+    from cryptography.fernet import InvalidToken
+
+    with transaction() as cur:
+        cur.execute("SELECT data_enc FROM platform_sessions WHERE platform = %s AND kind = %s AND account_id IS NULL", (platform, kind))
+        row = cur.fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(_fernet().decrypt(row["data_enc"].encode()).decode())
+    except InvalidToken:
+        raise ConfigError(f"Saved {platform} {kind} session cannot be decrypted; GOOGLE_TOKEN_KEY differs from the dashboard's")
+
+
 def store_session(account: dict, platform: str, kind: str, data: dict) -> None:
     """Save (encrypted) an account's session to platform_sessions; the site and every collector read it from there."""
     import platform as _host

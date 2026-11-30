@@ -2720,6 +2720,7 @@ const SESSION_KINDS = {
   merchant_app: { zomato: "Paste the merchant app's “Restaurant ratings” request copied as cURL (x-zomato-access-token)." },
   customer_app: { zomato: "Paste any request the Zomato customer app made to api.zomato.com, copied as cURL.",
                   swiggy: "Paste any request the Swiggy customer app made, copied as cURL." },
+  district_app: { zomato: "Paste any request the District app made to api.edition.in (table booking, offers or slots), copied as cURL. It carries x-access-token." },
 };
 
 // the automatic "log in again" button: queued here, run by the collector worker on the Windows server
@@ -2831,7 +2832,11 @@ async function renderSessions(page) {
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Competitor search (customer app)</h3></div>
       <table class="ov-table"><tbody>${d.customer_app.map((c) => `<tr><td><b>${c.platform === "swiggy" ? "Swiggy" : "Zomato"}</b></td>
         <td>${c.session ? when(c.session) : c.file ? '<span class="muted">server file only</span>' : '<span class="muted">not set</span>'}</td>
-        <td>${btn(c.platform, "customer_app", "", `${c.platform} customer app`)}</td></tr>`).join("")}</tbody></table></div>`;
+        <td>${btn(c.platform, "customer_app", "", `${c.platform} customer app`)}</td></tr>`).join("")}</tbody></table></div>
+    <div class="card" style="margin-top:14px"><div class="card-head"><h3>Dining offers and slots (District app)</h3></div>
+      <table class="ov-table"><tbody><tr><td><b>Zomato · District</b><div class="sess-note">customer login used by the dining collector</div></td>
+        <td>${d.district_app.session ? when(d.district_app.session) : d.district_app.file ? '<span class="muted">server file only</span>' : '<span class="muted">not set</span>'}</td>
+        <td>${btn("zomato", "district_app", "", "Zomato District app")}</td></tr></tbody></table></div>`;
   page.querySelectorAll("[data-login]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;
     b.textContent = "⏳ Queuing…";

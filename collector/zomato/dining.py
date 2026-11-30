@@ -33,9 +33,13 @@ KEEP_DAYS = cfg.integer("DINING_KEEP_DAYS", 30)  # readings older than this are 
 
 
 def _session() -> dict:
+    """The District login pasted on the dashboard's Sessions page (database), else the file on this machine."""
+    saved = db.load_platform_session("zomato", "district_app")
+    if saved and saved.get("headers"):
+        return saved["headers"]
     path = session_path("zomato_district", "app")
     if not path.exists():
-        raise ConfigError(f"No District app login. Save the customer app's headers in {path} as {{\"headers\": {{...}}}}")
+        raise ConfigError(f"No District app login. Paste it on the dashboard's Sessions page, or save the customer app's headers in {path} as {{\"headers\": {{...}}}}")
     return json.loads(path.read_text(encoding="utf-8-sig"))["headers"]  # utf-8-sig: PowerShell writes a byte-order mark
 
 
@@ -122,7 +126,7 @@ def _post(headers: dict, path: str, **kw):
     time.sleep(random.uniform(*PACE_SEC))
     resp = requests.post(f"{BASE}/{path}", headers=headers, timeout=cfg.http_timeout(), **kw)
     if resp.status_code in (401, 403):
-        raise PermissionError("The District app login was refused; save a fresh customer login in sessions/zomato_district.json")
+        raise PermissionError("The District app login was refused; paste a fresh customer login on the dashboard's Sessions page (District app)")
     resp.raise_for_status()
     return resp
 

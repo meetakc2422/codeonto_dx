@@ -57,6 +57,11 @@ def parse(platform: str, kind: str, text: str, previous: dict | None = None) -> 
             raise ValueError(f"That JSON doesn't parse: {e}") from e
         if kind == "merchant" and platform == "swiggy" and isinstance(data, dict) and not data.get("access_token"):
             raise ValueError("A Swiggy session needs access_token.")
+        if kind == "district_app":
+            hdrs = data.get("headers", data) if isinstance(data, dict) else None
+            if not isinstance(hdrs, dict) or "x-access-token" not in {k.lower() for k in hdrs}:
+                raise ValueError("A District session needs x-access-token in its headers.")
+            return {"headers": {k.lower(): v for k, v in hdrs.items()}}
         return data if isinstance(data, dict) else {"cookies": data}  # a cookie list -> {"cookies": [...]}
     if "curl" not in text.lower():
         raise ValueError("Paste the whole request copied as cURL, or the session JSON.")
@@ -72,6 +77,10 @@ def parse(platform: str, kind: str, text: str, previous: dict | None = None) -> 
             raise ValueError("No access_token header in that cURL: copy a request from the logged-in Swiggy partner app or dashboard.")
         return {"cookies": _cookie_dict(h.get("cookie", "")), "access_token": token, "outlets": (previous or {}).get("outlets", [])}
     headers = {k: v for k, v in h.items() if k not in PER_REQUEST}
+    if kind == "district_app":
+        if "x-access-token" not in headers:
+            raise ValueError("No x-access-token in that cURL: copy a request the District app made to api.edition.in.")
+        return {"headers": headers}
     if platform == "zomato" and "x-zomato-access-token" not in headers:
         raise ValueError("No x-zomato-access-token in that cURL: copy a request the Zomato app made to api.zomato.com.")
     out = {"headers": headers}
