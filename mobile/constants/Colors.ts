@@ -54,3 +54,9 @@ export const Theme = {
   good: '#16A34A', warn: '#D97706', bad: '#DC2626',
   goodSoft: '#D7F7E3', warnSoft: '#FDEBC8', badSoft: '#F9D4D4',
 };
+
+/** The light look used by the rebuilt screens (Insights, Reviews): off-white page, white tiles, the dashboard blue as the one accent. */
+export const Light = {
+  page: '#F3F5F9', tile: '#FFFFFF', tile2: '#EEF1F6', line: 'rgba(11,18,41,0.08)', track: 'rgba(11,18,41,0.08)',
+  ink: '#0B1229', muted: '#6B7280', accent: '#408FCA', good: '#16A34A', warn: '#D97706', bad: '#DC2626',
+};

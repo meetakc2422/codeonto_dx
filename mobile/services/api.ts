@@ -1,9 +1,12 @@
 import axios from 'axios';
+import { Platform } from 'react-native';
 import { storage } from './storage';
 
 // The Compass dashboard API (the same one the website uses). Set EXPO_PUBLIC_API_URL to point at another server,
 // e.g. http://192.168.1.x:8000/api for a Django server on your Mac while developing.
-export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://compass.codeonto.com/api';
+// In the browser preview on localhost the dev server forwards /api to the backend (see metro.config.js), to avoid CORS.
+const isLocalWeb = __DEV__ && Platform.OS === 'web' && typeof window !== 'undefined' && window.location.hostname === 'localhost';
+export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || (isLocalWeb ? '/api' : 'https://app.socialspork.com/api');
 
 const TOKEN_KEY = 'co_token';
 const USER_KEY = 'co_user';

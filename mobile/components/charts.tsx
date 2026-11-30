@@ -20,23 +20,37 @@ export function Sparkline({ values, color, width = 300, height = 70 }: { values:
   );
 }
 
-/** A ring split into coloured parts with a number in the middle. */
-export function Donut({ parts, center, size = 130 }: { parts: { value: number; color: string }[]; center: string; size?: number }) {
+/** A ring split into coloured parts with a number in the middle. Give parts an `id` and an `onPick` to make the slices tappable; `selectedId` pops one out and fades the rest. */
+export function Donut({ parts, center, size = 130, track = '#EEF0F2', textColor = Theme.ink, onPick, selectedId }: { parts: { value: number; color: string; id?: string }[]; center: string; size?: number; track?: string; textColor?: string; onPick?: (id: string) => void; selectedId?: string }) {
   const total = parts.reduce((t, p) => t + p.value, 0);
-  const r = size / 2 - 14, c = 2 * Math.PI * r;
-  let offset = 0;
+  const cx = size / 2, rMid = size / 2 - 14, half = 11;
+  const pt = (r: number, a: number) => [cx + r * Math.cos(a), cx + r * Math.sin(a)];
+  const live = parts.filter((p) => p.value > 0);
+  let a0 = -Math.PI / 2;
+  const hasSel = !!selectedId && live.some((p) => p.id === selectedId);
   return (
     <Svg width={size} height={size}>
-      <G rotation={-90} origin={`${size / 2}, ${size / 2}`}>
-        <Circle cx={size / 2} cy={size / 2} r={r} stroke="#EEF0F2" strokeWidth={22} fill="none" />
-        {total > 0 ? parts.filter((p) => p.value > 0).map((p, i) => {
-          const len = (p.value / total) * c;
-          const el = <Circle key={i} cx={size / 2} cy={size / 2} r={r} stroke={p.color} strokeWidth={22} fill="none" strokeDasharray={`${len} ${c - len}`} strokeDashoffset={-offset} />;
-          offset += len;
-          return el;
-        }) : null}
-      </G>
-      <SvgText x={size / 2} y={size / 2 + 6} fontSize={18} fontWeight="700" fill={Theme.ink} textAnchor="middle">{center}</SvgText>
+      <Circle cx={cx} cy={cx} r={rMid} stroke={track} strokeWidth={half * 2} fill="none" />
+      {total > 0 ? live.map((p, i) => {
+        const sweep = (p.value / total) * 2 * Math.PI;
+        const isSel = p.id != null && p.id === selectedId;
+        const fade = hasSel && !isSel ? 0.3 : 1;
+        const grow = isSel ? 3 : 0;
+        const press = onPick && p.id != null ? () => onPick(p.id!) : undefined;
+        let el;
+        if (live.length === 1) {
+          el = <Circle key={i} cx={cx} cy={cx} r={rMid} stroke={p.color} strokeWidth={half * 2 + grow * 2} fill="none" opacity={fade} onPress={press} />;
+        } else {
+          const a1 = a0 + sweep, big = sweep > Math.PI ? 1 : 0;
+          const [ox0, oy0] = pt(rMid + half + grow, a0), [ox1, oy1] = pt(rMid + half + grow, a1);
+          const [ix1, iy1] = pt(rMid - half - grow, a1), [ix0, iy0] = pt(rMid - half - grow, a0);
+          const d = `M ${ox0} ${oy0} A ${rMid + half + grow} ${rMid + half + grow} 0 ${big} 1 ${ox1} ${oy1} L ${ix1} ${iy1} A ${rMid - half - grow} ${rMid - half - grow} 0 ${big} 0 ${ix0} ${iy0} Z`;
+          el = <Path key={i} d={d} fill={p.color} opacity={fade} stroke="#171B26" strokeWidth={1} onPress={press} />;
+        }
+        a0 += sweep;
+        return el;
+      }) : null}
+      <SvgText x={cx} y={cx + 6} fontSize={18} fontWeight="700" fill={textColor} textAnchor="middle" pointerEvents="none">{center}</SvgText>
     </Svg>
   );
 }
@@ -58,6 +72,21 @@ export function Bars({ items, height = 120 }: { items: { label: string; value: n
           </G>
         );
       })}
+    </Svg>
+  );
+}
+
+/** A progress ring (0–100) with the number in the middle. */
+export function Ring({ pct, size = 84, color, track, text }: { pct: number | null; size?: number; color: string; track: string; text: string }) {
+  const r = size / 2 - 7, c = 2 * Math.PI * r;
+  const len = Math.max(0, Math.min(100, pct ?? 0)) / 100 * c;
+  return (
+    <Svg width={size} height={size}>
+      <G rotation={-90} origin={`${size / 2}, ${size / 2}`}>
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={track} strokeWidth={9} fill="none" />
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={color} strokeWidth={9} fill="none" strokeLinecap="round" strokeDasharray={`${len} ${c - len}`} />
+      </G>
+      <SvgText x={size / 2} y={size / 2 + 6} fontSize={17} fontWeight="800" fill={color} textAnchor="middle">{text}</SvgText>
     </Svg>
   );
 }

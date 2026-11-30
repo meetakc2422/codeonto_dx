@@ -26,7 +26,7 @@ function Sheet({ title, options, value, onPick, onClose }: { title: string; opti
 }
 
 /** Page title with the account circle, then three chips: brand, period, and Filters (platform). Every tab shares it. */
-export default function FilterBar({ title }: { title: string }) {
+export default function FilterBar({ title, dark }: { title: string; dark?: boolean }) {
   const { brands, brand, setBrandId, days, setDays, platform, setPlatform } = useFilters();
   const { user, logout } = useAuth();
   const [open, setOpen] = useState<'' | 'brand' | 'period' | 'filters' | 'me'>('');
@@ -36,19 +36,19 @@ export default function FilterBar({ title }: { title: string }) {
   return (
     <View style={s.wrap}>
       <View style={s.titleRow}>
-        <Text style={s.title}>{title}</Text>
+        <Text style={[s.title, dark && { color: Theme.ink }]}>{title}</Text>
         <Pressable style={s.avatar} onPress={() => setOpen('me')}><Text style={s.avatarText}>{initial}</Text></Pressable>
       </View>
       <View style={s.chips}>
-        <Pressable style={s.chip} onPress={() => brands.length > 1 && setOpen('brand')}>
+        <Pressable style={[s.chip, dark && s.chipLine]} onPress={() => brands.length > 1 && setOpen('brand')}>
           <Text style={s.chipText} numberOfLines={1}>{brand ? brand.name : 'Loading…'}</Text>
           {brands.length > 1 ? <ChevronDown size={14} color={Theme.ink} /> : null}
         </Pressable>
-        <Pressable style={s.chip} onPress={() => setOpen('period')}>
+        <Pressable style={[s.chip, dark && s.chipLine]} onPress={() => setOpen('period')}>
           <Text style={s.chipText}>{periodLabel}</Text>
           <ChevronDown size={14} color={Theme.ink} />
         </Pressable>
-        <Pressable style={[s.chip, { backgroundColor: platform ? Theme.accentSoft : '#E8F2FA' }]} onPress={() => setOpen('filters')}>
+        <Pressable style={[s.chip, { backgroundColor: platform ? Theme.accentSoft : '#E8F2FA' }, dark && s.chipLine]} onPress={() => setOpen('filters')}>
           <Text style={s.chipText}>{platform ? (platform === 'zomato' ? 'Zomato' : 'Swiggy') : 'Filters'}</Text>
           <SlidersHorizontal size={14} color={Theme.ink} />
         </Pressable>
@@ -70,6 +70,7 @@ const s = StyleSheet.create({
   avatarText: { color: Theme.white, fontWeight: '800' },
   chips: { flexDirection: 'row', gap: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Theme.white, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, maxWidth: '45%' },
+  chipLine: { borderWidth: 1, borderColor: 'rgba(11,18,41,0.1)' },
   chipText: { color: Theme.ink, fontWeight: '700', fontSize: 13, textTransform: 'capitalize', flexShrink: 1 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: Theme.paper, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: 36, maxHeight: '75%' },
