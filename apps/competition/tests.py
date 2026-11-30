@@ -373,3 +373,24 @@ class DishMatchingIceCream(SimpleTestCase):
     def test_the_same_flavour_still_matches(self):
         from .market_export import _match
         self.assertEqual(_match({"name": "Anjeer Ice Cream", "veg": True}, [{"name": "Anjeer Ice Cream (100 ml)", "veg": True}])[0]["name"], "Anjeer Ice Cream (100 ml)")
+
+
+class OpenRestaurantRequest(SimpleTestCase):
+    """The pieces of the app's 'tap a restaurant in search' request, built the way the app builds them."""
+
+    def test_the_boost_field_matches_what_the_app_sent(self):
+        from apps.competition.management.commands.inspect_zomato_similar import b64
+        sent = b64({"boost_chain_ids": [20288973], "interstitial_res_name": "Frozen Fun - Gelato Ice Cream".replace(" ", "+"), "serviceability_reason_code": 2})
+        self.assertEqual(sent, "eyJib29zdF9jaGFpbl9pZHMiOlsyMDI4ODk3M10sImludGVyc3RpdGlhbF9yZXNfbmFtZSI6IkZyb3plbitGdW4rLStHZWxhdG8rSWNlK0NyZWFtIiwic2VydmljZWFiaWxpdHlfcmVhc29uX2NvZGUiOjJ9")
+
+    def test_the_delivery_filter_matches_what_the_app_sent(self):
+        import json
+        from apps.competition.management.commands.inspect_zomato_similar import b64
+        self.assertEqual(b64([json.dumps({"context": "delivery"}, separators=(",", ":"))]), "WyJ7XCJjb250ZXh0XCI6XCJkZWxpdmVyeVwifSJd")
+
+    def test_the_chain_id_comes_from_the_recent_search_hook(self):
+        from apps.competition.management.commands.inspect_zomato_similar import chain_of
+        card = {"secondary_click_actions": [{"type": "api_call_on_tap", "api_call_on_tap": {
+            "url": "gateway/search/v1/recent_search", "postback_params": '{"city_id":"1","context":"delivery","entity_id":"122","entity_type":"chain","name":"Lazeez Affaire Since 1999"}'}}]}
+        self.assertEqual(chain_of(card), "122")
+        self.assertIsNone(chain_of({"secondary_click_actions": []}))

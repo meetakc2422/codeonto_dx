@@ -45,8 +45,8 @@ class Command(BaseCommand):
         results = r.get("results") or []
         self.stdout.write(f"{len(results)} suggestions")
         for i, item in enumerate(results if all else results[:5], 1):
-            kind = item.get("type", "")
-            card = item.get(kind) or {}
+            kind = item.get("type", "") or (item.get("layout_config") or {}).get("snippet_type", "")
+            card = item.get(item.get("type", "")) or {}
             self.stdout.write(f"\n== suggestion {i}: {zomato._text(card.get('name'))!r}  ({kind})")
             for k, v in plain({k: v for k, v in item.items() if k not in (kind, "tracking_data")}).items():
                 self.stdout.write(f"  [item] {k} = {v!r}")
@@ -54,3 +54,8 @@ class Command(BaseCommand):
                 self.stdout.write(f"  [card] {k} = {v!r}")
             for t in zomato._tracking(card):
                 self.stdout.write("  tracking: " + json.dumps(plain(t), ensure_ascii=False)[:1200])
+            # a strip of recommended chains: every item, with its Ad tag (the plain fields above show only the first)
+            strip = item.get("image_text_snippet_type_30") or {}
+            for n, it in enumerate(strip.get("items") or [], 1):
+                tag = ((it.get("tag") or {}).get("title") or {}).get("text") or ""
+                self.stdout.write(f"  strip item {n}: {zomato._text(it.get('title'))!r}  tag={tag!r}  " + json.dumps(plain({k: v for k, v in (it.get("click_action") or {}).items()}), ensure_ascii=False)[:500])
