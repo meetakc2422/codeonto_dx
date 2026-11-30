@@ -2,10 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { AlertTriangle, ChevronRight, CircleCheck, PowerOff } from 'lucide-react-native';
+import { ChevronRight, MessageSquareText, Ticket } from 'lucide-react-native';
 import Screen from '../../components/Screen';
-import { DayBars, Ring } from '../../components/charts';
+import { DayBars } from '../../components/charts';
 import { ErrorBox, Pill, inr, rupeesShort } from '../../components/ui';
+import { DowntimeSection, NowSection, StockSection } from '../../components/operations';
 import { CountUp, Reveal, SkeletonCards } from '../../components/motion';
 import { useFilters } from '../../context/FilterContext';
 import { useOutletFilter } from '../../components/OutletFilter';
@@ -33,10 +34,11 @@ function Change({ now, before, color }: { now: number; before: number; color?: s
   return <Text style={[s.change, { color: color || (p >= 0 ? C.up : C.down) }]}>{p >= 0 ? '▲' : '▼'} {Math.abs(p)}%</Text>;
 }
 
-/** Insights as colour-block tiles: what needs attention, the latest day with its trend, uptime, best weekday, last week and this month. */
+/** Insights, operations first: what is offline or out of stock right now, downtime and stock-outs in the period, what waits for an
+ *  answer, and sales after that. */
 export default function Insights() {
   const { brand, params: shared } = useFilters();
-  const { params: outletParams, dropdowns, active: narrowed, key: outletKey } = useOutletFilter(brand?.id, shared.platform);
+  const { params: outletParams, dropdowns, key: outletKey } = useOutletFilter(brand?.id, shared.platform);
   const params = { ...shared, ...outletParams };  // everything on this page narrows to the picked city, subzone or res id
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -52,6 +54,7 @@ export default function Insights() {
   });
   const uptime = useQuery({ queryKey: ['uptime', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/uptime/summary`, { params })).data });
   const stock = useQuery({ queryKey: ['so-summary', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/stock-outs/summary`, { params })).data });
+  const complaints = useQuery({ queryKey: ['complaints-summary', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/complaints/summary`, { params })).data });
   const reviews = useQuery({ queryKey: ['reviews-summary', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/reviews/summary`, { params })).data });
   // the same number for each platform over the chosen period, for the Zomato / Swiggy split (only when no single platform is picked)
   const platTotal = (p: string) => useQuery<number>({
@@ -61,6 +64,7 @@ export default function Insights() {
   });
   const zomato = platTotal('zomato'), swiggy = platTotal('swiggy');
   const [pickedDay, setPickedDay] = useState('');
+  const [moreSales, setMoreSales] = useState(false);
 
   const cards = useMemo(() => {
     const pts = (q.data || []).filter((p) => p.value != null);
@@ -73,61 +77,63 @@ export default function Insights() {
     return { daily, prevDaily, weekly, monthly, byDay };
   }, [q.data]);
 
-  const stockOut = stock.data ? stock.data.active - stock.data.long_off : 0;
-  const offline = uptime.data?.offline_now || 0;
   const found = cards ? cards.daily.findIndex((p) => p.date === pickedDay) : -1;
   const sel = cards ? (found >= 0 ? found : cards.daily.length - 1) : 0;
   const day = cards ? cards.daily[sel] : null;
   const dayBefore = cards && sel > 0 ? cards.daily[sel - 1] : null;
   const pending = reviews.data?.pending || 0;
-  const things = (stockOut > 0 ? 1 : 0) + (offline > 0 ? 1 : 0) + (pending > 0 ? 1 : 0);
   const zv = zomato.data ?? 0, sv = swiggy.data ?? 0, split = zv + sv;
-  const todayIso = iso(new Date()), yIso = (() => { const x = new Date(); x.setDate(x.getDate() - 1); return iso(x); })();
-  const dayWord = (d: string) => (d === yIso ? 'yesterday' : d === todayIso ? 'today' : `on ${new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`);
   const dChange = day && dayBefore ? pct(day.value, dayBefore.value) : null;
   const bestIdx = cards ? cards.byDay.indexOf(Math.max(...cards.byDay)) : 0;
   const tile = (key: typeof open) => () => setOpen(open === key ? '' : key);
   const lastWeek = cards && cards.weekly.length >= 3 ? last(cards.weekly, 2)[1] : null;
   const weekBefore = cards && cards.weekly.length >= 3 ? last(cards.weekly, 3)[1] : 0;
 
+  const openComplaints = complaints.data?.open || 0, expiring = complaints.data?.expiring || 0;
+  const refetch = () => { q.refetch(); uptime.refetch(); stock.refetch(); reviews.refetch(); complaints.refetch(); zomato.refetch(); swiggy.refetch(); };
+
   return (
-    <Screen title="Insights" light onRefresh={() => { q.refetch(); uptime.refetch(); stock.refetch(); reviews.refetch(); zomato.refetch(); swiggy.refetch(); }} refreshing={q.isRefetching}>
+    <Screen title="Insights" light onRefresh={refetch} refreshing={uptime.isRefetching || stock.isRefetching}>
       {dropdowns ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>{dropdowns}</View> : null}
-      {cards && last(cards.daily) ? (
-        <Text style={s.brief}>
-          <Text style={s.briefB}>{m.fmt(last(cards.daily).value)}{metric === 'orders' ? ' orders' : ''}</Text> {dayWord(last(cards.daily).date)}
-          {pct(last(cards.daily).value, last(cards.daily, 2).value) == null ? '' : `, ${pct(last(cards.daily).value, last(cards.daily, 2).value)! >= 0 ? 'up' : 'down'} ${Math.abs(pct(last(cards.daily).value, last(cards.daily, 2).value)!)}% on the day before`}.
-          {' '}{things ? `${things} thing${things === 1 ? '' : 's'} need${things === 1 ? 's' : ''} attention.` : 'Nothing needs attention.'}
-        </Text>
+
+      <NowSection uptime={uptime} stock={stock} platform={params.platform} />
+      <DowntimeSection uptime={uptime} platform={params.platform} />
+      <StockSection stock={stock} />
+
+      {pending > 0 || openComplaints > 0 ? (
+        <>
+          <Text style={s.section}>Waiting for you</Text>
+          {openComplaints > 0 ? <Strip icon={<Ticket size={16} color={C.red} />} text={`${inr.format(openComplaints)} open complaint${openComplaints === 1 ? '' : 's'}${expiring ? ` · ${inr.format(expiring)} closing soon` : ''}`} onPress={() => router.navigate('/complaints' as any)} /> : null}
+          {pending > 0 ? <Strip icon={<MessageSquareText size={16} color={C.warn} />} text={`${inr.format(pending)} review${pending === 1 ? '' : 's'} waiting for a reply`} onPress={() => router.navigate('/reviews' as any)} /> : null}
+        </>
       ) : null}
-      <View style={{ flexDirection: 'row', marginBottom: 12 }}>
+
+      <Text style={s.section}>Sales</Text>
+      <View style={{ flexDirection: 'row', marginBottom: 4 }}>
         {(Object.keys(METRICS) as (keyof typeof METRICS)[]).map((k) => <Pill key={k} tone={metric === k ? 'blue' : 'grey'} text={METRICS[k].label} active={metric === k} onPress={() => setMetric(k)} />)}
       </View>
-
-      <Text style={s.kicker}>Needs attention</Text>
-      {stockOut > 0 ? <Strip icon={<AlertTriangle size={16} color={C.red} />} text={`${inr.format(stockOut)} item${stockOut === 1 ? '' : 's'} out of stock`} onPress={() => router.navigate('/stockouts' as any)} /> : null}
-      {offline > 0 ? <Strip icon={<PowerOff size={16} color={C.red} />} text={`${offline} outlet${offline === 1 ? '' : 's'} offline right now`} onPress={() => router.navigate('/uptime' as any)} /> : null}
-      {pending > 0 ? <Strip icon={<AlertTriangle size={16} color={C.warn} />} text={`${inr.format(pending)} review${pending === 1 ? '' : 's'} waiting for a reply`} onPress={() => router.navigate('/reviews' as any)} /> : null}
-      {stockOut <= 0 && offline <= 0 && pending <= 0 && !stock.isLoading && !uptime.isLoading ? <Strip ok icon={<CircleCheck size={16} color={C.up} />} text={narrowed ? 'All clear for this selection: nothing out of stock, online, every review answered' : 'All clear: nothing out of stock, every outlet online, every review answered'} /> : null}
-
-      {q.isLoading ? <SkeletonCards /> : q.error ? <ErrorBox text={errorText(q.error)} onRetry={() => q.refetch()} /> : !cards ? <Text style={s.empty}>Not enough data yet.</Text> : (
+      {q.isLoading ? <SkeletonCards n={1} /> : q.error ? <ErrorBox text={errorText(q.error)} onRetry={() => q.refetch()} /> : !cards ? <Text style={s.empty}>Not enough sales data yet.</Text> : (
         <>
           <Reveal i={0}>
-            <View style={[s.tile, { backgroundColor: C.tile, marginTop: 10 }]}>
+            <Pressable disabled={moreSales} onPress={() => setMoreSales(true)} style={[s.tile, { backgroundColor: C.tile, marginTop: 6 }]}>
               <Text style={s.tileLabel}>{m.label} · {day ? new Date(`${day.date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : ''}</Text>
               <View style={s.valueRow}>
                 <CountUp style={s.hero} value={day?.value ?? null} format={m.fmt} />
                 {dChange != null ? <Text style={[s.change, { color: dChange >= 0 ? C.up : C.down }]}>{dChange >= 0 ? '▲' : '▼'} {Math.abs(dChange)}%</Text> : null}
               </View>
-              <View style={{ marginTop: 10 }}>
-                <DayBars values={cards.daily.map((p) => p.value)} labels={cards.daily.map((p) => 'MTWTFSS'[(new Date(`${p.date}T00:00:00`).getDay() + 6) % 7])}
-                  prev={cards.prevDaily.length === cards.daily.length ? cards.prevDaily.map((p) => p.value) : undefined}
-                  selected={sel} onSelect={(i) => setPickedDay(cards.daily[i].date)} width={Math.min(width, 560) - 36 - 28} color={C.accent} line="#94A3B8" />
-              </View>
-              <Text style={s.legend}>Tap a bar for that day{cards.prevDaily.length === cards.daily.length ? ' · dashed line is the 14 days before' : ''}</Text>
-            </View>
+              {moreSales ? (
+                <View style={{ marginTop: 10 }}>
+                  <DayBars values={cards.daily.map((p) => p.value)} labels={cards.daily.map((p) => 'MTWTFSS'[(new Date(`${p.date}T00:00:00`).getDay() + 6) % 7])}
+                    prev={cards.prevDaily.length === cards.daily.length ? cards.prevDaily.map((p) => p.value) : undefined}
+                    selected={sel} onSelect={(i) => setPickedDay(cards.daily[i].date)} width={Math.min(width, 560) - 36 - 28} color={C.accent} line="#94A3B8" />
+                  <Text style={s.legend}>Tap a bar for that day{cards.prevDaily.length === cards.daily.length ? ' · dashed line is the 14 days before' : ''}</Text>
+                </View>
+              ) : null}
+              <Pressable onPress={() => setMoreSales(!moreSales)} hitSlop={8}><Text style={s.moreLink}>{moreSales ? 'Less sales detail ▴' : 'More sales detail ▾'}</Text></Pressable>
+            </Pressable>
           </Reveal>
-
+          {moreSales ? (
+          <>
           {!params.platform && split > 0 ? (
             <Reveal i={1}>
               <View style={[s.tile, { backgroundColor: C.tile, marginTop: 10 }]}>
@@ -145,12 +151,6 @@ export default function Insights() {
           ) : null}
 
           <View style={s.grid}>
-            <Reveal i={1} style={s.half}><View style={[s.tile, s.fill]}>
-              <Text style={s.tileLabel}>Uptime</Text>
-              <View style={{ alignItems: 'center', marginTop: 6 }}>
-                <Ring pct={uptime.data?.uptime_pct ?? null} color={C.accent} track={C.track} text={uptime.data?.uptime_pct == null ? '—' : `${Math.round(uptime.data.uptime_pct)}%`} />
-              </View>
-            </View></Reveal>
             <Reveal i={2} style={s.half}><Pressable onPress={tile('dow')} style={[s.tile, s.fill]}>
               <Text style={s.tileLabel}>Best day</Text>
               <Text style={[s.big, { marginTop: 14 }]}>{DAYS[bestIdx]}</Text>
@@ -177,6 +177,8 @@ export default function Insights() {
               {open === 'dow' && DAYS.map((d, i) => <Line key={d} l={d} r={`${m.fmt(cards.byDay[i])} avg`} />)}
             </View>
           ) : <Text style={s.tap}>Tap a tile to see the numbers behind it</Text>}
+          </>
+          ) : null}
         </>
       )}
     </Screen>
@@ -197,8 +199,8 @@ const Line = ({ l, r }: { l: string; r: string }) => (
 );
 
 const s = StyleSheet.create({
-  brief: { color: C.ink, fontSize: 18, lineHeight: 26, marginBottom: 14 },
-  briefB: { fontWeight: '800' },
+  section: { color: C.ink, fontSize: 16, fontWeight: '800', marginTop: 18, marginBottom: 8 },
+  moreLink: { color: C.accent, fontSize: 13, fontWeight: '700', marginTop: 10 },
   legend: { color: C.muted, fontSize: 11, marginTop: 6 },
   split: { flexDirection: 'row', height: 12, borderRadius: 6, overflow: 'hidden', marginTop: 12, gap: 2 },
   splitRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },

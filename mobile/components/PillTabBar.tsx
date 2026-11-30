@@ -44,10 +44,10 @@ export default function PillTabBar({ state, descriptors, navigation, emitter, na
 
 const s = StyleSheet.create({
   wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: Theme.white, borderTopWidth: 1, borderTopColor: 'rgba(11,18,41,0.08)', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: -3 }, elevation: 10 },
-  bar: { flexDirection: 'row', width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 4, paddingTop: 6, paddingBottom: 4 },
-  item: { flex: 1, alignItems: 'center', gap: 3, minHeight: 48, paddingHorizontal: 1 },
+  bar: { flexDirection: 'row', width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 2, paddingTop: 6, paddingBottom: 4 },
+  item: { flex: 1, alignItems: 'center', gap: 3, minHeight: 48 },
   chip: { width: 40, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   chipActive: { backgroundColor: Theme.accentSoft },
-  label: { color: Theme.inkMuted, fontSize: 10, fontWeight: '600', maxWidth: '100%' },
+  label: { color: Theme.inkMuted, fontSize: 9, letterSpacing: -0.2, fontWeight: '600', maxWidth: '100%' },
   labelActive: { color: Theme.accent, fontWeight: '800' },
 });

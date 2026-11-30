@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
+import { useLocalSearchParams } from 'expo-router';
 import Screen from '../../components/Screen';
 import { Sparkline } from '../../components/charts';
 import { Dropdown, Sheet } from '../../components/inbox';
@@ -43,6 +44,9 @@ export default function Uptime() {
   const [q, setQ] = useState('');
   const [sheet, setSheet] = useState(false);
   const [visible, setVisible] = useState(SHOW);
+  // opened from a number or a row on Insights: show exactly that
+  const from = useLocalSearchParams<{ status?: string; q?: string; at?: string }>();
+  useEffect(() => { if (from.at) { setStatus(from.status || 'attention'); setCity(''); setQ(from.q || ''); } }, [from.at]);
   const query = useQuery({ queryKey: ['uptime', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/uptime/summary`, { params })).data });
   useEffect(() => setVisible(SHOW), [status, city, q, id, params.start, params.end, params.platform]);
 

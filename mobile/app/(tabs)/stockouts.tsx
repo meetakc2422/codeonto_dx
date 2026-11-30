@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useLocalSearchParams } from 'expo-router';
 import Screen from '../../components/Screen';
 import { Chip, Dropdown, Sheet } from '../../components/inbox';
 import { ErrorBox, ago, inr, minutesText, rupeesShort } from '../../components/ui';
@@ -54,6 +55,9 @@ export default function StockOuts() {
   const [q, setQ] = useState('');
   const [sheet, setSheet] = useState<'' | 'analytics' | 'outlets'>('');
   const [visible, setVisible] = useState(SHOW);
+  // opened from a number or a row on Insights: show exactly that
+  const from = useLocalSearchParams<{ status?: string; q?: string; at?: string }>();
+  useEffect(() => { if (from.at) { setStatus(from.status || 'active'); setMeal(''); setOutlet(''); setQ(from.q || ''); } }, [from.at]);
 
   const summary = useQuery({ queryKey: ['so-summary', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/stock-outs/summary`, { params })).data });
   const list = useInfiniteQuery({
