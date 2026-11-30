@@ -4759,7 +4759,7 @@ function h2hHtml(d) {
     <div class="h2h-top" style="grid-template-columns:repeat(${Math.min(n, 4)}, minmax(0, 1fr))">${people.map(who).join("")}</div>
     ${verdicts}
     <h4>Key numbers ${key}</h4><div class="h2h-metrics">${metricRows}</div>
-    ${hyRows ? `<h4>Menu hygiene <small class="muted">score = photos, descriptions and variants on the dishes every compared restaurant sells</small>${key}</h4><div class="h2h-metrics">${hyRows}</div>${fixes ? `<p class="muted" style="margin:10px 0 2px">What to fix on your menu</p><ul class="h2h-fix">${fixes}</ul>` : ""}` : ""}
+    ${hyRows ? `<h4>Menu hygiene <small class="muted">score = photos 50%, descriptions 25%, variants 25% (variants judged on the dishes every compared restaurant sells)</small>${key}</h4><div class="h2h-metrics">${hyRows}</div>${fixes ? `<p class="muted" style="margin:10px 0 2px">What to fix on your menu</p><ul class="h2h-fix">${fixes}</ul>` : ""}` : ""}
     ${ladder.length ? `<h4>Price on matching dishes <small class="muted">the dot is the price; the line is the gap${ladder.length > 12 ? "; the biggest first" : ""}</small>${key}</h4>
       <div class="h2h-ladder">${ladderRows}</div>${ladder.length > 12 ? `<button class="btn light" id="h2hAll" type="button" style="margin-top:8px">Show all ${ladder.length}</button>` : ""}`
       : '<h4>Price on matching dishes</h4><p class="muted">No dishes with a close match on both menus.</p>'}

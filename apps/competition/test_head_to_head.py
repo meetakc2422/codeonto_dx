@@ -148,7 +148,7 @@ class Hygiene(SimpleTestCase):
         self.assertEqual(us["hygiene"]["variant_pct"], 67)
         self.assertEqual(b1["them"]["hygiene"]["variant_pct"], 100)
         self.assertEqual(b2["them"]["hygiene"]["variant_pct"], 33)
-        self.assertEqual(b1["them"]["hygiene"]["score"], round((60 + 60 + 100) / 3))
+        self.assertEqual(b1["them"]["hygiene"]["score"], round(60 * .5 + 60 * .25 + 100 * .25))
         self.assertTrue(any("hygiene" in v["text"] for v in b1["verdict"]))
 
     def test_too_few_common_dishes_leaves_variants_out(self):
@@ -157,7 +157,7 @@ class Hygiene(SimpleTestCase):
         b = {"them": {"photo_pct": 50, "desc_pct": 100, "hygiene": {"duplicates": 0}}, "_var": [{"dish": "A", "ours": True, "theirs": False}], "verdict": []}
         apply_variants(us, [b])
         self.assertIsNone(us["hygiene"]["variant_pct"])
-        self.assertEqual(us["hygiene"]["score"], 75)
+        self.assertEqual(us["hygiene"]["score"], 67)  # photos 50 and descriptions 100, weighted 2:1
 
     def test_hygiene_counts_repeats(self):
         from .head_to_head import _hygiene

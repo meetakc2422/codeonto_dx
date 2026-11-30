@@ -33,10 +33,13 @@ def _hygiene(items: list, ins: dict) -> dict:
             "fix_photo": (ins.get("no_photo") or [])[:5], "fix_desc": (ins.get("no_desc") or [])[:5]}
 
 
+WEIGHTS = (("photo_pct", 50), ("desc_pct", 25), ("variant_pct", 25))  # photos count double; a missing part is left out and the rest share its weight
+
+
 def _score(side: dict) -> int | None:
-    parts = [side.get("photo_pct"), side.get("desc_pct"), (side.get("hygiene") or {}).get("variant_pct")]
-    parts = [x for x in parts if x is not None]
-    return round(sum(parts) / len(parts)) if parts else None
+    vals = [((side.get("hygiene") or {}).get(k) if k == "variant_pct" else side.get(k), w) for k, w in WEIGHTS]
+    vals = [(v, w) for v, w in vals if v is not None]
+    return round(sum(v * w for v, w in vals) / sum(w for _, w in vals)) if vals else None
 
 
 MIN_COMMON = 3  # fewer shared dishes than this say nothing about variants
