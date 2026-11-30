@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiClient, authStorage, setUnauthorizedHandler } from '../services/api';
+import { disablePush } from '../services/push';
 
 type User = { username: string; name: string; email: string; is_staff: boolean; client: { id: number; name: string } | null; can_edit: boolean };
 type AuthState = {
@@ -19,6 +20,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setLoading] = useState(true);
 
   const logout = useCallback(async () => {
+    await disablePush();  // while the token still works: this phone stops getting this person's alerts
     await authStorage.clear();
     setToken(null);
     setUser(null);

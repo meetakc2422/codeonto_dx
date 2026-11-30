@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -47,3 +48,26 @@ class AlertDelivery(models.Model):
     class Meta:
         db_table = "alert_deliveries"
         indexes = [models.Index(fields=["client", "created_at"]), models.Index(fields=["kind", "ref"])]
+
+
+class PushDevice(models.Model):
+    """A phone that allowed notifications. The app registers its Expo push token after login and removes it on logout.
+    Nothing is sent to a phone without a row here; the toggles pick which alerts this person wants."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_devices")
+    token = models.CharField(max_length=200, unique=True, help_text="ExponentPushToken[...]")
+    platform = models.CharField(max_length=10, blank=True)
+    app_version = models.CharField(max_length=20, blank=True)
+    offline_alerts = models.BooleanField(default=True, help_text="An outlet went offline during opening hours")
+    online_alerts = models.BooleanField(default=False, help_text="An outlet that was offline is back")
+    best_seller_alerts = models.BooleanField(default=True, help_text="One of an outlet's best-selling items went off the menu")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "push_devices"
+        indexes = [models.Index(fields=["user", "is_active"])]
+
+    def __str__(self):
+        return f"{self.user} · {self.platform}"

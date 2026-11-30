@@ -15,7 +15,7 @@ import statistics
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from . import config as cfg, db
+from . import config as cfg, db, push
 from .common import log
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -164,6 +164,19 @@ def _scope(cur, r: dict) -> set[int]:
     else:
         cur.execute("SELECT bo.id FROM brand_outlets bo JOIN brands b ON b.id = bo.brand_id WHERE bo.is_active AND b.client_id = %s", (r["client_id"],))
     return {x["id"] for x in cur.fetchall()}
+
+
+def _push_text(kind: str, items: list[dict], outlets: dict) -> tuple[str, str]:
+    """The title and body of one push: a few lines, then how many more."""
+    if kind == "oos":
+        per = defaultdict(list)
+        for i in items:
+            per[_name(outlets[i["outlet_id"]])].append(i["item"])
+        lines = [f"{o}: {', '.join(v[:3])}{f' +{len(v) - 3}' if len(v) > 3 else ''}" for o, v in per.items()]
+    else:
+        lines = [i["text"](outlets[i["outlet_id"]]) for i in items]
+    body = "\n".join(lines[:3]) + (f"\n+{len(lines) - 3} more" if len(lines) > 3 else "")
+    return LABEL.get(kind, kind) if kind != "oos" else "Best seller out of stock", body
 
 
 def _quiet(r: dict, now: datetime) -> bool:
@@ -379,6 +392,8 @@ def send(kinds=tuple(KIND_FIELD), dry_run: bool = False) -> dict:
                     _log(cur, r, kind, [e["ref"] for e in todo], "failed" if err else "sent", msg["subject"], err or "")
                     stats["failed" if err else "sent"] += 1
                     log.info("alerts %s to %s %s: %s%s", kind, r["channel"], r["address"], msg["subject"], f" FAILED {err}" if err else "")
+            # the same events, to phones that opted in to push (best sellers only for stock-outs)
+            stats.update(push.deliver(cur, evs, outlets, now, _push_text, dry_run=dry_run))
     except Exception as e:  # an alert problem must never stop the job that called it
         log.exception("alerts: %s", e)
     return stats
