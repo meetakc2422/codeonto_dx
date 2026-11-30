@@ -6,6 +6,7 @@ import { Dropdown, Sheet } from '../../components/inbox';
 import { ErrorBox, inr, rupees, rupeesShort, shortDate } from '../../components/ui';
 import { CountUp, Reveal, SkeletonCards } from '../../components/motion';
 import { useFilters } from '../../context/FilterContext';
+import { useOutletFilter } from '../../components/OutletFilter';
 import { apiClient, errorText } from '../../services/api';
 import { Light, noOutline } from '../../constants/Colors';
 
@@ -70,8 +71,10 @@ function PayoutCard({ c, brandId }: { c: any; brandId: number }) {
 }
 
 export default function Payouts() {
-  const { brand, params } = useFilters();
+  const { brand, params: shared } = useFilters();
   const id = brand?.id;
+  const { outlet, setOutlet, params: outletParams, dropdown: outletDropdown } = useOutletFilter(id);
+  const params = { ...shared, ...outletParams };  // totals and list both narrow to the picked outlet
   const [status, setStatus] = useState<Status>('issues');
   const [city, setCity] = useState('');
   const [q, setQ] = useState('');
@@ -82,14 +85,15 @@ export default function Payouts() {
     queryKey: ['pay-list', id, params, status], enabled: !!id,
     queryFn: async () => (await apiClient.get(`/brands/${id}/payouts/cycles`, { params: { ...params, limit: 200, ...(status ? { status } : {}) } })).data,
   });
-  useEffect(() => setVisible(SHOW), [status, city, q, id, params.start, params.end, params.platform]);
+  useEffect(() => setVisible(SHOW), [status, city, q, outlet, id, params.start, params.end, params.platform]);
 
   const d = summary.data;
   const all: any[] = list.data?.results || [];
   const cities = useMemo(() => [...new Set(all.map((c) => c.city).filter(Boolean))].sort() as string[], [all]);
   const rows = all.filter((c) => !city || c.city === city).filter((c) => !q || `${c.outlet} ${c.city} ${c.utr || ''}`.toLowerCase().includes(q.toLowerCase()));
-  const filtered = status !== 'issues' || !!city || !!q;
-  const reset = () => { setStatus('issues'); setCity(''); setQ(''); };
+  const filtered = status !== 'issues' || !!city || !!q || !!outlet;
+  const reset = () => { setStatus('issues'); setCity(''); setQ(''); setOutlet(''); };
+  useEffect(() => { if (outlet) setCity(''); }, [outlet]);
   const refetch = () => { summary.refetch(); list.refetch(); };
 
   return (
@@ -105,6 +109,7 @@ export default function Payouts() {
         <View style={s.sticky}>
           <View style={s.chipRow}>
             <Dropdown title="Status" value={status} options={STATUS} onChange={(v) => setStatus(v as Status)} />
+            {outletDropdown}
             {cities.length > 1 ? <Dropdown title="City" placeholder="City" value={city} options={[['', 'All cities'], ...cities.map((c) => [c, c] as [string, string])]} onChange={setCity} /> : null}
           </View>
           <View style={s.searchRow}>
@@ -118,7 +123,7 @@ export default function Payouts() {
         <View>
           {filtered ? <Pressable onPress={reset}><Text style={s.reset}>Reset filters ✕</Text></Pressable> : null}
           {list.isLoading ? <SkeletonCards /> : list.error ? <ErrorBox text={errorText(list.error)} onRetry={refetch} /> : rows.length === 0 ? (
-            <Text style={s.empty}>{status === 'issues' && !city && !q ? 'Every checked payout matches its orders. 🎉' : 'No payouts match these filters.'}</Text>
+            <Text style={s.empty}>{status === 'issues' && !city && !q && !outlet ? 'Every checked payout matches its orders. 🎉' : 'No payouts match these filters.'}</Text>
           ) : (
             <>
               <Text style={s.count}>{status === 'issues' && !city && !q ? 'Payouts that need a look' : 'Payouts'}</Text>
