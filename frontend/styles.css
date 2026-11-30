@@ -1861,3 +1861,6 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 
 /* suggested competitors: who also pays for ads */
 .sg-also { font-size: 11px; color: var(--muted); }
+.sg-name { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.sg-name .sg-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sg-name .comp-ad { flex: none; margin-left: 0; }
