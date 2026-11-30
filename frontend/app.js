@@ -4475,16 +4475,20 @@ async function loadSuggestedCompetitors(outletId, box, spot) {
   try {
     const p = await api(`${zBase(outletId)}/suggested`, spot ? { spot: JSON.stringify(spot) } : {});
     if (!slot.isConnected) return;
-    if (!p.suggestions?.length) { slot.innerHTML = p.detail ? `<small class="muted">${esc(p.detail)}</small>` : ""; return; }
-    slot.innerHTML = `<div class="comp-cuisine-head"><b>Competitors near you serving the same food</b> <small class="muted">from ${zName()}'s own lists for ${esc((p.cuisines || []).join(", "))}</small></div>
-      <div class="sg-grid">${p.suggestions.map((r, i) => `<div class="sg-card" style="--i:${i}">
-        <div class="sg-top"><b class="sg-name" title="${esc(r.name)}">${esc(r.name)}</b>${r.rating != null ? `<span class="sg-rate">${Number(r.rating).toFixed(1)} ★</span>` : ""}</div>
+    if (!p.suggestions?.length && !p.advertisers?.length) { slot.innerHTML = p.detail ? `<small class="muted">${esc(p.detail)}</small>` : ""; return; }
+    const card = (r, i) => `<div class="sg-card" style="--i:${i}">
+        <div class="sg-top"><b class="sg-name" title="${esc(r.name)}">${esc(r.name)}${r.is_ad ? ' <em class="comp-ad">Ad</em>' : ""}</b>${r.rating != null ? `<span class="sg-rate">${Number(r.rating).toFixed(1)} ★</span>` : ""}</div>
         <div class="sg-meta">${[r.distance_km != null ? `${r.distance_km} km away` : "", r.delivery_time].filter(Boolean).map(esc).join(" · ")}</div>
         <div class="sg-tags">${r.cuisines.map((c) => `<span>${esc(c)}</span>`).join("")}</div>
         ${r.offer ? `<div class="sg-offer">${esc(r.offer)}</div>` : ""}
-        <button class="btn light sg-track" type="button" data-sg="${esc(r.res_id)}">Compare with us</button></div>`).join("")}</div>`;
+        ${r.also_ad ? '<div class="sg-also">Also paying for ads on this food</div>' : ""}
+        <button class="btn light sg-track" type="button" data-sg="${esc(r.res_id)}">Compare with us</button></div>`;
+    slot.innerHTML = `${p.suggestions?.length ? `<div class="comp-cuisine-head"><b>Competitors near you serving the same food</b> <small class="muted">from ${zName()}'s own lists for ${esc((p.cuisines || []).join(", "))}, without ads</small></div>
+      <div class="sg-grid">${p.suggestions.map(card).join("")}</div>` : ""}
+      ${p.advertisers?.length ? `<div class="comp-cuisine-head" style="margin-top:14px"><b>Paying for visibility on the same food</b> <small class="muted">they appear as ads in ${zName()}'s lists for these cuisines right now; ad slots change through the day</small></div>
+      <div class="sg-grid">${p.advertisers.map(card).join("")}</div>` : ""}`;
     slot.querySelectorAll("[data-sg]").forEach((b) => b.addEventListener("click", async () => {
-      const r = p.suggestions.find((x) => x.res_id === b.dataset.sg);
+      const r = [...(p.suggestions || []), ...(p.advertisers || [])].find((x) => x.res_id === b.dataset.sg);
       b.disabled = true; b.textContent = "Adding…";
       try { await apiJSON(`${zBase(outletId)}/track`, "POST", { res_id: r.res_id, tracked: true, name: r.name, distance_km: r.distance_km, delivery_time: r.delivery_time, spot }); render(); }
       catch (e) { b.disabled = false; b.textContent = "Compare with us"; toast(userMessage(e)); }

@@ -224,6 +224,33 @@ class SuggestedCompetitorsTests(__import__("django.test", fromlist=["SimpleTestC
         self.assertEqual([c["name"] for c in pick_suggestions(found, None, set())], ["Near", "Far"])  # Far matches two, but is over 5 km
 
 
+class SuggestionsOrganicAndAds(SimpleTestCase):
+    def _r(self, rid, name, ad=False, km=1.0):
+        return {"res_id": rid, "name": name, "rating": 4.2, "distance_km": km, "delivery_time": "", "offer": "", "is_ad": ad}
+
+    def test_organic_and_paid_are_kept_apart(self):
+        from .market_api import pick_suggestions
+        found = {"Biryani": [self._r("1", "Organic"), self._r("2", "Payer", ad=True)], "Mughlai": [self._r("1", "Organic"), self._r("2", "Payer", ad=True)]}
+        self.assertEqual([c["name"] for c in pick_suggestions(found, None, set(), ads=False)], ["Organic"])
+        paid = pick_suggestions(found, None, set(), ads=True)
+        self.assertEqual([c["name"] for c in paid], ["Payer"])
+        self.assertTrue(paid[0]["is_ad"])
+
+    def test_a_restaurant_that_is_organic_somewhere_stays_organic_but_is_flagged(self):
+        from .market_api import pick_suggestions
+        found = {"Biryani": [self._r("1", "Both")], "Mughlai": [self._r("1", "Both", ad=True)]}
+        got = pick_suggestions(found, None, set(), ads=False)
+        self.assertEqual([c["name"] for c in got], ["Both"])
+        self.assertTrue(got[0]["also_ad"])
+        self.assertFalse(got[0]["is_ad"])
+        self.assertEqual(pick_suggestions(found, None, set(), ads=True), [])
+
+    def test_without_the_filter_everything_is_kept_as_before(self):
+        from .market_api import pick_suggestions
+        found = {"Biryani": [self._r("1", "A"), self._r("2", "B", ad=True)]}
+        self.assertEqual(sorted(c["name"] for c in pick_suggestions(found, None, set())), ["A", "B"])
+
+
 class UpstreamErrorForStaffTests(SimpleTestCase):
     def test_clients_get_the_plain_sentence_and_staff_also_get_the_reason(self):
         from .errors import FRIENDLY, upstream_error

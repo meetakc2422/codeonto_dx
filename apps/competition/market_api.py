@@ -282,20 +282,30 @@ def _ranked_cached(m, outlet, place, tag):
     return _ranked_checked(m, outlet, place, tag)[:2]
 
 
-def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: int = 4) -> list[dict]:
+def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: int = 4, ads: bool | None = None) -> list[dict]:
     """The nearby restaurants most like this outlet: those within a few km first, and among them the ones that show up for the most of
     its cuisines, then the closest, then the ones the app lists first. `found_by_tag` is {cuisine: [restaurant, ...]} in the app's own order. Skips the outlet itself, ones
-    already tracked and ads without a name."""
+    already tracked and ads without a name.
+    ads=None keeps everything; ads=False only restaurants that appear organically in at least one list (flagged also_ad when they pay for a slot in another);
+    ads=True only the ones that show up purely as ads, that is, who is paying for visibility on this food."""
     seen: dict[str, dict] = {}
     for tag, found in found_by_tag.items():
         for pos, r in enumerate(found, start=1):
             rid = r.get("res_id")
             if not rid or rid == ours or rid in tracked or not r.get("name"):
                 continue
-            c = seen.setdefault(rid, {**{k: r.get(k) for k in ("res_id", "name", "rating", "distance_km", "delivery_time", "offer")}, "cuisines": [], "best_rank": pos})
+            c = seen.setdefault(rid, {**{k: r.get(k) for k in ("res_id", "name", "rating", "distance_km", "delivery_time", "offer")}, "cuisines": [], "best_rank": pos,
+                                      "ad_hits": 0, "organic_hits": 0})
             c["cuisines"].append(tag)
             c["best_rank"] = min(c["best_rank"], pos)
+            c["ad_hits" if r.get("is_ad") else "organic_hits"] += 1
     good = [c for c in seen.values() if c["rating"] is None or c["rating"] >= 3.0]
+    for c in good:
+        c["is_ad"] = c["organic_hits"] == 0 and c["ad_hits"] > 0
+        c["also_ad"] = c["organic_hits"] > 0 and c["ad_hits"] > 0
+        del c["ad_hits"], c["organic_hits"]
+    if ads is not None:
+        good = [c for c in good if c["is_ad"] == ads]
     good.sort(key=lambda c: (c["distance_km"] is not None and c["distance_km"] > NEARBY_KM, -len(c["cuisines"]),
                             c["distance_km"] if c["distance_km"] is not None else 99, c["best_rank"]))
     return good[:limit]
@@ -332,7 +342,7 @@ def suggested(request, brand_id, outlet_id, platform):
             found_by_tag[tag] = _ranked_cached(m, outlet, place, tag)[1]
         except m.Error as e:
             return _error(e, request)
-    return Response({"suggestions": pick_suggestions(found_by_tag, ours, tracked), "cuisines": tags})
+    return Response({"suggestions": pick_suggestions(found_by_tag, ours, tracked, ads=False), "advertisers": pick_suggestions(found_by_tag, ours, tracked, ads=True), "cuisines": tags})
 
 
 @api_view(["POST"])

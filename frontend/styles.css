@@ -1858,3 +1858,6 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .ob-ch { display: block; font-size: 11px; font-weight: 600; margin-top: 1px; }
 .ob-ch.up { color: #16a34a; }
 .ob-ch.down { color: #dc2626; }
+
+/* suggested competitors: who also pays for ads */
+.sg-also { font-size: 11px; color: var(--muted); }
