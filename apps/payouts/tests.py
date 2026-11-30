@@ -61,6 +61,13 @@ class PayoutTests(TestCase):
         self.assertEqual((s["with_issues"], s["discrepancy_total"], s["take_rate"]), (2, 100.0, 15.0))
         self.assertEqual({i["code"]: i["count"] for i in s["issues"]}, {"payout_mismatch": 1, "overdue": 1})
 
+    def test_commissionable_value_shows_in_summary_cycle_and_combined(self):
+        s = self.get(self.owner, "summary").json()
+        self.assertEqual((s["commissionable_total"], s["service_fee_total"]), (4000.0, 600.0))
+        rows = {r["id"]: r for r in self.get(self.owner, "cycles").json()["results"]}
+        self.assertEqual((rows[self.good.pk]["commissionable_total"], rows[self.upcoming.pk]["commissionable_total"]), (2000.0, None))
+        self.assertEqual(self.get(self.owner, "combined").json()["platforms"][0]["commissionable"], 4000.0)
+
     def test_carried_forward_is_neither_due_nor_overdue(self):
         carried = self.cycle(self.a, 2, status="CARRIED FORWARD", net=D("-404.28"), payout_in=-5)
         s = self.get(self.owner, "summary").json()

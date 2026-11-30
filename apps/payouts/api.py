@@ -71,7 +71,8 @@ def _cycle_json(c: PayoutCycle) -> dict:
             "payout_date": c.payout_date, "status": c.status, "utr": c.utr, "net_payout": _money(c.net_payout),
             "order_count": c.order_count, "orders_total": _money(c.orders_total), "adjustments": _money(c.adjustments),
             "expected_payout": _money(c.expected_payout), "discrepancy": _money(c.discrepancy),
-            "reconciled": c.reconciled_at is not None, "issues": _issues(c)}
+            "reconciled": c.reconciled_at is not None, "issues": _issues(c),
+            "commissionable_total": _money(c.commissionable_total) if c.commissionable_total is not None else None}
 
 
 @api_view(["GET"])
@@ -99,6 +100,8 @@ def payout_summary(request, brand_id):
         "with_issues": len(with_issues),
         "discrepancy_total": _money(sum(abs(c.discrepancy or 0) for c in cycles if "deductions_carried" not in issues_of[c.id])),
         "carried_total": _money(sum(-(c.expected_payout or 0) for c in cycles if "deductions_carried" in issues_of[c.id])),
+        "commissionable_total": _money(commissionable) if commissionable else None,
+        "service_fee_total": _money(fees) if commissionable else None,
         "take_rate": round(float(fees) / float(commissionable) * 100, 2) if commissionable else None,
         "issues": [{"code": k, "label": ISSUE_LABELS.get(k, k), "count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])],
         "new_lines": _new_lines(qs),
@@ -143,8 +146,9 @@ def _combine(cycles, exact: bool = False) -> list[dict]:
     out = {}
     for c in cycles:
         p = out.setdefault(c.platform_id, {"platform": c.platform_id, "payouts": 0, "outlets": set(), "orders": 0,
-                                           "net_payout": Decimal(0), "paid": Decimal(0), "to_be_paid": Decimal(0), "sections": {}})
+                                           "net_payout": Decimal(0), "paid": Decimal(0), "to_be_paid": Decimal(0), "commissionable": Decimal(0), "sections": {}})
         p["payouts"] += 1
+        p["commissionable"] += _dec(c.commissionable_total)
         p["outlets"].add(c.outlet_id)
         p["orders"] += c.order_count or 0
         net = _dec(c.net_payout)
@@ -163,6 +167,7 @@ def _combine(cycles, exact: bool = False) -> list[dict]:
     q = (lambda d: d.quantize(Decimal("0.01"))) if exact else (lambda d: float(d.quantize(Decimal("0.01"))))
     return [{"platform": p["platform"], "payouts": p["payouts"], "outlets": len(p["outlets"]), "orders": p["orders"],
              "net_payout": q(p["net_payout"]), "paid": q(p["paid"]), "to_be_paid": q(p["to_be_paid"]),
+             "commissionable": q(p["commissionable"]) if p["commissionable"] else None,
              "sections": [{"id": s["id"], "label": s["label"], "value": q(s["value"]),
                            "items": [{"label": k, "value": q(v)} for k, v in s["items"].items() if v]}
                           for s in p["sections"].values()]}

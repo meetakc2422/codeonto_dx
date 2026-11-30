@@ -2533,7 +2533,7 @@ async function renderReconciliation(page) {
       <div class="rc-stat"><small>Unexplained difference</small><b>${rupees(summary.discrepancy_total)}</b></div>
       <div class="rc-stat"><small>Paid</small><b>${rupees(summary.paid_total)}</b>${summary.zero_payouts ? `<span>${inr.format(summary.zero_payouts)} were ₹0 after ads and Hyperpure</span>` : ""}</div>
       <div class="rc-stat"><small>To be paid</small><b>${rupees(summary.to_be_paid_total)}</b><span>${inr.format(summary.to_be_paid_cycles)} payouts${summary.carried_forward_cycles ? ` · ${inr.format(summary.carried_forward_cycles)} carried forward` : ""}</span></div>
-      <div class="rc-stat"><small>Commission take rate</small><b>${summary.take_rate == null ? "—" : `${summary.take_rate.toFixed(2)}%`}</b><span>service fee on checked orders</span></div>
+      <div class="rc-stat"><small>Commission take rate</small><b>${summary.take_rate == null ? "—" : `${summary.take_rate.toFixed(2)}%`}</b><span>${summary.commissionable_total ? `${rupees(summary.service_fee_total)} fee on ${rupees(summary.commissionable_total)} commissionable` : "service fee on checked orders"}</span></div>
     </div>
     ${summary.new_lines?.length && state.me.is_staff ? `<details class="card new-lines" style="margin-bottom:12px"><summary><b>${plural(summary.new_lines.length, "new statement line")}</b> to review <span class="muted">· lines we haven't seen on a Zomato or Swiggy statement before, click to open</span></summary>
       <p class="muted" style="margin-top:10px">These appeared on Zomato or Swiggy payout statements for the first time. Until reviewed they count as deductions not tied to orders, and aren't counted as ad spend.</p>
@@ -2552,7 +2552,7 @@ async function renderReconciliation(page) {
       <p style="margin:10px 0 6px"><a class="btn light" href="${combinedXlsx}" download>Export Excel</a></p>
       <div class="payout-combined-grid">${combined.platforms.map((p) => `<div>
         <h4><span class="rc-plat ${p.platform === "swiggy" ? "swiggy" : "zomato"}">${p.platform === "swiggy" ? "Swiggy" : "Zomato"}</span> <span class="muted">· ${plural(p.payouts, "payout")} · ${plural(p.outlets, "outlet")} · ${inr.format(p.orders)} orders</span></h4>
-        <table class="payout-statement"><tbody>${(() => { const base = stmtBase(p.sections); return p.sections.map((sec) => `<tr class="section"><td>${esc(sec.label)}</td><td>${rupees(sec.value)}</td></tr>
+        <table class="payout-statement"><tbody>${(() => { const base = stmtBase(p.sections); return p.sections.map((sec) => `${commRow(p.platform, sec.id, p.commissionable)}<tr class="section"><td>${esc(sec.label)}</td><td>${rupees(sec.value)}</td></tr>
           ${sec.items.map((i) => `<tr><td class="muted">${esc(i.label)}</td><td class="muted">${rupees(i.value)}</td></tr>`).join("")}`).join("") + `<tr class="section total"><td>Net payout</td><td>${rupees(p.net_payout)}</td></tr>`; })()}</tbody></table></div>`).join("")}</div>
       <p class="muted" style="margin:8px 0 0">Adds up every payout matching the filters (dates, outlets, platform, status, search), the same ones the list and the CSV use. Zomato and Swiggy statements are laid out differently, so each is combined on its own.</p>
     </details>` : ""}
@@ -2628,6 +2628,8 @@ async function renderReconciliation(page) {
 }
 
 // each statement line as a share of the net order value, like Zomato's own payout analytics (deductions shown as positive shares)
+// Zomato: the commissionable value (what the service fee is charged on), shown as a line just above Service Fee (C)
+const commRow = (platform, secId, v) => (platform === "zomato" && secId === "service_fee" && v ? `<tr class="comm-row"><td class="muted"><i>Commissionable value</i> <small>(service fee is charged on this)</small></td><td class="muted"><i>${rupees(v)}</i></td></tr>` : "");
 function stmtBase(sections) {
   const s = sections.find((x) => /^net order value/i.test(x.label || "")) || sections.find((x) => /^(total_order_value|total_customer_paid|gross_order_value)$/.test(x.id || ""));
   return s ? Math.abs(Number(s.value)) || null : null;
@@ -3035,7 +3037,7 @@ async function togglePayoutDetail(tr, id) {
     <div class="payout-columns">
       <div>
         <h4>${d.platform === "swiggy" ? "Swiggy" : "Zomato"}'s statement</h4>
-        ${d.breakdown.length ? `<table class="payout-statement"><tbody>${(() => { const base = stmtBase(d.breakdown); return d.breakdown.map((s) => `<tr class="section"><td>${esc(s.label)}</td><td>${rupees(s.value)}</td></tr>
+        ${d.breakdown.length ? `<table class="payout-statement"><tbody>${(() => { const base = stmtBase(d.breakdown); return d.breakdown.map((s) => `${commRow(d.platform, s.id, d.commissionable_total)}<tr class="section"><td>${esc(s.label)}</td><td>${rupees(s.value)}</td></tr>
           ${s.items.filter((i) => i.value).map((i) => `<tr class="${(carried || gap) && bigLines.some((l) => l.label === i.label && l.value === i.value) ? "payout-culprit" : ""}"><td class="muted">${esc(i.label)}</td><td class="muted">${rupees(i.value)}</td></tr>`).join("")}`).join("") + `<tr class="section total"><td>Net payout</td><td>${rupees(d.net_payout)}</td></tr>`; })()}</tbody></table>` : '<p class="muted">No statement available.</p>'}
       </div>
       <div>
