@@ -201,7 +201,7 @@ export default function Reviews() {
   const id = brand?.id;
   const [view, setView] = useState<'store' | 'item'>('store');
   const [sel, setSel] = useState<Sel>({ ...EMPTY, status: 'pending' });  // an inbox: what still needs an answer comes first
-  const [sheet, setSheet] = useState<'' | 'analytics' | 'outlets'>('');
+  const [sheet, setSheet] = useState<'' | 'analytics' | 'outlets' | 'rating' | 'topic' | 'platform'>('');
   const [allOutlets, setAllOutlets] = useState(false);
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState(SHOW);  // an inbox, not a feed: a handful at a time
@@ -256,6 +256,7 @@ export default function Reviews() {
     <Chip key={`${type}-${key}`} label={label} on={selected === key} tone={tone}
       n={rmap.has(key) && selected !== key ? rmap.get(key) : undefined} linked={rmap.has(key)} faded={!!pickType && pickType !== type && !rmap.has(key)} onPress={() => set(key)} />
   );
+  const pickedTopic = topicsAll.find((t) => t.slug === sel.topic);
   const pickedOutlet = sel.outlet ? names[Number(sel.outlet)] || `Outlet ${sel.outlet}` : '';
   const hasFilters = !!(sel.rating || sel.platform || sel.topic || sel.outlet || sel.q || sel.contact || sel.status !== 'pending');
 
@@ -279,12 +280,12 @@ export default function Reviews() {
 
       {d && view === 'store' ? (
         <View style={s.sticky}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
-            {(['neg', 'mid', 'pos'] as const).map((b) => chip('band', relBand, b, BAND_LABEL[b], bandCount(b), sel.rating, toggle('rating'), b === 'neg' ? 'bad' : undefined))}
-            {(d.by_platform || []).length > 1 ? d.by_platform.map((p: any) => chip('platform', relPlat, p.platform, PLATFORM_NAME[p.platform] || p.platform, p.count, sel.platform, toggle('platform'))) : null}
-            {topicsAll.slice(0, 8).map((t) => chip('topic', relTopic, t.slug, t.slug === 'other' ? 'Other' : t.label, t.count, sel.topic, toggle('topic'), t.slug === 'food_safety' ? 'bad' : undefined))}
+          <View style={s.chipRow}>
+            <Chip label={sel.rating ? BAND_LABEL[sel.rating] : 'Rating ▾'} on={!!sel.rating} tone={sel.rating === 'neg' ? 'bad' : undefined} onPress={() => setSheet('rating')} />
+            <Chip label={pickedTopic ? `${pickedTopic.slug === 'other' ? 'Other' : pickedTopic.label} ▾` : 'Topic ▾'} on={!!sel.topic} onPress={() => setSheet('topic')} />
+            {(d.by_platform || []).length > 1 ? <Chip label={sel.platform ? `${PLATFORM_NAME[sel.platform] || sel.platform} ▾` : 'Platform ▾'} on={!!sel.platform} onPress={() => setSheet('platform')} /> : null}
             <Chip label={pickedOutlet ? `${pickedOutlet} ✕` : 'Outlet ▾'} on={!!sel.outlet} onPress={() => (sel.outlet ? toggle('outlet')(sel.outlet) : setSheet('outlets'))} />
-          </ScrollView>
+          </View>
           <View style={s.searchRow}>
             <TextInput style={s.search} value={sel.q} onChangeText={(q) => setSel((x) => ({ ...x, q }))} placeholder="Search reviews…" placeholderTextColor={C.muted} returnKeyType="search" />
             {STATUS.slice(0, 4).map(([v, l]) => <Pressable key={v || 'any'} onPress={() => setSel((x) => ({ ...x, status: v }))} style={[s.sChip, sel.status === v && s.sChipOn]}><Text style={[s.sChipT, sel.status === v && { color: '#fff' }]}>{l}</Text></Pressable>)}
@@ -343,12 +344,40 @@ export default function Reviews() {
           <OutletRows list={outletList} names={names} selected={sel.outlet} onPick={pick('outlet')} all={allOutlets} onToggleAll={() => setAllOutlets(!allOutlets)} />
         </Sheet>
       ) : null}
+      {sheet === 'rating' && d ? (
+        <Sheet title="Rating" onClose={() => setSheet('')}>
+          {(['neg', 'mid', 'pos'] as const).map((b) => <Opt key={b} label={BAND_LABEL[b]} n={bandCount(b)} on={sel.rating === b} bad={b === 'neg'} onPress={() => pick('rating')(b)} />)}
+          {sel.rating ? <Opt label="Clear" onPress={() => pick('rating')(sel.rating)} /> : null}
+        </Sheet>
+      ) : null}
+      {sheet === 'topic' && d ? (
+        <Sheet title="Topic" onClose={() => setSheet('')}>
+          {topicsAll.map((t) => <Opt key={t.slug} label={t.slug === 'other' ? 'Other' : t.label} n={t.count} on={sel.topic === t.slug} bad={t.slug === 'food_safety'} onPress={() => pick('topic')(t.slug)} />)}
+          {sel.topic ? <Opt label="Clear" onPress={() => pick('topic')(sel.topic)} /> : null}
+        </Sheet>
+      ) : null}
+      {sheet === 'platform' && d ? (
+        <Sheet title="Platform" onClose={() => setSheet('')}>
+          {(d.by_platform || []).map((p: any) => <Opt key={p.platform} label={PLATFORM_NAME[p.platform] || p.platform} n={p.count} on={sel.platform === p.platform} onPress={() => pick('platform')(p.platform)} />)}
+          {sel.platform ? <Opt label="Clear" onPress={() => pick('platform')(sel.platform)} /> : null}
+        </Sheet>
+      ) : null}
       {sheet === 'outlets' && d ? (
         <Sheet title="Pick an outlet" onClose={() => setSheet('')}>
           <OutletRows list={outletList} names={names} selected={sel.outlet} onPick={pick('outlet')} all onToggleAll={() => {}} />
         </Sheet>
       ) : null}
     </Screen>
+  );
+}
+
+/** One row of a filter dropdown: the name, how many reviews it has, a dot when it is the picked one. */
+function Opt({ label, n, on, bad, onPress }: { label: string; n?: number; on?: boolean; bad?: boolean; onPress: () => void }) {
+  return (
+    <Pressable style={s.opt} onPress={onPress}>
+      <Text style={[s.optName, bad && { color: C.bad }, on && { fontWeight: '800' }]}>{label}</Text>
+      <View style={s.optRight}>{n != null ? <Text style={s.optN}>{inr.format(n)}</Text> : null}{on ? <View style={s.optDot} /> : null}</View>
+    </Pressable>
   );
 }
 
@@ -381,7 +410,12 @@ const s = StyleSheet.create({
   stripStar: { fontSize: 14, color: C.warn },
   stripL: { color: C.muted, fontSize: 11, marginTop: 2 },
   sticky: { backgroundColor: C.page, paddingBottom: 8, paddingTop: 2, marginHorizontal: -18, paddingHorizontal: 18 },
-  chipRow: { gap: 6, paddingRight: 18 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  opt: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.line },
+  optName: { color: C.ink, fontSize: 15, fontWeight: '600' },
+  optRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  optN: { color: C.muted, fontSize: 13, fontWeight: '600' },
+  optDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.accent },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.tile, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line },
   chipOn: { backgroundColor: C.accent, borderColor: C.accent },
   chipLinked: { borderColor: C.accent, backgroundColor: 'rgba(64,143,202,0.1)' },
