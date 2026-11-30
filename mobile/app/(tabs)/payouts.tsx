@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
-import { Chip, Sheet } from '../../components/inbox';
+import { Dropdown, Sheet } from '../../components/inbox';
 import { ErrorBox, inr, rupees, rupeesShort, shortDate } from '../../components/ui';
 import { CountUp, Reveal, SkeletonCards } from '../../components/motion';
 import { useFilters } from '../../context/FilterContext';
@@ -103,11 +103,10 @@ export default function Payouts() {
 
       {d ? (
         <View style={s.sticky}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
-            {STATUS.map(([v, l]) => <Chip key={v || 'all'} label={l} on={status === v} onPress={() => setStatus(v)} />)}
-            {cities.length > 1 ? <View style={s.sep} /> : null}
-            {cities.length > 1 ? cities.map((c) => <Chip key={c} label={c} on={city === c} onPress={() => setCity(city === c ? '' : c)} />) : null}
-          </ScrollView>
+          <View style={s.chipRow}>
+            <Dropdown title="Status" value={status} options={STATUS} onChange={(v) => setStatus(v as Status)} />
+            {cities.length > 1 ? <Dropdown title="City" placeholder="City" value={city} options={[['', 'All cities'], ...cities.map((c) => [c, c] as [string, string])]} onChange={setCity} /> : null}
+          </View>
           <View style={s.searchRow}>
             <TextInput style={s.search} value={q} onChangeText={setQ} placeholder="Search outlet or UTR…" placeholderTextColor={C.muted} returnKeyType="search" />
             <Pressable style={s.analytics} onPress={() => setSheet(true)}><Text style={s.analyticsT}>Analytics ▾</Text></Pressable>
@@ -168,8 +167,7 @@ const s = StyleSheet.create({
   stripV: { color: C.ink, fontSize: 18, fontWeight: '800' },
   stripL: { color: C.muted, fontSize: 11, marginTop: 2 },
   sticky: { backgroundColor: C.page, paddingBottom: 8, paddingTop: 2, marginHorizontal: -18, paddingHorizontal: 18 },
-  chipRow: { gap: 6, paddingRight: 18, alignItems: 'center' },
-  sep: { width: 1, height: 22, backgroundColor: C.line, marginHorizontal: 2 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
   search: { ...noOutline, flex: 1, minWidth: 0, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13, borderWidth: 1, borderColor: C.line },
   analytics: { backgroundColor: C.tile, borderRadius: 999, paddingVertical: 9, paddingHorizontal: 14, borderWidth: 1, borderColor: C.line },

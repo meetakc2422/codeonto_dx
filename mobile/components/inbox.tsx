@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { inr } from './ui';
@@ -20,6 +20,29 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         <ScrollView showsVerticalScrollIndicator={false}>{children}</ScrollView>
       </View>
     </Modal>
+  );
+}
+
+/** A filter that fits on one line: a chip showing what is picked, which opens the choices in a sheet.
+ *  With `placeholder`, the empty value ('') shows the placeholder and isn't highlighted; without it the chip reads "Title: choice". */
+export function Dropdown({ title, value, options, onChange, placeholder }: { title: string; value: string; options: [string, string][]; onChange: (v: string) => void; placeholder?: string }) {
+  const [open, setOpen] = useState(false);
+  const picked = options.find(([v]) => v === value)?.[1] ?? value;
+  const empty = !!placeholder && !value;
+  return (
+    <>
+      <Chip label={empty ? `${placeholder} ▾` : placeholder ? `${picked} ▾` : `${title}: ${picked} ▾`} on={!empty} onPress={() => setOpen(true)} />
+      {open ? (
+        <Sheet title={title} onClose={() => setOpen(false)}>
+          {options.map(([v, l]) => (
+            <Pressable key={v || 'any'} style={s.opt} onPress={() => { onChange(v); setOpen(false); }}>
+              <Text style={[s.optT, v === value && { fontWeight: '800' }]}>{l}</Text>
+              {v === value ? <View style={s.optDot} /> : null}
+            </Pressable>
+          ))}
+        </Sheet>
+      ) : null}
+    </>
   );
 }
 
@@ -57,6 +80,9 @@ const s = StyleSheet.create({
   sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   sheetTitle: { color: C.ink, fontSize: 16, fontWeight: '800' },
   close: { color: C.accent, fontSize: 12, fontWeight: '700' },
+  opt: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.line },
+  optT: { color: C.ink, fontSize: 15, fontWeight: '600' },
+  optDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.accent },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.tile, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line },
   chipOn: { backgroundColor: C.accent, borderColor: C.accent },
   chipLinked: { borderColor: C.accent, backgroundColor: 'rgba(64,143,202,0.1)' },

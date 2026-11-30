@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, ScrollView } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
-import { Chip, Sheet } from '../../components/inbox';
+import { Chip, Dropdown, Sheet } from '../../components/inbox';
 import { ErrorBox, ago, inr, minutesText, rupeesShort } from '../../components/ui';
 import { CountUp, Reveal, SkeletonCards } from '../../components/motion';
 import { useFilters } from '../../context/FilterContext';
@@ -93,14 +93,11 @@ export default function StockOuts() {
 
       {d ? (
         <View style={s.sticky}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
-            {STATUS.map(([v, l]) => <Chip key={v} label={l} on={status === v} onPress={() => setStatus(v)} />)}
-            <View style={s.sep} />
-            {(d.by_meal || []).filter((m: any) => (status === 'active' ? m.out : m.count) > 0 || meal === m.meal).map((m: any) => (
-              <Chip key={m.meal} label={m.meal} on={meal === m.meal} onPress={() => setMeal(meal === m.meal ? '' : m.meal)} />
-            ))}
+          <View style={s.chipRow}>
+            <Dropdown title="Show" value={status} options={STATUS} onChange={setStatus} />
+            <Dropdown title="Meal" placeholder="Meal" value={meal} options={[['', 'All meals'], ...(d.by_meal || []).filter((m: any) => (status === 'active' ? m.out : m.count) > 0 || meal === m.meal).map((m: any) => [m.meal, m.meal] as [string, string])]} onChange={setMeal} />
             <Chip label={outlet ? `${outletName(outlet)} ✕` : 'Outlet ▾'} on={!!outlet} onPress={() => (outlet ? setOutlet('') : setSheet('outlets'))} />
-          </ScrollView>
+          </View>
           <View style={s.searchRow}>
             <TextInput style={s.search} value={q} onChangeText={setQ} placeholder="Search item…" placeholderTextColor={C.muted} returnKeyType="search" />
             <Pressable style={s.analytics} onPress={() => setSheet('analytics')}><Text style={s.analyticsT}>Analytics ▾</Text></Pressable>
@@ -188,8 +185,7 @@ const s = StyleSheet.create({
   stripV: { color: C.ink, fontSize: 19, fontWeight: '800' },
   stripL: { color: C.muted, fontSize: 11, marginTop: 2 },
   sticky: { backgroundColor: C.page, paddingBottom: 8, paddingTop: 2, marginHorizontal: -18, paddingHorizontal: 18 },
-  chipRow: { gap: 6, paddingRight: 18, alignItems: 'center' },
-  sep: { width: 1, height: 22, backgroundColor: C.line, marginHorizontal: 2 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
   search: { ...noOutline, flex: 1, minWidth: 0, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13, borderWidth: 1, borderColor: C.line },
   analytics: { backgroundColor: C.tile, borderRadius: 999, paddingVertical: 9, paddingHorizontal: 14, borderWidth: 1, borderColor: C.line },

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
 import { Chip, Sheet } from '../../components/inbox';
@@ -239,12 +239,12 @@ export default function Competition() {
         </Pressable>
       ) : undefined}
     >
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow} style={{ marginBottom: 10 }}>
+      <View style={[s.chipRow, { marginBottom: 10 }]}>
         {PLATFORMS.map(([k, label]) => <Chip key={k} label={label} on={platform === k} onPress={() => setPlatform(k)} />)}
         <View style={s.sep} />
         {list.length > 1 ? <Chip label={`${outletLabel} ▾`} on onPress={() => setSheet('outlets')} /> : null}
         {oid ? <Chip label="＋ Add" linked onPress={() => setSheet('add')} /> : null}
-      </ScrollView>
+      </View>
 
       {outlets.isLoading || overview.isLoading ? <SkeletonCards /> : outlets.error ? <ErrorBox text={errorText(outlets.error)} onRetry={() => outlets.refetch()} />
         : !outlet ? <Text style={s.empty}>No outlets to show.</Text>
@@ -292,7 +292,7 @@ export default function Competition() {
 }
 
 const s = StyleSheet.create({
-  chipRow: { gap: 6, paddingRight: 18, alignItems: 'center' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   sep: { width: 1, height: 22, backgroundColor: C.line, marginHorizontal: 2 },
   near: { color: C.muted, fontSize: 12, marginBottom: 10 },
   strip: { flexDirection: 'row', backgroundColor: C.tile, borderRadius: 18, paddingVertical: 12, marginBottom: 10 },
