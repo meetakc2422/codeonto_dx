@@ -197,6 +197,36 @@ def leaderboard(request, brand_id, kpi_code):
     return Response(rows)
 
 
+@api_view(["GET"])
+@cached_get(60)
+def outlet_table(request, brand_id):
+    """Every outlet's figure for every KPI of one module, with the same-length period before, so a page can show its totals
+    broken down by outlet side by side. ?module=<code> is required; the outlet, platform and date filters work as on the KPI cards."""
+    brand = get_brand(request.user, brand_id)
+    module = request.query_params.get("module")
+    if not module:
+        return Response({"detail": "module is required"}, status=400)
+    start, end = _range(request)
+    if end < start:
+        return Response({"detail": "end must be on or after start"}, status=400)
+    span = end - start + timedelta(days=1)
+    f = {**_filters(request), "module": module}
+    now = _aggregate(False, by_outlet=True, brand_id=brand_id, start=start, end=end, **f)
+    before = _aggregate(False, by_outlet=True, brand_id=brand_id, start=start - span, end=start - timedelta(days=1), **f)
+    kpis, values = {}, {}
+    for r in now:
+        kpis.setdefault(r["code"], {"code": r["code"], "name": r["name"], "unit": r["unit"], "higher_is_better": r["higher_is_better"]})
+        values.setdefault(r["outlet_id"], {})[r["code"]] = {"value": r["value"], "previous": None}
+    for r in before:
+        cell = values.get(r["outlet_id"], {}).get(r["code"])
+        if cell is not None:
+            cell["previous"] = r["value"]
+    outlets = [{"id": o.id, "name": o.display_name.split(" · ", 1)[-1], "city": o.city, "values": values[o.id]}
+               for o in in_scope(brand.outlets.filter(is_active=True), request.user, "id") if o.id in values]
+    order = {k: i for i, k in enumerate(Kpi.objects.filter(module__code=module).order_by("sort_order").values_list("code", flat=True))}
+    return Response({"start": start, "end": end, "kpis": sorted(kpis.values(), key=lambda k: order.get(k["code"], 999)), "outlets": outlets})
+
+
 @api_view(["POST"])
 def run_review_rollup(request, brand_id):
     get_brand(request.user, brand_id, manage=True)

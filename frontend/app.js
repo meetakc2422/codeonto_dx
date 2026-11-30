@@ -978,7 +978,7 @@ function kpiCards(kpis, moduleIcon, sparks = {}) {
     kpis = [...kpis].sort((a, b) => order.indexOf(a.code) - order.indexOf(b.code));
   }
   return `<div class="grid kpis">${kpis.map((k) => `
-    <div class="card kpi">
+    <div class="card kpi" data-kpi="${esc(k.code)}">
       <div class="kpi-top"><span class="kpi-label">${esc(k.name)}</span>${kpiBadge(k, moduleIcon)}</div>
       <div class="kpi-value">${fmt(k.value, k.unit)}</div>
       ${sparks[k.code] ? sparkline(sparks[k.code]) : ""}
@@ -1330,6 +1330,11 @@ async function renderModule(page, module) {
       </div>
       ${single ? singleDay() : `<div class="chart-box"><canvas id="cTrend"></canvas></div>`}
     </div>
+    <div class="card" id="obCard" style="margin-top:16px">
+      <div class="card-head"><h3>Outlets side by side</h3><span class="muted">every figure on this page, one row per outlet · click a card above, or</span>
+        <button class="btn light" id="obToggle" type="button">Show</button></div>
+      <div id="obBody" hidden></div>
+    </div>
     <div class="card" style="margin-top:16px">
       <div class="card-head"><h3>Outlets ranked by ${esc(meta.name)}</h3><span class="muted">${meta.higher_is_better ? "higher is better" : "lower is better"}</span></div>
       ${leaderboardTable(board, meta.unit)}
@@ -1350,6 +1355,86 @@ async function renderModule(page, module) {
   page.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
     location.hash = `#/${module}?kpi=${b.dataset.kpi}`;
   }));
+  wireOutletTable(page, module);
+}
+
+// ---------- outlets side by side: the page's totals broken down by outlet, every KPI of the module as a column ----------
+const outletView = { key: "", data: null, sort: "", dir: "desc", q: "", open: false };
+function wireOutletTable(page, module) {
+  const key = `${state.brandId}|${module}|${JSON.stringify(filterParams())}`;
+  if (outletView.key !== key) Object.assign(outletView, { key, data: null, sort: "", dir: "desc", q: "", open: false });  // other brand, module, dates or outlets: start over
+  page.querySelectorAll(".kpi[data-kpi]").forEach((c) => { c.classList.add("kpi-click"); c.title = "Click to see this for every outlet"; });
+  page.querySelectorAll(".kpi[data-kpi]").forEach((c) => c.addEventListener("click", () => openOutletTable(page, module, c.dataset.kpi, true)));
+  $("#obToggle").addEventListener("click", () => (outletView.open ? closeOutletTable() : openOutletTable(page, module, "", false)));
+  if (outletView.open) openOutletTable(page, module, "", false);
+}
+function closeOutletTable() {
+  outletView.open = false;
+  $("#obBody").hidden = true;
+  $("#obToggle").textContent = "Show";
+}
+async function openOutletTable(page, module, focus, scroll) {
+  const body = $("#obBody");
+  outletView.open = true;
+  body.hidden = false;
+  $("#obToggle").textContent = "Hide";
+  if (focus) { outletView.sort = focus; outletView.dir = kpiMeta(focus)?.higher_is_better === false ? "asc" : "desc"; }
+  if (!outletView.data) {
+    body.innerHTML = `<p class="muted" style="padding:14px 4px">Loading every outlet…</p>`;
+    const key = outletView.key;
+    try {
+      const d = await api(`/brands/${state.brandId}/outlet-table`, filterParams({ module }));
+      if (outletView.key !== key) return;  // the page moved on while this loaded
+      outletView.data = d;
+    } catch (e) { body.innerHTML = `<p class="muted" style="padding:14px 4px">${esc(userMessage(e))}</p>`; return; }
+  }
+  drawOutletTable(page, module);
+  if (scroll) $("#obCard").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function drawOutletTable(page, module) {
+  const d = outletView.data, body = $("#obBody");
+  if (!d || !d.outlets.length) { body.innerHTML = `<p class="muted" style="padding:14px 4px">No outlet figures for this period.</p>`; return; }
+  const key = outletView.sort && d.kpis.some((k) => k.code === outletView.sort) ? outletView.sort : d.kpis[0].code;
+  const sign = outletView.dir === "asc" ? 1 : -1;
+  const q = outletView.q.trim().toLowerCase();
+  const rows = d.outlets.filter((o) => !q || `${o.name} ${o.city || ""}`.toLowerCase().includes(q))
+    .sort((a, b) => {
+      const x = a.values[key]?.value, y = b.values[key]?.value;
+      return x == null ? 1 : y == null ? -1 : sign * (x - y);
+    });
+  const change = (v, k) => {
+    if (!v || v.value == null || v.previous == null || v.previous === 0) return "";
+    const pct = ((v.value - v.previous) / Math.abs(v.previous)) * 100;
+    if (Math.abs(pct) < 0.05) return "";
+    return `<small class="ob-ch ${(pct >= 0) === k.higher_is_better ? "up" : "down"}">${pct >= 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(1)}%</small>`;
+  };
+  body.innerHTML = `<div class="toolbar ob-bar"><input id="obQ" type="search" placeholder="Search outlet or city…" value="${esc(outletView.q)}">
+      <span class="muted">${rows.length} of ${d.outlets.length} outlets · click a column to sort, a row to open that outlet</span>
+      <button class="btn light" id="obCsv" type="button" style="margin-left:auto">Download CSV</button></div>
+    <div class="table-wrap"><table class="cp-table ob-table"><thead><tr><th>Outlet</th><th>City</th>
+      ${d.kpis.map((k) => `<th class="num ob-h ${k.code === key ? "on" : ""}" data-sort="${esc(k.code)}">${esc(k.name)}${k.code === key ? (sign === 1 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((o) => `<tr class="cp-click" data-outlet="${o.id}"><td><b>${esc(o.name)}</b></td><td class="muted">${esc(o.city || "")}</td>
+      ${d.kpis.map((k) => { const v = o.values[k.code]; return `<td class="num ${k.code === key ? "ob-on" : ""}">${v && v.value != null ? `${fmt(v.value, k.unit, false)}${change(v, k)}` : "—"}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>`;
+  body.querySelectorAll(".ob-h").forEach((h) => h.addEventListener("click", () => {
+    outletView.dir = outletView.sort === h.dataset.sort && outletView.dir === "desc" ? "asc" : "desc";
+    outletView.sort = h.dataset.sort;
+    drawOutletTable(page, module);
+  }));
+  let timer;
+  $("#obQ").addEventListener("input", (e) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { outletView.q = e.target.value; drawOutletTable(page, module); const i = $("#obQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 200);
+  });
+  body.querySelectorAll("tbody tr").forEach((tr) => tr.addEventListener("click", () => {
+    state.locationId = tr.dataset.outlet; showSelectedOutlet(); render();
+  }));
+  $("#obCsv").addEventListener("click", () => {
+    const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [["Outlet", "City", ...d.kpis.map((k) => k.name)].map(cell).join(",")]
+      .concat(rows.map((o) => [o.name, o.city || "", ...d.kpis.map((k) => o.values[k.code]?.value ?? "")].map(cell).join(",")));
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv" })), download: `outlets-${module}-${d.start}-to-${d.end}.csv` });
+    a.click(); URL.revokeObjectURL(a.href);
+  });
 }
 
 function funnelCard(kpis) {
