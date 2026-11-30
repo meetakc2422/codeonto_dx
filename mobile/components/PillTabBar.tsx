@@ -1,46 +1,32 @@
-import React, { useEffect } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition, interpolateColor, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Theme } from '../constants/Colors';
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-const SLIDE = LinearTransition.springify().damping(19).stiffness(190).mass(0.8);
-
-/** One tab: the active one grows into a blue pill with its name sliding in, and its icon gives a small bounce. */
-function TabItem({ active, label, icon, onPress, tight }: { active: boolean; label: string; icon: React.ReactNode; onPress: () => void; tight?: boolean }) {
-  const on = useSharedValue(active ? 1 : 0);
-  const pop = useSharedValue(1);
-  useEffect(() => {
-    on.value = withTiming(active ? 1 : 0, { duration: 260 });
-    if (active) pop.value = withSequence(withTiming(0.78, { duration: 90 }), withSpring(1, { damping: 7, stiffness: 220 }));
-  }, [active]);
-  const bg = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(on.value, [0, 1], ['#1C2438', Theme.accent]) }));
-  const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+/** One tab: its icon with the name under it, always visible. The active tab is blue with a soft blue chip behind the icon. */
+function TabItem({ active, label, icon, onPress }: { active: boolean; label: string; icon: React.ReactNode; onPress: () => void }) {
   return (
-    <AnimatedPressable accessibilityLabel={label} onPress={onPress} layout={SLIDE} style={[s.item, tight && s.itemTight, active && s.itemActive, bg]}>
-      <Animated.View style={iconStyle}>{icon}</Animated.View>
-      {active ? <Animated.Text entering={FadeIn.duration(220).delay(60)} exiting={FadeOut.duration(80)} numberOfLines={1} style={s.label}>{label}</Animated.Text> : null}
-    </AnimatedPressable>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }} onPress={onPress} style={s.item}>
+      <View style={[s.chip, active && s.chipActive]}>{icon}</View>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.label, active && s.labelActive]}>{label}</Text>
+    </Pressable>
   );
 }
 
-/** A floating dark pill: icons for the tabs, and the active one opens into a blue pill with its name. */
+/** A white bar docked to the bottom: every tab shows its icon and name, so nothing has to be guessed. */
 // props come from expo-router's Tabs (SDK 58: `emitter` + `navigateToTab`; older SDKs: `navigation`)
 export default function PillTabBar({ state, descriptors, navigation, emitter, navigateToTab }: any) {
-  const tight = state.routes.length > 6;  // seven tabs: the buttons shrink a little so the bar still fits a phone
   return (
     <SafeAreaView edges={['bottom']} style={s.wrap} pointerEvents="box-none">
-      <Animated.View layout={SLIDE} style={s.bar}>
+      <View style={s.bar}>
         {state.routes.map((route: any, index: number) => {
           const { options } = descriptors[route.key];
           const active = state.index === index;
           const label = (options.title as string) || route.name;
-          const icon = options.tabBarIcon?.({ focused: active, color: active ? Theme.white : Theme.whiteMuted, size: 20 });
+          const icon = options.tabBarIcon?.({ focused: active, color: active ? Theme.accent : Theme.inkMuted, size: 20 });
           return (
             <TabItem
               key={route.key}
-              tight={tight}
               active={active}
               label={label}
               icon={icon}
@@ -51,16 +37,17 @@ export default function PillTabBar({ state, descriptors, navigation, emitter, na
             />
           );
         })}
-      </Animated.View>
+      </View>
     </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
-  wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
-  bar: { flexDirection: 'row', backgroundColor: '#121A33', borderRadius: 40, padding: 5, gap: 3, marginBottom: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
-  item: { height: 42, minWidth: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 10 },
-  itemTight: { height: 38, minWidth: 38, borderRadius: 19, paddingHorizontal: 8 },
-  itemActive: { paddingHorizontal: 14 },
-  label: { color: Theme.white, fontWeight: '800', fontSize: 13 },
+  wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: Theme.white, borderTopWidth: 1, borderTopColor: 'rgba(11,18,41,0.08)', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: -3 }, elevation: 10 },
+  bar: { flexDirection: 'row', width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 4, paddingTop: 6, paddingBottom: 4 },
+  item: { flex: 1, alignItems: 'center', gap: 3, minHeight: 48, paddingHorizontal: 1 },
+  chip: { width: 40, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  chipActive: { backgroundColor: Theme.accentSoft },
+  label: { color: Theme.inkMuted, fontSize: 10, fontWeight: '600', maxWidth: '100%' },
+  labelActive: { color: Theme.accent, fontWeight: '800' },
 });
