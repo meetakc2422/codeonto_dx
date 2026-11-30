@@ -428,6 +428,10 @@ a.btn { text-decoration: none; }
 .outlet-filter-btn { display: block; width: 220px; max-width: 100%; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .outlet-filter-pop { position: absolute; left: 0; top: calc(100% + 8px); z-index: 30; width: 340px; max-width: calc(100vw - 32px); display: grid; gap: 8px; padding: 10px; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgba(11, 18, 41, .18); }
 .outlet-filter-pop[hidden] { display: none; }
+.outlet-filter-pop { grid-template-columns: minmax(0, 1fr); }  /* long city / subzone names must not widen the popup */
+.outlet-filter-geo { display: flex; gap: 8px; min-width: 0; }
+.outlet-filter-geo[hidden], .outlet-filter-geo select[hidden] { display: none; }
+.outlet-filter-geo select { flex: 1; min-width: 0; height: 36px; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; background: #fff; color: var(--text); font-size: 13px; }
 .outlet-filter-pop input { height: 38px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; background: #fff; color: var(--text); }
 .outlet-filter-list { max-height: 320px; overflow: auto; display: grid; gap: 2px; }
 .outlet-filter-item { display: grid; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; font-size: 14px; cursor: pointer; }

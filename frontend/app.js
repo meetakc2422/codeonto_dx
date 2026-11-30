@@ -302,13 +302,33 @@ function locationSub(l) {
   return [l.city, state.platform && PLATFORM_ID[state.platform] ? ids[state.platform] : l.resId].filter(Boolean).join(" · ");
 }
 
-function renderOutletList() {
-  const q = $("#locationSearch").value.trim().toLowerCase();
-  const words = q.split(/\s+/).filter(Boolean);
+// City, then its subzones: each narrows the list under it (and what "Select all" ticks); the search box works within them
+const pickGeo = { city: "", area: "" };
+const inGeo = (l) => (!pickGeo.city || l.city === pickGeo.city) && (!pickGeo.area || l.area === pickGeo.area);
+function matchingOutlets() {
+  const words = $("#locationSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return platformLocations().filter((l) => inGeo(l) && words.every((w) => l.search.includes(w)));
+}
+
+function renderOutletGeo() {
   const pool = platformLocations();
-  const matches = pool.filter((l) => words.every((w) => l.search.includes(w)));
-  $("#locationList").innerHTML = (q || !matches.length ? "" : `<label class="outlet-filter-item outlet-filter-all"><input type="checkbox" id="locationAll" ${matches.every((l) => pickSel.has(String(l.id))) ? "checked" : ""}>
-      <span><b>Select all ${words.length ? "matching" : ""}</b><small>${plural(matches.length, "outlet")}</small></span></label>`) +
+  const count = (list, key) => list.reduce((m, l) => (l[key] ? m.set(l[key], (m.get(l[key]) || 0) + 1) : m), new Map());
+  const options = (all, m, picked) => `<option value="">${all}</option>` + [...m.keys()].sort((a, b) => a.localeCompare(b))
+    .map((v) => `<option value="${esc(v)}" ${v === picked ? "selected" : ""}>${esc(v)} (${m.get(v)})</option>`).join("");
+  const cities = count(pool, "city"), areas = count(pool.filter((l) => !pickGeo.city || l.city === pickGeo.city), "area");
+  $("#locationCity").innerHTML = options("All cities", cities, pickGeo.city);
+  $("#locationArea").innerHTML = options("All subzones", areas, pickGeo.area);
+  $("#locationCity").hidden = cities.size < 2;
+  $("#locationArea").hidden = areas.size < 2 && !pickGeo.area;
+  $("#locationGeo").hidden = $("#locationCity").hidden && $("#locationArea").hidden;
+}
+
+function renderOutletList() {
+  const pool = platformLocations();
+  const matches = matchingOutlets();
+  const narrowed = pickGeo.city || pickGeo.area || $("#locationSearch").value.trim();
+  $("#locationList").innerHTML = (!matches.length ? "" : `<label class="outlet-filter-item outlet-filter-all"><input type="checkbox" id="locationAll" ${matches.every((l) => pickSel.has(String(l.id))) ? "checked" : ""}>
+      <span><b>Select all${narrowed ? " matching" : ""}</b><small>${plural(matches.length, "outlet")}</small></span></label>`) +
     (matches.map((l) => `<label class="outlet-filter-item ${pickSel.has(String(l.id)) ? "on" : ""}" role="option" aria-selected="${pickSel.has(String(l.id))}">
         <input type="checkbox" data-location="${esc(l.id)}" ${pickSel.has(String(l.id)) ? "checked" : ""}>
         <span><b>${esc(l.label)}</b><small>${esc(locationSub(l))}</small></span></label>`).join("") ||
@@ -322,6 +342,8 @@ function setOutletPicker(open) {
   if (!open) return;
   pickSel.clear(); selIds().forEach((id) => pickSel.add(id));
   $("#locationSearch").value = "";
+  pickGeo.city = ""; pickGeo.area = "";
+  renderOutletGeo();
   renderOutletList();
   $("#locationSearch").focus();
 }
@@ -350,7 +372,7 @@ async function loadBrand(id) {
     const name = o.area || o.outlet_name;
     const label = o.area && o.area.toLowerCase() !== o.outlet_name.toLowerCase() ? `${o.outlet_name} · ${o.area}` : name;
     const resId = [o.zomato && `Zomato ${o.zomato}`, o.swiggy && `Swiggy ${o.swiggy}`].filter(Boolean).join(" · ");
-    return { id: o.id, name, label, city: o.city, resId, zomato: o.zomato || "", swiggy: o.swiggy || "", google: o.google || "",
+    return { id: o.id, name, label, city: o.city, area: o.area || "", resId, zomato: o.zomato || "", swiggy: o.swiggy || "", google: o.google || "",
              search: [name, o.outlet_name, o.city, o.zomato, o.swiggy].filter(Boolean).join(" ").toLowerCase() };
   }).sort((a, b) => a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
   $("#brandIndustry").textContent = config.brand.industry_name + (config.brand.is_demo ? " · SAMPLE DATA" : "");
@@ -5908,11 +5930,12 @@ $("#brandSelect").addEventListener("change", (e) => loadBrand(Number(e.target.va
 
 $("#locationBtn").addEventListener("click", () => setOutletPicker($("#locationPop").hidden));
 $("#locationSearch").addEventListener("input", renderOutletList);
+$("#locationCity").addEventListener("change", (e) => { pickGeo.city = e.target.value; pickGeo.area = ""; renderOutletGeo(); renderOutletList(); });
+$("#locationArea").addEventListener("change", (e) => { pickGeo.area = e.target.value; renderOutletList(); });
 $("#locationList").addEventListener("change", (e) => {
   const box = e.target;
   if (box.id === "locationAll") {
-    const q = $("#locationSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    platformLocations().filter((l) => q.every((w) => l.search.includes(w))).forEach((l) => (box.checked ? pickSel.add(String(l.id)) : pickSel.delete(String(l.id))));
+    matchingOutlets().forEach((l) => (box.checked ? pickSel.add(String(l.id)) : pickSel.delete(String(l.id))));
   } else if (box.dataset.location) {
     box.checked ? pickSel.add(box.dataset.location) : pickSel.delete(box.dataset.location);
   }
@@ -5921,6 +5944,7 @@ $("#locationList").addEventListener("change", (e) => {
 $("#locationApply").addEventListener("click", () => applyOutlets([...pickSel]));
 $("#locationClear").addEventListener("click", () => applyOutlets([]));
 $("#locationPop").addEventListener("keydown", (e) => {
+  if (e.target.tagName === "SELECT") return;  // the arrow keys belong to the City / Subzone lists
   const items = [...$("#locationList").querySelectorAll("[data-location]")];
   const at = items.indexOf(document.activeElement);
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
