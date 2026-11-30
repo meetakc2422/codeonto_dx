@@ -59,7 +59,9 @@ TEXT_COLUMNS = {"order_id": ("order id",), "order_date": ("order date",), "statu
                 "settlement_date": ("settlement date",), "bank_utr": ("bank utr",)}
 NUMBER_COLUMNS = {"subtotal": ("subtotal (items total)",), "packaging_charge": ("packaging charge",), "discount_promo": ("restaurant discount (promo)",),
                   "discount_other": ("restaurant discount (bogo, freebies, gold, brand pack & others)",), "gst_collected": ("total gst collected from customers",),
-                  "net_order_value": ("net order value",), "commissionable_value": ("total commissionable value", "commissionable value (excludes customer gst)"),
+                  "net_order_value": ("net order value",),
+                  # the newer report splits the commissionable value in three: subtotal after restaurant discounts + packaging + GST (the GST part is 0 for most outlets)
+                  "commissionable_gst": ("commissionable value of total gst collected from customers",), "commissionable_value": ("total commissionable value", "commissionable value (excludes customer gst)"),
                   "base_fee_pct": ("base service fee %", "service fees %"), "service_fee_pct": ("total service fee %", "service fees %", "base service fee %"),
                   "service_fee": ("total service fee", "service fee", "base service fee"), "payment_fee": ("payment mechanism fee",),
                   "fees_total": ("service fee & payment mechanism fee", "service fee & payment mechanism fees"), "government_charges": ("government charges",),
@@ -74,6 +76,9 @@ class RateLimited(Exception):
 
 class NoFinanceAccess(Exception):
     """This login can't see this store's payouts; other stores are unaffected."""
+
+
+from zomato.report_layouts import KNOWN, norm  # noqa: E402
 
 
 class ReportFormatChanged(Exception):
@@ -221,7 +226,24 @@ def _number(cell) -> Decimal:
 
 
 def parse_report(content: bytes) -> list[dict]:
-    """The 'Order Level' sheet of the payout report. Raises ReportFormatChanged rather than guess."""
+    return parse_report_ex(content)[0]
+
+
+def _extra_value(v):
+    """A cell as something the database's JSON can hold; None for an empty cell."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, (int, float, Decimal)):
+        return float(v)
+    return str(v).strip()[:200] or None
+
+
+def parse_report_ex(content: bytes) -> tuple[list[dict], list[str]]:
+    """The 'Order Level' sheet of the payout report: (orders, new columns). Raises ReportFormatChanged rather than guess.
+    Every column we do not map is kept with each order in 'extra' (heading -> value), so nothing Zomato adds is lost; a heading that
+    is in none of the layouts seen so far (zomato/report_layouts.py) is also returned as a new column, for the caller to flag."""
     from openpyxl import load_workbook
 
     book = load_workbook(io.BytesIO(content), data_only=True, read_only=True)
@@ -237,6 +259,11 @@ def parse_report(content: bytes) -> list[dict]:
     if missing:
         raise ReportFormatChanged(f"missing columns: {', '.join(missing)}")
     id_col = where["order_id"]
+    mapped = set(w for w in where.values() if w is not None)
+    # not mapped: kept as they are (but never the customer's id, which this table deliberately does not hold)
+    spare = [(j, re.sub(r"\s+", " ", str(c).split("\n")[0]).strip()) for j, c in enumerate(rows[index])
+             if c is not None and j not in mapped and _header(c) != "customer id"]
+    new_columns = [name for j, name in spare if norm(rows[index][j]) not in KNOWN]
     orders = []
     for r in rows[index + 1:]:
         order_id = str(r[id_col] or "").strip().removesuffix(".0")
@@ -251,8 +278,9 @@ def parse_report(content: bytes) -> list[dict]:
             text = str(o[field] or "").strip()
             o[field] = "" if text.upper() == "NA" else text
         o["restaurant_discount"] = o.pop("discount_promo") + o.pop("discount_other")
+        o["extra"] = {name: v for j, name in spare if (v := _extra_value(r[j] if j < len(r) else None)) is not None}
         orders.append(o)
-    return orders
+    return orders, new_columns
 
 
 def statement_adjustments(breakdown: list[dict], order_additions: Decimal) -> Decimal:
@@ -323,12 +351,12 @@ def reconcile(statement: dict, orders: list[dict]) -> dict:
 
 
 _ORDER_FIELDS = ("order_id", "order_date", "status", "payment_mode", "discount_construct", "subtotal", "packaging_charge", "restaurant_discount",
-                 "gst_collected", "net_order_value", "commissionable_value", "base_fee_pct", "service_fee_pct", "service_fee", "payment_fee", "fees_total",
+                 "gst_collected", "net_order_value", "commissionable_value", "commissionable_gst", "base_fee_pct", "service_fee_pct", "service_fee", "payment_fee", "fees_total",
                  "government_charges", "other_deductions", "net_deductions", "net_additions", "payout", "settlement_status", "settlement_date",
                  "bank_utr", "unsettled_amount")
 
 
-def save(cur, outlet_id: int, cycle: dict, statement: dict, orders: list[dict] | None, now: datetime, platform: str = "zomato", result: dict | None = None) -> int:
+def save(cur, outlet_id: int, cycle: dict, statement: dict, orders: list[dict] | None, now: datetime, platform: str = "zomato", result: dict | None = None, new_columns: list[str] | None = None) -> int:
     """Store a cycle and, when its report was read, its orders and the check's result. Returns the cycle's id."""
     from psycopg.types.json import Jsonb
 
@@ -337,29 +365,31 @@ def save(cur, outlet_id: int, cycle: dict, statement: dict, orders: list[dict] |
     result = result or {}
     cur.execute("""INSERT INTO payout_cycles (outlet_id, platform, start_date, end_date, payout_date, status, utr, net_payout, order_count,
                        delivered_orders, rejected_orders, breakdown, issues, fetched_at, orders_total, adjustments, expected_payout, discrepancy,
-                       commissionable_total, service_fee_total, reconciled_at)
+                       commissionable_total, service_fee_total, reconciled_at, new_columns)
                    VALUES (%(o)s, %(platform)s, %(start)s, %(end)s, %(pd)s, %(status)s, %(utr)s, %(net)s, %(count)s, %(deliv)s, %(rej)s, %(bd)s, %(issues)s, %(now)s,
-                       %(ot)s, %(adj)s, %(exp)s, %(disc)s, %(comm)s, %(fee)s, %(rec)s)
+                       %(ot)s, %(adj)s, %(exp)s, %(disc)s, %(comm)s, %(fee)s, %(rec)s, %(newcols)s)
                    ON CONFLICT (outlet_id, platform, start_date, end_date) DO UPDATE SET payout_date = EXCLUDED.payout_date, status = EXCLUDED.status,
                        utr = EXCLUDED.utr, net_payout = EXCLUDED.net_payout, order_count = EXCLUDED.order_count, delivered_orders = EXCLUDED.delivered_orders,
                        rejected_orders = EXCLUDED.rejected_orders, breakdown = EXCLUDED.breakdown, issues = EXCLUDED.issues, fetched_at = EXCLUDED.fetched_at,
                        orders_total = EXCLUDED.orders_total, adjustments = EXCLUDED.adjustments, expected_payout = EXCLUDED.expected_payout,
                        discrepancy = EXCLUDED.discrepancy, commissionable_total = EXCLUDED.commissionable_total,
-                       service_fee_total = EXCLUDED.service_fee_total, reconciled_at = EXCLUDED.reconciled_at
+                       service_fee_total = EXCLUDED.service_fee_total, reconciled_at = EXCLUDED.reconciled_at,
+                       new_columns = EXCLUDED.new_columns
                    RETURNING id""",
                 {"o": outlet_id, "platform": platform, "start": cycle["start_date"], "end": cycle["end_date"], "pd": cycle["payout_date"], "status": cycle["status"],
                  "utr": statement["utr"] or cycle["utr"], "net": statement["net_payout"] if statement["net_payout"] is not None else cycle["net_payout"],
                  "count": statement["order_count"] or cycle["order_count"], "deliv": statement["delivered_orders"], "rej": statement["rejected_orders"],
                  "bd": Jsonb(statement["breakdown"]), "issues": Jsonb(result.get("issues", [])), "now": now, "ot": result.get("orders_total"),
                  "adj": result.get("adjustments"), "exp": result.get("expected_payout"), "disc": result.get("discrepancy"),
-                 "comm": result.get("commissionable_total"), "fee": result.get("service_fee_total"), "rec": now if orders is not None else None})
+                 "comm": result.get("commissionable_total"), "fee": result.get("service_fee_total"), "rec": now if orders is not None else None,
+                 "newcols": Jsonb(new_columns or [])})
     cycle_id = cur.fetchone()["id"]
     if orders is not None:
         cur.execute("DELETE FROM payout_orders WHERE cycle_id = %s", (cycle_id,))
         names = ", ".join(_ORDER_FIELDS)
         slots = ", ".join(f"%({f})s" for f in _ORDER_FIELDS)
-        cur.executemany(f"INSERT INTO payout_orders (cycle_id, {names}, issues) VALUES (%(cycle)s, {slots}, %(issues)s)",
-                        [{**o, "cycle": cycle_id, "issues": Jsonb(o["issues"])} for o in orders])
+        cur.executemany(f"INSERT INTO payout_orders (cycle_id, {names}, issues, extra) VALUES (%(cycle)s, {slots}, %(issues)s, %(extra)s)",
+                        [{"commissionable_gst": Decimal(0), **o, "cycle": cycle_id, "issues": Jsonb(o["issues"]), "extra": Jsonb(o.get("extra") or {})} for o in orders])
     return cycle_id
 
 
@@ -487,7 +517,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                 if (s["outlet_id"], cycle["start_date"], cycle["end_date"]) in finished and cycle["status"] == "PAID":
                     continue
                 statement = fetch_statement(cookies, res_id, cycle)
-                orders = None
+                orders, new_columns = None, []
                 if cycle["status"] == "PAID":
                     with lock:
                         allowed = tally["reports"] < MAX_REPORTS
@@ -498,11 +528,15 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                             log.warning("zomato payouts %s %s: report not ready; next run retries", res_id, cycle["end_date"])
                             tally["not_ready"] += 1
                         else:
-                            orders = parse_report(content)
+                            orders, new_columns = parse_report_ex(content)
+                            if new_columns:
+                                log.warning("zomato payouts %s %s: new columns in Zomato's sheet: %s", res_id, cycle["end_date"], ", ".join(new_columns))
+                                alerts.incident("Zomato payout sheet has new columns", ", ".join(new_columns),
+                                                "Nothing is lost: their values are saved with each order. Decide if they matter and map them in collector/zomato/payouts.py.")
                     else:
                         tally["deferred"] += 1
                 with db.transaction() as cur:
-                    save(cur, s["outlet_id"], cycle, statement, orders, datetime.now(timezone.utc))
+                    save(cur, s["outlet_id"], cycle, statement, orders, datetime.now(timezone.utc), new_columns=new_columns)
                 tally["cycles"] += 1
                 if orders is not None:
                     tally["reconciled"] += 1

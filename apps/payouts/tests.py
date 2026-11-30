@@ -68,6 +68,19 @@ class PayoutTests(TestCase):
         self.assertEqual((rows[self.good.pk]["commissionable_total"], rows[self.upcoming.pk]["commissionable_total"]), (2000.0, None))
         self.assertEqual(self.get(self.owner, "combined").json()["platforms"][0]["commissionable"], 4000.0)
 
+    def test_commissionable_value_breakup_shows_the_gst_part_and_the_fee_on_it(self):
+        # one AND-kitchen-style order: items 595 + packaging 40 - discount 0, and the 31.75 GST is charged a fee on too
+        PayoutOrder.objects.filter(cycle=self.good).update(subtotal=D("595"), packaging_charge=D("40"), restaurant_discount=D(0), gst_collected=D("31.75"),
+                                                             commissionable_value=D("666.75"), commissionable_gst=D("31.75"))
+        PayoutCycle.objects.filter(pk=self.good.pk).update(commissionable_total=D("666.75"), service_fee_total=D("153.35"))
+        d = self.get(self.owner, f"cycles/{self.good.pk}").json()["commissionable_breakup"]
+        self.assertEqual((d["items"], d["packaging"], d["gst"], d["other"], d["total"]), (595.0, 40.0, 31.75, 0.0, 666.75))
+        self.assertEqual(d["fee_on_gst"], round(153.35 * 31.75 / 666.75, 2))
+        self.assertEqual(self.get(self.owner, "summary").json()["commissionable_gst_total"], 31.75)
+        # a payout whose orders have no GST part reports 0 and no fee on it
+        other = self.get(self.owner, f"cycles/{self.bad.pk}").json()["commissionable_breakup"]
+        self.assertEqual((other["gst"], other["fee_on_gst"]), (0.0, 0.0))
+
     def test_carried_forward_is_neither_due_nor_overdue(self):
         carried = self.cycle(self.a, 2, status="CARRIED FORWARD", net=D("-404.28"), payout_in=-5)
         s = self.get(self.owner, "summary").json()

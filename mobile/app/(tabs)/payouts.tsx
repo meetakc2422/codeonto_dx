@@ -152,6 +152,7 @@ export default function Payouts() {
             <View style={s.line}><Text style={s.lineLabel}>To be paid ({d.to_be_paid_cycles})</Text><Text style={s.lineValue}>{rupees(d.to_be_paid_total)}</Text></View>
             {d.carried_forward_cycles ? <View style={s.line}><Text style={s.lineLabel}>Carried forward ({d.carried_forward_cycles})</Text><Text style={s.lineValue}>{rupees(d.carried_forward_total)}</Text></View> : null}
             {d.commissionable_total ? <View style={s.line}><Text style={s.lineLabel}>Commissionable value (fee is charged on this)</Text><Text style={s.lineValue}>{rupees(d.commissionable_total)}</Text></View> : null}
+            {d.commissionable_gst_total ? <View style={s.line}><Text style={s.lineLabel}>…of which customer GST</Text><Text style={s.lineValue}>{rupees(d.commissionable_gst_total)}</Text></View> : null}
             {d.take_rate != null ? <View style={s.line}><Text style={s.lineLabel}>Platform fees, share of sales</Text><Text style={s.lineValue}>{d.take_rate}%</Text></View> : null}
             <Text style={s.sub}>{inr.format(d.reconciled)} of {inr.format(d.cycles)} payouts checked against their orders</Text>
           </View>

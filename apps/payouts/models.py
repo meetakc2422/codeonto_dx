@@ -24,6 +24,7 @@ class PayoutCycle(models.Model):
     commissionable_total = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     service_fee_total = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     issues = models.JSONField(default=list, help_text="Problem codes found when checking this cycle")
+    new_columns = models.JSONField(default=list, help_text="Columns in the platform's report that none of the layouts seen so far has; their values are kept in each order's extra")
     reconciled_at = models.DateTimeField(null=True, blank=True)
     fetched_at = models.DateTimeField()
 
@@ -52,6 +53,7 @@ class PayoutOrder(models.Model):
     gst_collected = models.DecimalField(max_digits=12, decimal_places=4, default=0)
     net_order_value = models.DecimalField(max_digits=12, decimal_places=4, default=0)
     commissionable_value = models.DecimalField(max_digits=12, decimal_places=4, default=0)
+    commissionable_gst = models.DecimalField(max_digits=12, decimal_places=4, default=0, help_text="The part of the commissionable value that is customer GST (Zomato's newer report; 0 for most outlets)")
     base_fee_pct = models.DecimalField(max_digits=7, decimal_places=4, default=0, help_text="The contract rate, before any distance fee")
     service_fee_pct = models.DecimalField(max_digits=7, decimal_places=4, default=0, help_text="Base rate plus any distance fee")
     service_fee = models.DecimalField(max_digits=12, decimal_places=4, default=0)
@@ -67,6 +69,7 @@ class PayoutOrder(models.Model):
     bank_utr = models.CharField(max_length=255, blank=True)
     unsettled_amount = models.DecimalField(max_digits=12, decimal_places=4, default=0)
     issues = models.JSONField(default=list)
+    extra = models.JSONField(default=dict, blank=True, help_text="Every report column we do not map, heading -> value, so a column the platform adds is never lost")
 
     class Meta:
         db_table = "payout_orders"

@@ -14,7 +14,9 @@ from rest_framework.exceptions import PermissionDenied
 from apps.outlets.access import is_staff
 
 from .lines import guess_kind, lines, needs_review
-from .models import PayoutCycle, PayoutLineType
+from django.db.models import Sum
+
+from .models import PayoutCycle, PayoutLineType, PayoutOrder
 
 ISSUE_LABELS = {
     "payout_mismatch": "Payout doesn't match its orders",
@@ -71,7 +73,7 @@ def _cycle_json(c: PayoutCycle) -> dict:
             "payout_date": c.payout_date, "status": c.status, "utr": c.utr, "net_payout": _money(c.net_payout),
             "order_count": c.order_count, "orders_total": _money(c.orders_total), "adjustments": _money(c.adjustments),
             "expected_payout": _money(c.expected_payout), "discrepancy": _money(c.discrepancy),
-            "reconciled": c.reconciled_at is not None, "issues": _issues(c),
+            "reconciled": c.reconciled_at is not None, "issues": _issues(c), "new_columns": c.new_columns,
             "commissionable_total": _money(c.commissionable_total) if c.commissionable_total is not None else None}
 
 
@@ -101,6 +103,7 @@ def payout_summary(request, brand_id):
         "discrepancy_total": _money(sum(abs(c.discrepancy or 0) for c in cycles if "deductions_carried" not in issues_of[c.id])),
         "carried_total": _money(sum(-(c.expected_payout or 0) for c in cycles if "deductions_carried" in issues_of[c.id])),
         "commissionable_total": _money(commissionable) if commissionable else None,
+        "commissionable_gst_total": _money(PayoutOrder.objects.filter(cycle__in=qs, commissionable_gst__gt=0).aggregate(t=Sum("commissionable_gst"))["t"]) if commissionable else None,
         "service_fee_total": _money(fees) if commissionable else None,
         "take_rate": round(float(fees) / float(commissionable) * 100, 2) if commissionable else None,
         "issues": [{"code": k, "label": ISSUE_LABELS.get(k, k), "count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])],
@@ -481,7 +484,7 @@ def payout_cycle_detail(request, brand_id, cycle_id):
     require_module(request.user, get_brand(request.user, brand_id), "reconciliation")
     c = get_object_or_404(in_scope(PayoutCycle.objects.filter(outlet__brand_id=brand_id), request.user).select_related("outlet"), pk=cycle_id)
     return Response({
-        **_cycle_json(c), "breakdown": c.breakdown, "delivered_orders": c.delivered_orders, "rejected_orders": c.rejected_orders,
+        **_cycle_json(c), "commissionable_breakup": _commissionable_breakup(c), "breakdown": c.breakdown, "delivered_orders": c.delivered_orders, "rejected_orders": c.rejected_orders,
         "issue_labels": ISSUE_LABELS,
         "orders": [{"order_id": o.order_id, "order_date": o.order_date, "status": o.status, "payment_mode": o.payment_mode,
                     "gross_value": _money(o.subtotal + o.packaging_charge + o.gst_collected), "net_order_value": _money(o.net_order_value), "base_fee_pct": _money(o.base_fee_pct), "service_fee_pct": _money(o.service_fee_pct), "fees_total": _money(o.fees_total),
@@ -490,6 +493,21 @@ def payout_cycle_detail(request, brand_id, cycle_id):
                     "settlement_date": o.settlement_date, "unsettled_amount": _money(o.unsettled_amount), "issues": o.issues}
                    for o in c.orders.all()],
     })
+
+
+def _commissionable_breakup(c: PayoutCycle) -> dict | None:
+    """What the commissionable value is made of, as Zomato's order sheet builds it: subtotal after restaurant discounts, packaging,
+    and the customer GST that is charged a fee on (0 for most outlets). 'other' is whatever is left, so the lines always add up."""
+    if not c.commissionable_total:
+        return None
+    a = c.orders.filter(commissionable_value__gt=0).aggregate(sub=Sum("subtotal"), disc=Sum("restaurant_discount"), pack=Sum("packaging_charge"),
+                                                              gst=Sum("commissionable_gst"), total=Sum("commissionable_value"))
+    zero = Decimal(0)
+    items, pack, gst, total = (a["sub"] or zero) - (a["disc"] or zero), a["pack"] or zero, a["gst"] or zero, a["total"] or zero
+    other = total - items - pack - gst
+    fee = c.service_fee_total or zero
+    return {"items": _money(items), "packaging": _money(pack), "gst": _money(gst), "other": _money(other) if abs(other) >= Decimal("0.5") else 0.0,
+            "total": _money(total), "fee_on_gst": _money((fee * gst / total).quantize(Decimal("0.01"))) if gst and total else 0.0}
 
 
 def _new_lines(qs) -> list[dict]:

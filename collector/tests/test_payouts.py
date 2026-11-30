@@ -139,6 +139,35 @@ class Parsing(unittest.TestCase):
             parse_report(workbook(headers=["Something else"], rows=[]))
 
 
+    def test_the_gst_part_of_the_commissionable_value_is_read_when_the_sheet_has_it(self):
+        headers = ["Order ID", "Order date", "Order status (Delivered/ Cancelled/ Rejected)", "Commissionable value of Total GST collected from customers\n[(8) x share]",
+                   "Total commissionable value", "Base service fee %", "Total service fee", "Net order value", "Net Deductions", "Net Additions",
+                   "Order level Payout", "Settlement status"]
+        row = [5, "2026-10-27 10:00:00", "DELIVERED", 31.75, 666.75, 23, 153.35, 666.75, 0, 0, 500, "settled"]
+        self.assertEqual(parse_report(workbook(headers=headers, rows=[row]))[0]["commissionable_gst"], D("31.75"))
+        # a report without the column (older layouts, or most outlets) reads as no GST part
+        self.assertEqual(parse_report(workbook())[0]["commissionable_gst"], D(0))
+
+
+    def test_every_unmapped_column_is_kept_and_an_unseen_one_is_reported(self):
+        from zomato.payouts import parse_report_ex
+        headers = ["Order ID", "Order date", "Order status (Delivered/ Cancelled/ Rejected)", "Total commissionable value", "Base service fee %", "Total service fee %",
+                   "Total service fee", "Net order value", "Net Deductions", "Net Additions", "Order level Payout", "Settlement status", "Customer ID",
+                   "Week no.", "Actual order distance (km)", "Brand new fee\n[(3) + (4)]"]
+        row = [7, "2026-11-01 10:00:00", "DELIVERED", 100, 10, 10, 10, 100, 10, 0, 90, "settled", "CUST-SECRET", 44, 3.2, 12.5]
+        orders, new = parse_report_ex(workbook(headers=headers, rows=[row]))
+        self.assertEqual(new, ["Brand new fee"])  # known columns (Week no., distance) are not reported, the unseen one is
+        self.assertEqual(orders[0]["extra"], {"Week no.": 44.0, "Actual order distance (km)": 3.2, "Brand new fee": 12.5})  # all kept; never the customer id
+        self.assertNotIn("CUST-SECRET", str(orders[0]))
+
+    def test_a_reworded_formula_or_the_three_layouts_seen_in_november_are_not_new_columns(self):
+        from zomato.report_layouts import KNOWN, SEEN_HEADERS, norm
+        self.assertTrue(all(norm(h) in KNOWN for h in SEEN_HEADERS))
+        self.assertIn(norm("Net order value\n[(1) + (2) - (4)]"), KNOWN)
+        self.assertIn(norm("Total service fee %  [12+13]"), KNOWN)
+        self.assertNotIn(norm("Zomato loyalty fee [(2) * 3%]"), KNOWN)
+
+
 class Checks(unittest.TestCase):
     def statement(self, **over):
         return {**parse_details(DETAILS), "order_count": 1, **over}

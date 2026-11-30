@@ -2533,7 +2533,7 @@ async function renderReconciliation(page) {
       <div class="rc-stat"><small>Unexplained difference</small><b>${rupees(summary.discrepancy_total)}</b></div>
       <div class="rc-stat"><small>Paid</small><b>${rupees(summary.paid_total)}</b>${summary.zero_payouts ? `<span>${inr.format(summary.zero_payouts)} were ₹0 after ads and Hyperpure</span>` : ""}</div>
       <div class="rc-stat"><small>To be paid</small><b>${rupees(summary.to_be_paid_total)}</b><span>${inr.format(summary.to_be_paid_cycles)} payouts${summary.carried_forward_cycles ? ` · ${inr.format(summary.carried_forward_cycles)} carried forward` : ""}</span></div>
-      <div class="rc-stat"><small>Commission take rate</small><b>${summary.take_rate == null ? "—" : `${summary.take_rate.toFixed(2)}%`}</b><span>${summary.commissionable_total ? `${rupees(summary.service_fee_total)} fee on ${rupees(summary.commissionable_total)} commissionable` : "service fee on checked orders"}</span></div>
+      <div class="rc-stat"><small>Commission take rate</small><b>${summary.take_rate == null ? "—" : `${summary.take_rate.toFixed(2)}%`}</b><span>${summary.commissionable_total ? `${rupees(summary.service_fee_total)} fee on ${rupees(summary.commissionable_total)} commissionable${summary.commissionable_gst_total ? ` · ${rupees(summary.commissionable_gst_total)} of it is customer GST` : ""}` : "service fee on checked orders"}</span></div>
     </div>
     ${summary.new_lines?.length && state.me.is_staff ? `<details class="card new-lines" style="margin-bottom:12px"><summary><b>${plural(summary.new_lines.length, "new statement line")}</b> to review <span class="muted">· lines we haven't seen on a Zomato or Swiggy statement before, click to open</span></summary>
       <p class="muted" style="margin-top:10px">These appeared on Zomato or Swiggy payout statements for the first time. Until reviewed they count as deductions not tied to orders, and aren't counted as ad spend.</p>
@@ -2630,6 +2630,17 @@ async function renderReconciliation(page) {
 // each statement line as a share of the net order value, like Zomato's own payout analytics (deductions shown as positive shares)
 // Zomato: the commissionable value (what the service fee is charged on), shown as a line just above Service Fee (C)
 const commRow = (platform, secId, v) => (platform === "zomato" && secId === "service_fee" && v ? `<tr class="comm-row"><td class="muted"><i>Commissionable value</i> <small>(service fee is charged on this)</small></td><td class="muted"><i>${rupees(v)}</i></td></tr>` : "");
+// one payout: what the commissionable value is made of. When some of it is customer GST (Zomato does this for a few outlets) the GST row is highlighted with the fee it costs.
+function commBreakup(d, secId) {
+  const b = d.commissionable_breakup;
+  if (d.platform !== "zomato" || secId !== "service_fee" || !b || !b.total) return "";
+  if (!b.gst) return commRow("zomato", secId, b.total);
+  const row = (label, v, cls = "muted") => `<tr class="comm-row"><td class="${cls}"><i>${label}</i></td><td class="${cls}"><i>${rupees(v)}</i></td></tr>`;
+  return row("Commissionable value: items after restaurant discounts", b.items) + row("Commissionable value: packaging", b.packaging)
+    + row("Commissionable value: customer GST <small>(Zomato charges its fee on this too)</small>", b.gst, "payout-culprit")
+    + (b.other ? row("Commissionable value: other", b.other) : "")
+    + row("Commissionable value (total)", b.total) + row(`Service fee charged on the GST part`, b.fee_on_gst, "payout-culprit");
+}
 function stmtBase(sections) {
   const s = sections.find((x) => /^net order value/i.test(x.label || "")) || sections.find((x) => /^(total_order_value|total_customer_paid|gross_order_value)$/.test(x.id || ""));
   return s ? Math.abs(Number(s.value)) || null : null;
@@ -3037,7 +3048,8 @@ async function togglePayoutDetail(tr, id) {
     <div class="payout-columns">
       <div>
         <h4>${d.platform === "swiggy" ? "Swiggy" : "Zomato"}'s statement</h4>
-        ${d.breakdown.length ? `<table class="payout-statement"><tbody>${(() => { const base = stmtBase(d.breakdown); return d.breakdown.map((s) => `${commRow(d.platform, s.id, d.commissionable_total)}<tr class="section"><td>${esc(s.label)}</td><td>${rupees(s.value)}</td></tr>
+        ${d.new_columns?.length ? `<p class="muted" style="margin:0 0 8px">Zomato added ${plural(d.new_columns.length, "column")} to this payout's order sheet: ${esc(d.new_columns.join(", "))}. Their values are saved with each order.</p>` : ""}
+        ${d.breakdown.length ? `<table class="payout-statement"><tbody>${(() => { const base = stmtBase(d.breakdown); return d.breakdown.map((s) => `${commBreakup(d, s.id)}<tr class="section"><td>${esc(s.label)}</td><td>${rupees(s.value)}</td></tr>
           ${s.items.filter((i) => i.value).map((i) => `<tr class="${(carried || gap) && bigLines.some((l) => l.label === i.label && l.value === i.value) ? "payout-culprit" : ""}"><td class="muted">${esc(i.label)}</td><td class="muted">${rupees(i.value)}</td></tr>`).join("")}`).join("") + `<tr class="section total"><td>Net payout</td><td>${rupees(d.net_payout)}</td></tr>`; })()}</tbody></table>` : '<p class="muted">No statement available.</p>'}
       </div>
       <div>
