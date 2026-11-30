@@ -196,6 +196,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             refused_by.setdefault(login_of(s), []).append(str(s["res_id"]))
         elif not err:
             answered[login_of(s)] = answered.get(login_of(s), 0) + 1
+    for acc_id in answered:  # a login that answered stores is alive: lift an 'expired' flag that an earlier refusal left behind
+        db.clear_session_expired(acc_id)
     for s, items, err in results:
         if isinstance(err, PermissionError):
             acc_id = login_of(s)

@@ -15,7 +15,7 @@ import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from core import config as cfg, db
+from core import config as cfg, db, retry
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -163,15 +163,17 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     for acc_id, outlets in groups.items():
         cookies = _cookies(db.load_credentials(by_id[acc_id]))
         res_ids = list(outlets)
-        refused = None
+        refused, answered = None, 0
         for i in range(0, len(res_ids), BATCH):
             batch = res_ids[i:i + BATCH]
             for w_start, w_end in windows:
                 try:
-                    rows = _fetch(cookies, batch, w_start, w_end, outlets)
+                    rows, cookies = retry.recheck(lambda c: _fetch(c, batch, w_start, w_end, outlets), cookies,
+                                                  lambda: _cookies(db.load_credentials(by_id[acc_id])))
                     with db.transaction() as cur:
                         _save(cur, rows)
                     total += len(rows)
+                    answered += 1
                     log.info("zomato item sales %s: %s stores, %s to %s: %s item-days", by_id[acc_id]["label"], len(batch), w_start, w_end, len(rows))
                 except PermissionError as e:
                     log.error("zomato item sales %s: %s; skipping this login's stores", by_id[acc_id]["label"], e)
@@ -183,5 +185,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                     ok = False
             if refused is False:
                 break
+        if refused is None and answered:  # the login answered all the way through: any 'expired' flag from an earlier refusal is out of date
+            db.clear_session_expired(acc_id)
     log.info("zomato item sales: %s item-days saved", total)
     return ok

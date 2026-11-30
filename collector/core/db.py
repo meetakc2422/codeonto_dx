@@ -166,6 +166,19 @@ def mark_session_expired(account_id: int, reason: str) -> None:
         log.warning("Couldn't mark account %s as expired: %s", account_id, e)
 
 
+def clear_session_expired(account_id: int) -> None:
+    """A login that has just answered is not expired: lift a flag an earlier refusal left behind (a block or a blip that has passed). Never raises."""
+    try:
+        with transaction() as cur:
+            cur.execute("UPDATE platform_accounts SET session_expired_at = NULL, session_error = '' WHERE id = %s AND session_expired_at IS NOT NULL", (account_id,))
+            if cur.rowcount:
+                from .common import log
+                log.info("Account %s answered again: its 'expired' flag was cleared", account_id)
+    except Exception as e:  # noqa: BLE001
+        from .common import log
+        log.warning("Couldn't clear the expired flag of account %s: %s", account_id, e)
+
+
 def mark_session_expired_by_label(platform: str, label: str, reason: str) -> None:
     try:
         with transaction() as cur:

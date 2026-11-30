@@ -91,3 +91,20 @@ def fetch_all(stores: list, fetch_one, workers: int, what: str, slow: tuple = ()
         still = sum(1 for i in again if results[i][2] is not None)
         log.info("%s: retry round recovered %s of %s", what, len(again) - still, len(again))
     return results
+
+
+def recheck(call, cookies, reload, wait: float = None, sleep=time.sleep):
+    """call(cookies) -> result, for a job that holds one login for many minutes. A refusal in the middle is not yet proof the login is dead:
+    the login may have been renewed meanwhile (reload() gives what is saved now), or Zomato may have refused one request. So on a refusal it
+    retries once, with the saved login if that changed, otherwise after a short wait. Still refused: the PermissionError goes up and the caller
+    can call the login expired. Returns (result, the cookies that worked)."""
+    try:
+        return call(cookies), cookies
+    except PermissionError:
+        fresh = reload()
+        if fresh != cookies:
+            log.warning("a refusal, but the login saved now is not the one this run started with: retrying with the new one")
+        else:
+            sleep(ROUND_WAIT if wait is None else wait)
+            log.warning("a refusal in the middle of a run: waiting and trying once more before calling the login expired")
+        return call(fresh), fresh
