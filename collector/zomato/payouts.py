@@ -514,8 +514,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                     return
                 # a cycle that is PAID in our copy and still PAID on Zomato is done; if Zomato now says something else
                 # (a held or reversed payout), read it again so our status follows
-                if (s["outlet_id"], cycle["start_date"], cycle["end_date"]) in finished and cycle["status"] == "PAID":
-                    continue
+                if not force and (s["outlet_id"], cycle["start_date"], cycle["end_date"]) in finished and cycle["status"] == "PAID":
+                    continue  # (--force reads it again anyway, e.g. to pick up columns the parser did not keep before)
                 statement = fetch_statement(cookies, res_id, cycle)
                 orders, new_columns = None, []
                 if cycle["status"] == "PAID":
