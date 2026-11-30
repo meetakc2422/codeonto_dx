@@ -4406,6 +4406,9 @@ async function drawCompMap(el, key, me, comps, onCompare) {
 const MARKET_NAMES = { zomato: "Zomato", swiggy: "Swiggy" };
 const zName = () => MARKET_NAMES[state.compTab] || "Zomato";
 async function renderCompetition(page) {
+  // the platform filter at the top picks the matching tab, once each time it changes; a tab clicked afterwards is kept
+  if (MARKET_NAMES[state.platform] && state.compFollow !== state.platform) { state.compTab = state.platform; state.compFollow = state.platform; }
+  else if (!state.platform) state.compFollow = "";
   const tab = state.compTab || "google";
   page.innerHTML = `<div class="comp-tabs">
       <button class="${tab === "google" ? "active" : ""}" data-ctab="google">Google</button>
