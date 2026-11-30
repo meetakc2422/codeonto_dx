@@ -373,22 +373,3 @@ class DishMatchingIceCream(SimpleTestCase):
     def test_the_same_flavour_still_matches(self):
         from .market_export import _match
         self.assertEqual(_match({"name": "Anjeer Ice Cream", "veg": True}, [{"name": "Anjeer Ice Cream (100 ml)", "veg": True}])[0]["name"], "Anjeer Ice Cream (100 ml)")
-
-
-class SearchVegSwitchTests(SimpleTestCase):
-    """The veg switch is sent only when asked for, so nothing changes for the searches the page already runs."""
-
-    place = {"lat": 28.6, "lng": 77.2, "city_id": 1, "entity_type": "subzone", "entity_id": "1", "place_type": "DSZ", "place_id": "1", "cell_id": "1", "place_name": "x"}
-
-    def body_sent(self, **kw):
-        from unittest import mock
-        from apps.competition import zomato
-        with mock.patch.object(zomato, "post", return_value={"results": []}) as p, mock.patch.object(zomato, "_search_location", return_value={}):
-            zomato.search_restaurants(self.place, "milano", **kw)
-        return p.call_args[0][1]
-
-    def test_not_sent_by_default(self):
-        self.assertNotIn("user_selected_menu_dietery_prefs", self.body_sent())
-
-    def test_sent_when_asked_for(self):
-        self.assertEqual(self.body_sent(veg_only=True)["user_selected_menu_dietery_prefs"], ["veg"])

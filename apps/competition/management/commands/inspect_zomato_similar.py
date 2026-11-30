@@ -1,10 +1,10 @@
-"""Look at what Zomato's search returns for a restaurant's own name: is there a "similar options" list, and does the veg switch change anything?
+"""Look at what Zomato's search returns for a restaurant's own name: is there a "similar options" list?
 
-    python manage.py inspect_zomato_similar <outlet number or part of its name> ["restaurant name to search"] [--veg]
+    python manage.py inspect_zomato_similar <outlet number or part of its name> ["restaurant name to search"]
 
 Runs the same search the competition page runs, at the outlet's saved spot, and prints the SHAPE of the answer: each block's type and title, and the
-restaurants inside it (name, rating, distance). With --veg it asks again with the app's veg switch on and says which restaurants appeared or
-went. Read-only: nothing is saved, and no session or token is printed."""
+restaurants inside it (name, rating, distance). A plain keyword search is ignored by Zomato unless it carries what the app attaches when an
+autosuggest entry is tapped, so this shows the generic nearby list. Read-only: nothing is saved, and no session or token is printed."""
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 
@@ -39,14 +39,13 @@ def outline(raw: dict) -> list[dict]:
 
 
 class Command(BaseCommand):
-    help = "Show the blocks and restaurants Zomato's search returns for a name, and the effect of the veg switch (read-only)."
+    help = "Show the blocks and restaurants Zomato's search returns for a name (read-only)."
 
     def add_arguments(self, parser):
         parser.add_argument("outlet", help="the outlet's number, or part of its name")
         parser.add_argument("query", nargs="?", default="", help="what to search for (default: the outlet's brand name)")
-        parser.add_argument("--veg", action="store_true", help="also search with the veg switch on and compare")
 
-    def handle(self, *args, outlet, query, veg, **opts):
+    def handle(self, *args, outlet, query, **opts):
         spots = MarketSpot.objects.filter(platform="zomato").select_related("outlet__brand")
         spots = spots.filter(outlet_id=int(outlet)) if outlet.isdigit() else spots.filter(
             Q(outlet__outlet_name__icontains=outlet) | Q(outlet__brand__name__icontains=outlet) | Q(outlet__area__icontains=outlet))
@@ -67,11 +66,3 @@ class Command(BaseCommand):
                 names.add(r.get("name"))
                 self.stdout.write(f"     - {r.get('name')}  rating {r.get('rating')}  {r.get('distance_km')} km")
         self.stdout.write(f"\nTop-level keys of the answer: {sorted(raw[0].keys()) if raw else []}")
-        if veg:
-            raw_v = []
-            zomato.search_restaurants(spot, query, raw_out=raw_v, veg_only=True)
-            veg_names = {r.get("name") for b in (outline(raw_v[0]) if raw_v else []) for r in b["restaurants"]}
-            all_names = {r.get("name") for b in blocks for r in b["restaurants"]}
-            self.stdout.write(f"\nVeg switch ON: {len(veg_names)} restaurants (was {len(all_names)}).")
-            self.stdout.write(f"  appeared with veg on: {sorted(veg_names - all_names)[:10]}")
-            self.stdout.write(f"  gone with veg on:     {sorted(all_names - veg_names)[:10]}")
