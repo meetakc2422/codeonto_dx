@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
 import { Chip, Sheet } from '../../components/inbox';
 import { ErrorBox, inr } from '../../components/ui';
 import { Reveal, SkeletonCards } from '../../components/motion';
 import { useFilters } from '../../context/FilterContext';
 import { apiClient, errorText } from '../../services/api';
-import { Light } from '../../constants/Colors';
+import { Light, noOutline } from '../../constants/Colors';
 
 // Competition as an inbox: who you are up against nearby, best-rated first. Tap a few and compare them head to head.
 const C = Light;
@@ -93,7 +93,72 @@ function HeadToHead({ d, onClose }: { d: any; onClose: () => void }) {
   );
 }
 
-function Rival({ r, picked, onPick }: { r: any; picked: boolean; onPick: () => void }) {
+/** Add competitors: what the app suggests nearby, or a search by restaurant, dish or cuisine. */
+function AddSheet({ brandId, outletId, platform, platformName, hasUs, onClose, onChanged }: { brandId: number; outletId: number; platform: string; platformName: string; hasUs: boolean; onClose: () => void; onChanged: () => void }) {
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState<any[] | null>(null);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [added, setAdded] = useState<string[]>([]);
+  const base = `/brands/${brandId}/competition/${outletId}/${platform}`;
+  const sug = useQuery({ queryKey: ['comp-suggested', brandId, outletId, platform], queryFn: async () => (await apiClient.get(`${base}/suggested`, { timeout: 90000 })).data });
+
+  const search = async () => {
+    if (!q.trim()) return;
+    setBusy('search'); setMsg('');
+    try { const r = (await apiClient.post(`${base}/search`, { q: q.trim() }, { timeout: 90000 })).data; setResults(r.results || []); if (!(r.results || []).length) setMsg('Nothing found for that.'); }
+    catch (e) { setMsg(errorText(e)); } finally { setBusy(''); }
+  };
+  const track = async (r: any) => {
+    setBusy(r.res_id); setMsg('');
+    try { await apiClient.post(`${base}/track`, { res_id: r.res_id, name: r.name, distance_km: r.distance_km ?? null, delivery_time: r.delivery_time || '' }, { timeout: 90000 }); setAdded((a) => [...a, r.res_id]); onChanged(); }
+    catch (e) { setMsg(errorText(e)); } finally { setBusy(''); }
+  };
+  const markUs = async (r: any) => {
+    setBusy(r.res_id); setMsg('');
+    try { await apiClient.post(`${base}/us`, { res_id: r.res_id }); onChanged(); setMsg(`${r.name} is now marked as your listing.`); }
+    catch (e) { setMsg(errorText(e)); } finally { setBusy(''); }
+  };
+  const row = (r: any) => {
+    const done = r.tracked || added.includes(r.res_id);
+    return (
+      <View key={r.res_id} style={s.addRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.itemSm} numberOfLines={2}>{r.name}{r.rating != null ? `  ·  ${Number(r.rating).toFixed(1)} ★` : ''}</Text>
+          <Text style={s.sub} numberOfLines={2}>{[r.area, r.cost_for_two || r.cost_text, r.distance_km != null ? `${Number(r.distance_km).toFixed(1)} km` : '', (r.cuisines || []).slice(0, 3).join(', ')].filter(Boolean).join(' · ')}</Text>
+        </View>
+        {r.is_us ? <Text style={s.addDone}>This is you</Text>
+          : busy === r.res_id ? <ActivityIndicator color={C.accent} />
+          : done ? <Text style={s.addDone}>Added ✓</Text>
+          : <View style={{ gap: 6, alignItems: 'flex-end' }}>
+              <Pressable style={s.addBtn} onPress={() => track(r)}><Text style={s.addBtnT}>Add</Text></Pressable>
+              {!hasUs ? <Pressable onPress={() => markUs(r)}><Text style={s.remove}>This is us</Text></Pressable> : null}
+            </View>}
+      </View>
+    );
+  };
+  const picks: any[] = sug.data?.suggestions || [];
+  return (
+    <Sheet title={`Add ${platformName} competitors`} onClose={onClose}>
+      <View style={s.searchRow}>
+        <TextInput style={s.search} value={q} onChangeText={setQ} placeholder="Restaurant, dish or cuisine…" placeholderTextColor={C.muted} returnKeyType="search" onSubmitEditing={search} />
+        <Pressable style={s.addBtn} onPress={search}><Text style={s.addBtnT}>Search</Text></Pressable>
+      </View>
+      {msg ? <Text style={[s.sub, { marginTop: 8 }]}>{msg}</Text> : null}
+      {busy === 'search' ? <ActivityIndicator color={C.accent} style={{ marginTop: 16 }} /> : null}
+      {results ? results.map(row) : (
+        <>
+          <Text style={s.panelT2}>Suggested nearby</Text>
+          {sug.isLoading ? <><ActivityIndicator color={C.accent} style={{ marginTop: 12 }} /><Text style={s.sub}>Looking at what's around…</Text></>
+            : sug.error ? <Text style={s.sub}>{errorText(sug.error)}</Text>
+            : picks.length ? picks.map(row) : <Text style={s.sub}>{sug.data?.detail || 'No suggestions right now. Try the search above.'}</Text>}
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+function Rival({ r, picked, onPick, onRemove }: { r: any; picked: boolean; onPick: () => void; onRemove: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <Pressable style={[s.card, picked && s.cardOn]} onPress={() => setOpen(!open)}>
@@ -112,6 +177,7 @@ function Rival({ r, picked, onPick }: { r: any; picked: boolean; onPick: () => v
           <Text style={s.sub}>Avg item ₹{r.avg_price ?? '—'} · {r.veg_pct ?? '—'}% veg · {r.photo_pct ?? '—'}% with a photo · {r.out_of_stock ?? 0} out of stock</Text>
           {(r.offers || []).slice(0, 3).map((o: any, i: number) => <Text key={i} style={s.offer}>🏷 {typeof o === 'string' ? o : o.text}</Text>)}
           {r.top_sellers?.length ? <Text style={s.sub}>Best sellers: {r.top_sellers.map((t: any) => t.name).join(', ')}</Text> : null}
+          <Pressable onPress={onRemove} hitSlop={8}><Text style={s.remove}>Stop comparing with this one</Text></Pressable>
         </View>
       ) : null}
     </Pressable>
@@ -124,7 +190,8 @@ export default function Competition() {
   const [outletId, setOutletId] = useState<number | null>(null);
   const [platform, setPlatform] = useState('zomato');
   const [picked, setPicked] = useState<string[]>([]);
-  const [sheet, setSheet] = useState<'' | 'outlets' | 'h2h'>('');
+  const [sheet, setSheet] = useState<'' | 'outlets' | 'h2h' | 'add'>('');
+  const qc = useQueryClient();
   const [compare, setCompare] = useState<string[]>([]);
 
   useEffect(() => { if (filterPlatform) setPlatform(filterPlatform); }, [filterPlatform]);
@@ -146,6 +213,8 @@ export default function Competition() {
     queryFn: async () => (await apiClient.get(`/brands/${id}/competition/${oid}/${platform}/head-to-head`, { params: { res_ids: compare.join(',') }, timeout: 90000 })).data,
   });
 
+  const changed = () => { overview.refetch(); qc.invalidateQueries({ queryKey: ['comp-suggested'] }); };
+  const remove = async (rid: string) => { try { await apiClient.post(`/brands/${id}/competition/${oid}/${platform}/track`, { res_id: rid, tracked: false }); setPicked((p) => p.filter((x) => x !== rid)); overview.refetch(); } catch { /* the list stays as it was */ } };
   const toggle = (rid: string) => setPicked((p) => (p.includes(rid) ? p.filter((x) => x !== rid) : [...p, rid]));
   const open = () => { setCompare(picked.length ? picked : rivals.slice(0, 3).map((r) => r.res_id)); setSheet('h2h'); };
   const median = useMemo(() => { const v = rivals.map((r) => r.rating).filter((x) => x != null).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; }, [rivals]);
@@ -168,6 +237,7 @@ export default function Competition() {
         {PLATFORMS.map(([k, label]) => <Chip key={k} label={label} on={platform === k} onPress={() => setPlatform(k)} />)}
         <View style={s.sep} />
         {list.length > 1 ? <Chip label={`${outletLabel} ▾`} on onPress={() => setSheet('outlets')} /> : null}
+        {oid ? <Chip label="＋ Add" linked onPress={() => setSheet('add')} /> : null}
       </ScrollView>
 
       {outlets.isLoading || overview.isLoading ? <SkeletonCards /> : outlets.error ? <ErrorBox text={errorText(outlets.error)} onRetry={() => outlets.refetch()} />
@@ -183,12 +253,12 @@ export default function Competition() {
                 <View style={s.cell}><Text style={s.stripV}>{rivals.length}</Text><Text style={s.stripL}>Competitors</Text></View>
               </View>
             ) : null}
-            {!d.our_res_id ? <Text style={s.empty}>We couldn't find this outlet's own {d.platform_name} listing yet. Open it on the website and mark "This is us".</Text>
-              : rivals.length === 0 ? <Text style={s.empty}>No competitors are tracked for this outlet on {d.platform_name} yet. Add some on the website.</Text>
+            {!d.our_res_id ? <View><Text style={s.empty}>We couldn't find this outlet's own {d.platform_name} listing yet. Search for your restaurant and tap "This is us".</Text><Pressable style={[s.cta, { marginTop: 14 }]} onPress={() => setSheet('add')}><Text style={s.ctaT}>Find our listing</Text></Pressable></View>
+              : rivals.length === 0 ? <View><Text style={s.empty}>No competitors are tracked for this outlet on {d.platform_name} yet.</Text><Pressable style={[s.cta, { marginTop: 14 }]} onPress={() => setSheet('add')}><Text style={s.ctaT}>Add competitors</Text></Pressable></View>
               : (
                 <>
                   <Text style={s.count}>Best rated first · tick the ones to compare</Text>
-                  {rivals.map((r, i) => <Reveal key={r.res_id} i={i}><Rival r={r} picked={picked.includes(r.res_id)} onPick={() => toggle(r.res_id)} /></Reveal>)}
+                  {rivals.map((r, i) => <Reveal key={r.res_id} i={i}><Rival r={r} picked={picked.includes(r.res_id)} onPick={() => toggle(r.res_id)} onRemove={() => remove(r.res_id)} /></Reveal>)}
                 </>
               )}
           </View>
@@ -203,6 +273,7 @@ export default function Competition() {
           ))}
         </Sheet>
       ) : null}
+      {sheet === 'add' && id && oid ? <AddSheet brandId={id} outletId={oid} platform={platform} platformName={d?.platform_name || platform} hasUs={!!d?.our_res_id} onClose={() => setSheet('')} onChanged={changed} /> : null}
       {sheet === 'h2h' ? (
         h2h.data ? <HeadToHead d={h2h.data} onClose={() => setSheet('')} /> : (
           <Sheet title="Head to head" onClose={() => setSheet('')}>
@@ -253,6 +324,14 @@ const s = StyleSheet.create({
   fill: { height: 8, borderRadius: 99 },
   barV: { width: 64, textAlign: 'right', color: C.ink, fontSize: 12, fontWeight: '800' },
   fix: { color: C.bad, fontSize: 12, marginTop: 8, lineHeight: 17 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  search: { ...noOutline, flex: 1, minWidth: 0, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, fontSize: 13, borderWidth: 1, borderColor: C.line },
+  addRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.line },
+  addBtn: { backgroundColor: C.accent, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 16 },
+  addBtnT: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  addDone: { color: C.good, fontWeight: '800', fontSize: 12 },
+  remove: { color: C.accent, fontSize: 12, fontWeight: '700', marginTop: 6 },
+  panelT2: { color: C.ink, fontSize: 15, fontWeight: '800', marginTop: 14, marginBottom: 2 },
   gapRow: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: C.line },
   gapDish: { color: C.ink, fontSize: 13, fontWeight: '700' },
   gapP: { color: C.muted, fontSize: 12, marginTop: 2 },
