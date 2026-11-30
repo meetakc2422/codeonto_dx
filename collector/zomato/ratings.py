@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from core import config as cfg, db
+from core import alerts, config as cfg, db
 from core.common import ConfigError, log, require_env, save_session, session_path
 
 URL = cfg.text("ZOMATO_RATINGS_URL", "https://api.zomato.com/merchant-gw/app/reviews/get-restaurant-ratings")
@@ -134,6 +134,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                         raise
         except PermissionError as e:
             log.error("zomato ratings %s: %s", label, e)
+            # the merchant-app token is not the account's dashboard login, so no banner knows about it: tell ops directly
+            alerts.incident(f"Zomato ratings: the merchant-app login for '{label}' has expired",
+                            f"Ratings for the outlets under '{label}' are not being updated. {e}",
+                            f"On the site's Sessions page, open the Merchant app column for zomato · {label} and paste a fresh 'Restaurant ratings' request copied as cURL.")
             ok = False
             continue
         except Exception as e:

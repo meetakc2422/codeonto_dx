@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from core import config as cfg, db
+from core import alerts, config as cfg, db
 from core.common import ConfigError, log, require_env
 
 URL = cfg.text("SWIGGY_RATINGS_URL", "https://vhc-composer.swiggy.com/query?query=restaurantRatings")
@@ -88,12 +88,20 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                 or (s["account_id"] not in by_id and label == next(iter(accs)))]
         visible = {str(x) for x in creds.get("outlets") or []}
         ids = [r for r in mine if not visible or r in visible] or mine
+        # Swiggy sometimes lists an outlet that is still being set up with a word ("Processing") where its id should be; sent in
+        # the query it makes Swiggy refuse the whole batch of up to 100 outlets, so such ids are left out and named in the log
+        bad = [r for r in ids if not r.isdigit()]
+        if bad:
+            log.warning("swiggy ratings %s: skipping %s outlet(s) whose Swiggy id is not a number yet: %s", label, len(bad), ", ".join(bad[:5]))
+            ids = [r for r in ids if r.isdigit()]
         if not ids:
             continue
         try:
             rows = fetch(token, ids)
         except (PermissionError, ConfigError) as e:
             log.error("swiggy ratings %s: %s", label, e)
+            alerts.incident(f"Swiggy ratings: the login for '{label}' has expired", f"Ratings for the outlets under '{label}' are not being updated. {e}",
+                            f"On the site's Sessions page, use Log in again for swiggy · {label}.")
             ok = False
             continue
         except Exception as e:

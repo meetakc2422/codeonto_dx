@@ -3,9 +3,13 @@
   Run it in PowerShell from the collector folder:
       powershell -ExecutionPolicy Bypass -File windows\status.ps1
   Then copy everything it prints.
+
+  If a second copy of the collector lives on the same machine, check it too by naming its collector folder:
+      powershell -ExecutionPolicy Bypass -File windows\status.ps1 -Root C:\Users\Administrator\Documents\codeonto-collector-live\collector
 #>
+param([string]$Root = "")
 $ErrorActionPreference = "SilentlyContinue"
-$root = Split-Path -Parent $PSScriptRoot          # the collector folder
+$root = if ($Root) { $Root } else { Split-Path -Parent $PSScriptRoot }   # the collector folder to report on
 Set-Location $root
 function Head($t) { Write-Host ""; Write-Host "=== $t ===" -ForegroundColor Cyan }
 
@@ -38,27 +42,28 @@ if (Test-Path $envFile) {
   }
 } else { ".env not found at $envFile" }
 
-Head "SCHEDULED TASKS (SocialSpork collector)"
-$tasks = Get-ScheduledTask -TaskPath "\SocialSpork collector\*" 2>$null
-if (-not $tasks) { "No tasks registered under \SocialSpork collector\" }
+Head "SCHEDULED TASKS (every task on this machine that runs the collector, wherever it is registered)"
+$all = Get-ScheduledTask | Where-Object { ($_.Actions.Execute + " " + $_.Actions.Arguments) -match 'run\.py|menu_proxy' }
+if (-not $all) { "No collector tasks found" }
 else {
-  $tasks | ForEach-Object {
+  $all | ForEach-Object {
     $i = $_ | Get-ScheduledTaskInfo
     $code = $i.LastTaskResult
     $note = switch ($code) { 0 { "ok" } 267009 { "running now" } 267011 { "never run" } 267014 { "stopped by timeout/user" } default { "FAILED ($code)" } }
+    $folder = if ($_.Actions.WorkingDirectory -match '\\([^\\]+)\\collector\\?$') { $Matches[1] } else { "?" }
     [pscustomobject]@{
-      Task = $_.TaskName; State = $_.State
+      Task = ($_.TaskPath.Trim('\') + " \ " + $_.TaskName); State = $_.State; Folder = $folder
       LastRun = $(if ($i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { $i.LastRunTime.ToString("MM-dd HH:mm") } else { "-" })
       Result = $note
       Next = $(if ($i.NextRunTime -and $i.NextRunTime.Year -gt 2000) { $i.NextRunTime.ToString("MM-dd HH:mm") } else { "-" })
     }
-  } | Sort-Object Task | Format-Table -AutoSize | Out-String -Width 200
+  } | Sort-Object Folder, Task | Format-Table -AutoSize | Out-String -Width 220
 }
 
 Head "RUNNING COLLECTOR PROCESSES"
 $procs = Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^python" -and $_.CommandLine -match "run\.py|menu_proxy|worker" }
 if (-not $procs) { "No collector python process is running right now" }
-else { $procs | ForEach-Object { $cl = $_.CommandLine -replace '\s+', ' '; "{0,6}  {1}  {2}" -f $_.ProcessId, $_.CreationDate.ToString("MM-dd HH:mm"), $cl.Substring(0, [math]::Min(150, $cl.Length)) } }
+else { $procs | ForEach-Object { $cl = $_.CommandLine -replace '\s+', ' '; $fo = if ($cl -match 'Documents\\([^\\]+)\\collector') { $Matches[1] } else { "?" }; $what = ($cl -replace '^.*?(run\.py|menu_proxy\.py)', '$1'); "{0,6}  {1}  {2,-24} {3}" -f $_.ProcessId, $_.CreationDate.ToString("MM-dd HH:mm"), $fo, $what.Substring(0, [math]::Min(90, $what.Length)) } }
 "Menu proxy (port 5000): " + $(if (Get-NetTCPConnection -LocalPort 5000 -State Listen 2>$null) { "listening" } else { "NOT listening" })
 
 Head "LOG (logs\collector.log)"
