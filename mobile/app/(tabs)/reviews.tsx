@@ -14,7 +14,7 @@ import { Light, noOutline } from '../../constants/Colors';
 
 // The same page as the website's Reviews: numbers on top, three rings that filter the list, outlets to look at, then the reviews to read and answer.
 const C = { ...Light, tile2: Light.tile2 };
-const RING = ['#408FCA', '#7C8DB5', '#4FB3A5', '#C58BD1', '#D6A15C', '#8AA66B'];
+const RING = ['#D9480F', '#7C8DB5', '#4FB3A5', '#C58BD1', '#D6A15C', '#8AA66B'];
 const PLATFORM_NAME: Record<string, string> = { zomato: 'Zomato', swiggy: 'Swiggy', google: 'Google' };
 const PLATFORM_COLOR: Record<string, string> = { zomato: '#E23744', swiggy: '#FC8019', google: '#4285F4' };
 const STATUS: [string, string][] = [['', 'Any'], ['pending', 'Pending'], ['drafted', 'Drafted'], ['replied', 'Replied'], ['ignored', 'Ignored']];
@@ -419,7 +419,7 @@ const s = StyleSheet.create({
   optDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.accent },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.tile, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line },
   chipOn: { backgroundColor: C.accent, borderColor: C.accent },
-  chipLinked: { borderColor: C.accent, backgroundColor: 'rgba(64,143,202,0.1)' },
+  chipLinked: { borderColor: C.accent, backgroundColor: 'rgba(217,72,15,0.1)' },
   chipT: { color: C.ink, fontSize: 13, fontWeight: '700' },
   chipN: { color: C.muted, fontSize: 12, fontWeight: '600' },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
@@ -447,7 +447,7 @@ const s = StyleSheet.create({
   muted: { color: C.muted, fontSize: 12 },
   ringRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
   legendSel: { backgroundColor: C.tile2, borderWidth: 1, borderColor: C.accent },
-  legendRel: { backgroundColor: 'rgba(64,143,202,0.12)' },
+  legendRel: { backgroundColor: 'rgba(217,72,15,0.12)' },
   linkN: { color: C.accent, fontSize: 13, fontWeight: '800', minWidth: 24, textAlign: 'right' },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6, borderRadius: 18, paddingVertical: 8, paddingLeft: 14, paddingRight: 8, borderWidth: 1, borderColor: C.line },
   barText: { flex: 1, color: C.ink, fontSize: 13 },

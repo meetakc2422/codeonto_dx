@@ -2,7 +2,7 @@
 
     python manage.py preview_competitors <outlet number, or words from its name or area> "<address to look from>" [--pick N]
 
-Example:  python manage.py preview_competitors "lazeez chanakyapuri" "Chanakyapuri, New Delhi"
+Example:  python manage.py preview_competitors "tandoor chanakyapuri" "Chanakyapuri, New Delhi"
 
 It does what the page's "Look from another area" does: the address is looked up with Zomato's own location search, and the same
 suggestion search the competition page runs is repeated from there. Prints where the address resolved to, then the picks. The outlet's saved

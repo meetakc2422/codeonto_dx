@@ -59,7 +59,7 @@ export function Chip({ label, n, on, linked, faded, tone, onPress }: { label: st
   const box = useAnimatedStyle(() => ({
     transform: [{ scale: press.value }],
     opacity: fade.value,
-    backgroundColor: interpolateColor(fill.value, [0, 1], [linked ? 'rgba(64,143,202,0.1)' : C.tile, C.accent]),
+    backgroundColor: interpolateColor(fill.value, [0, 1], [linked ? 'rgba(217,72,15,0.1)' : C.tile, C.accent]),
     borderColor: interpolateColor(fill.value, [0, 1], [linked ? C.accent : C.line, C.accent]),
   }));
   const text = useAnimatedStyle(() => ({ color: interpolateColor(fill.value, [0, 1], [tone === 'bad' ? C.bad : C.ink, '#ffffff']) }));
@@ -88,7 +88,7 @@ const s = StyleSheet.create({
   optDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.accent },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.tile, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line },
   chipOn: { backgroundColor: C.accent, borderColor: C.accent },
-  chipLinked: { borderColor: C.accent, backgroundColor: 'rgba(64,143,202,0.1)' },
+  chipLinked: { borderColor: C.accent, backgroundColor: 'rgba(217,72,15,0.1)' },
   chipT: { color: C.ink, fontSize: 13, fontWeight: '700' },
   chipN: { color: C.muted, fontSize: 12, fontWeight: '600' },
 });

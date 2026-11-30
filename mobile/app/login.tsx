@@ -63,7 +63,7 @@ export default function Login() {
             </View>
           </Reveal>
 
-          <Reveal i={4}><Text style={s.foot}>Use the same login as the SocialSpork dashboard.</Text></Reveal>
+          <Reveal i={4}><Text style={s.foot}>Use the same login as the Compass dashboard.</Text></Reveal>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

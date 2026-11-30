@@ -332,7 +332,7 @@ def menu_download(request, brand_id, outlet_id, platform, res_id):
         ["Compared from", outlet.display_name], ["Downloaded", f"{stamp:%d %b %Y}"]], {2: 70})
     offers = r.offers or []
     sheet("Offers", ["Offer", "Code"], [[o.get("text", "") if isinstance(o, dict) else str(o), o.get("code", "") if isinstance(o, dict) else ""] for o in offers] or [["No offers running when the menu was read", ""]], {1: 70})
-    wb.properties.title, wb.properties.creator = f"{r.name} menu ({mk.name})", "SocialSpork"
+    wb.properties.title, wb.properties.creator = f"{r.name} menu ({mk.name})", "Codeonto"
     buf = BytesIO()
     wb.save(buf)
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

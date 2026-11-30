@@ -3,9 +3,9 @@ const https = require('https');
 
 const config = getDefaultConfig(__dirname);
 
-// Dev only: the browser blocks calls from localhost to app.socialspork.com (no CORS headers), so the web preview calls
+// Dev only: the browser blocks calls from localhost to compass.codeonto.com (no CORS headers), so the web preview calls
 // /api on this dev server, which forwards it to the real backend. Phones (Expo Go) call the backend directly.
-const TARGET = process.env.DEV_PROXY_TARGET || 'app.socialspork.com';
+const TARGET = process.env.DEV_PROXY_TARGET || 'compass.codeonto.com';
 config.server = {
   ...config.server,
   enhanceMiddleware: (metroMiddleware) => (req, res, next) => {

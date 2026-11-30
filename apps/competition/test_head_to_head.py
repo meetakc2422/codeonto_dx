@@ -29,7 +29,7 @@ def rest(res_id, name, items, rating, offers=(), cost="₹650 for one"):
 
 class Build(TestCase):
     def setUp(self):
-        self.us = rest("1", "Lazeez", US, 4.0, offers=["Flat 10% off"])
+        self.us = rest("1", "Tandoor", US, 4.0, offers=["Flat 10% off"])
         self.them = rest("2", "Rival", THEM, 4.4, offers=["30% OFF up to ₹50", "Free delivery"], cost="₹500 for one")
 
     def built(self):
@@ -80,8 +80,8 @@ class HeadToHeadEndpoint(TestCase):
             return c.get(f"/api/brands/{self.brand.id}/competition/{self.outlet.id}/zomato/restaurants/2/head-to-head")
 
     def test_it_returns_the_comparison(self):
-        us, them = rest("1", "Lazeez", US, 4.0), rest("2", "Rival", THEM, 4.4)
-        r = self.get([("Lazeez", us, True), ("Rival", them, False)])
+        us, them = rest("1", "Tandoor", US, 4.0), rest("2", "Rival", THEM, 4.4)
+        r = self.get([("Tandoor", us, True), ("Rival", them, False)])
         self.assertEqual(r.status_code, 200)
         self.assertEqual({"us", "them", "pairs", "pair_count", "mix", "verdict"}, set(r.json()))
 
@@ -91,7 +91,7 @@ class HeadToHeadEndpoint(TestCase):
         self.assertIn("This is us", r.json()["detail"])
 
     def test_it_says_so_when_their_menu_was_never_read(self):
-        r = self.get([("Lazeez", rest("1", "Lazeez", US, 4.0), True), ("Rival", rest("2", "Rival", [], 4.4), False)])
+        r = self.get([("Tandoor", rest("1", "Tandoor", US, 4.0), True), ("Rival", rest("2", "Rival", [], 4.4), False)])
         self.assertEqual(r.status_code, 404)
 
 
@@ -109,24 +109,24 @@ class HeadToHeadMany(TestCase):
             return c.get(f"/api/brands/{self.brand.id}/competition/{self.outlet.id}/zomato/head-to-head", {"res_ids": ids})
 
     def test_several_competitors_come_back_together(self):
-        us = rest("1", "Lazeez", US, 4.0)
-        r = self.get([("Lazeez", us, True), ("A", rest("2", "Rival A", THEM, 4.4), False), ("B", rest("3", "Rival B", THEM, 3.8), False)])
+        us = rest("1", "Tandoor", US, 4.0)
+        r = self.get([("Tandoor", us, True), ("A", rest("2", "Rival A", THEM, 4.4), False), ("B", rest("3", "Rival B", THEM, 3.8), False)])
         self.assertEqual(r.status_code, 200)
         d = r.json()
-        self.assertEqual(d["us"]["name"], "Lazeez")
+        self.assertEqual(d["us"]["name"], "Tandoor")
         self.assertEqual([x["them"]["name"] for x in d["rivals"]], ["Rival A", "Rival B"])
         self.assertTrue(all("pairs" in x and "verdict" in x and "us" not in x for x in d["rivals"]))
         self.assertEqual(d["skipped"], [])
 
     def test_a_competitor_whose_menu_was_never_read_is_skipped_and_named(self):
-        r = self.get([("Lazeez", rest("1", "Lazeez", US, 4.0), True), ("A", rest("2", "Rival A", THEM, 4.4), False), ("B", rest("3", "Rival B", [], 3.8), False)])
+        r = self.get([("Tandoor", rest("1", "Tandoor", US, 4.0), True), ("A", rest("2", "Rival A", THEM, 4.4), False), ("B", rest("3", "Rival B", [], 3.8), False)])
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["skipped"], ["Rival B"])
         self.assertEqual(len(r.json()["rivals"]), 1)
 
     def test_nothing_picked_or_nothing_readable_is_a_plain_message(self):
         self.assertEqual(self.get([], ids="").status_code, 400)
-        self.assertEqual(self.get([("Lazeez", rest("1", "Lazeez", US, 4.0), True), ("B", rest("3", "Rival B", [], 3.8), False)]).status_code, 404)
+        self.assertEqual(self.get([("Tandoor", rest("1", "Tandoor", US, 4.0), True), ("B", rest("3", "Rival B", [], 3.8), False)]).status_code, 404)
 
     def test_no_known_restaurant_of_ours_is_a_plain_message(self):
         r = self.get([("A", rest("2", "Rival A", THEM, 4.4), False)])

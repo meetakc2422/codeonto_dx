@@ -11,7 +11,7 @@ import { Light, noOutline } from '../../constants/Colors';
 
 // Competition as an inbox: who you are up against nearby, best-rated first. Tap a few and compare them head to head.
 const C = Light;
-const COLORS = ['#408FCA', '#E08C3E', '#7C6CF0', '#14A37F', '#D6458A', '#0891B2', '#B08900'];
+const COLORS = ['#D9480F', '#E08C3E', '#7C6CF0', '#14A37F', '#D6458A', '#0891B2', '#B08900'];
 const PLATFORMS: [string, string][] = [['zomato', 'Zomato'], ['swiggy', 'Swiggy']];
 const short = (n: string) => (n.length > 18 ? `${n.slice(0, 17)}…` : n);
 const toneColor = (t: string) => (t === 'good' ? C.good : t === 'bad' ? C.bad : C.muted);

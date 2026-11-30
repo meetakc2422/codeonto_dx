@@ -17,10 +17,10 @@ def row(rid, name, rating=4.2, km=None, cuisines=None, cost="", area="X"):
             "area": area, "image": "", "cuisines": cuisines or [], "cost_for_two": cost, "votes": ""}
 
 
-# what Swiggy listed for 'Lazeez Affaire' at Golf Course (names, ratings and order as seen on the server; cuisines and prices are made up for the tests)
-LISTED = [row("1", "Lazeez Affaire", 3.6, cuisines=["North Indian", "Mughlai"], cost="₹800 for two"),
-          row("2", "Lazeez Affaire - Since 1999", 3.9, cuisines=["North Indian", "Mughlai"], cost="₹1300 for two"),
-          row("3", "Lazeez", 3.8, cuisines=["North Indian", "Biryani"], cost="₹900 for two"),
+# what Swiggy listed for 'Tandoor Affaire' at Golf Course (names, ratings and order as seen on the server; cuisines and prices are made up for the tests)
+LISTED = [row("1", "Tandoor Affaire", 3.6, cuisines=["North Indian", "Mughlai"], cost="₹800 for two"),
+          row("2", "Tandoor Affaire - Since 1999", 3.9, cuisines=["North Indian", "Mughlai"], cost="₹1300 for two"),
+          row("3", "Tandoor", 3.8, cuisines=["North Indian", "Biryani"], cost="₹900 for two"),
           row("4", "Chicken Inn- Pandara Road Since 1960", 4.3, cuisines=["North Indian", "Mughlai"], cost="₹1200 for two"),
           row("5", "Pind Balluchi", 4.1, cuisines=["North Indian", "Biryani"], cost="₹1400 for two"),
           row("6", "Cafe Amudham", 4.4, cuisines=["South Indian"], cost="₹300 for two"),
@@ -32,13 +32,13 @@ LISTED = [row("1", "Lazeez Affaire", 3.6, cuisines=["North Indian", "Mughlai"], 
 
 class PickSwiggySuggestions(SimpleTestCase):
     def names(self, **kw):
-        picks, _ = pick_swiggy_suggestions(kw.pop("rows", LISTED), kw.pop("brand", "lazeez affaire"), kw.pop("tracked", set()), **kw)
+        picks, _ = pick_swiggy_suggestions(kw.pop("rows", LISTED), kw.pop("brand", "tandoor affaire"), kw.pop("tracked", set()), **kw)
         return [p["name"] for p in picks]
 
     def test_own_branches_poor_ratings_and_unrelated_cuisines_are_left_out(self):
         got = self.names()
-        self.assertNotIn("Lazeez Affaire", got)
-        self.assertNotIn("Lazeez Affaire - Since 1999", got)
+        self.assertNotIn("Tandoor Affaire", got)
+        self.assertNotIn("Tandoor Affaire - Since 1999", got)
         self.assertNotIn("Bad Rated Dhaba", got)
         self.assertNotIn("Cafe Amudham", got)  # South Indian only: shares no cuisine with ours
 
@@ -50,18 +50,18 @@ class PickSwiggySuggestions(SimpleTestCase):
 
     def test_otherwise_swiggys_order_is_kept(self):
         got = self.names()
-        self.assertEqual(got[:2], ["Lazeez", "Chicken Inn- Pandara Road Since 1960"])
+        self.assertEqual(got[:2], ["Tandoor", "Chicken Inn- Pandara Road Since 1960"])
 
     def test_at_most_four_and_tracked_ones_are_skipped(self):
         self.assertEqual(len(self.names()), 4)
-        self.assertNotIn("Lazeez", self.names(tracked={"3"}))
+        self.assertNotIn("Tandoor", self.names(tracked={"3"}))
 
     def test_far_places_are_dropped_when_the_distance_is_known(self):
         rows = [*LISTED[:1], row("20", "Far Away Grill", 4.5, km=9.0, cuisines=["North Indian"]), row("21", "Near Grill", 4.0, km=1.2, cuisines=["North Indian"])]
         self.assertEqual(self.names(rows=rows), ["Near Grill"])
 
     def test_it_reports_what_ours_looks_like(self):
-        _, info = pick_swiggy_suggestions(LISTED, "lazeez affaire", set())
+        _, info = pick_swiggy_suggestions(LISTED, "tandoor affaire", set())
         self.assertEqual(info["our_cuisines"], ["Biryani"][:0] + ["Mughlai", "North Indian"])
         self.assertEqual(info["our_cost_text"], "₹800 for two")
 
@@ -72,7 +72,7 @@ class PickSwiggySuggestions(SimpleTestCase):
 class SwiggySuggestedEndpoint(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.brand = Brand.objects.create(client=Client.objects.create(name="T"), name="Lazeez Affaire", industry=Industry.objects.first())
+        cls.brand = Brand.objects.create(client=Client.objects.create(name="T"), name="Tandoor Affaire", industry=Industry.objects.first())
         cls.outlet = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Golf Course", city="Gurugram")
         MarketSpot.objects.create(outlet=cls.outlet, platform="swiggy", title="Golf Course", lat=28.44, lng=77.10, city_id="3", details={"city": "Gurgaon"})
         cls.user = get_user_model().objects.create_user("ops", password="x", is_staff=True)
@@ -93,7 +93,7 @@ class SwiggySuggestedEndpoint(TestCase):
         self.assertEqual(data["source"], "similar")
         self.assertEqual(len(data["suggestions"]), 4)
         self.assertEqual(data["advertisers"], [])
-        self.assertNotIn("Lazeez Affaire", [s["name"] for s in data["suggestions"]])
+        self.assertNotIn("Tandoor Affaire", [s["name"] for s in data["suggestions"]])
         self.assertTrue(all(s["cost_text"] for s in data["suggestions"]))
 
     def test_swiggy_being_down_is_a_plain_message_not_a_crash(self):

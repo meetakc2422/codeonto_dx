@@ -10,8 +10,8 @@ import { storage } from './storage';
  * Notifications screen; after that the phone's Expo token is registered with the server (so the server knows where to send), and it
  * is removed again when notifications are switched off or the person signs out. Not available in the browser version.
  */
-const ENABLED_KEY = 'ss_push_on';
-const TOKEN_KEY = 'ss_push_token';
+const ENABLED_KEY = 'co_push_on';
+const TOKEN_KEY = 'co_push_token';
 
 export type PushToggles = { offline_alerts: boolean; online_alerts: boolean; best_seller_alerts: boolean };
 export type PushResult = { ok: true; token: string } | { ok: false; reason: 'web' | 'simulator' | 'denied' | 'no_project' | 'error'; detail?: string };

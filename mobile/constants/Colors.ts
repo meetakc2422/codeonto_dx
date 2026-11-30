@@ -60,7 +60,7 @@ export const Theme = {
 /** The light look used by the rebuilt screens (Insights, Reviews): off-white page, white tiles, the dashboard blue as the one accent. */
 export const Light = {
   page: '#F3F5F9', tile: '#FFFFFF', tile2: '#EEF1F6', line: 'rgba(11,18,41,0.08)', track: 'rgba(11,18,41,0.08)',
-  ink: '#0B1229', muted: '#6B7280', accent: '#408FCA', good: '#16A34A', warn: '#D97706', bad: '#DC2626',
+  ink: '#0B1229', muted: '#6B7280', accent: '#D9480F', good: '#16A34A', warn: '#D97706', bad: '#DC2626',
 };
 
 /** Browsers draw a square focus box inside rounded text fields; this switches it off on the web preview (no effect on phones). */

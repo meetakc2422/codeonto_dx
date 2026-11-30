@@ -36,7 +36,7 @@ Head ".ENV (only whether a key is set, never its value)"
 $envFile = Join-Path $root ".env"
 if (Test-Path $envFile) {
   $lines = Get-Content $envFile
-  foreach ($k in "SOCIALSPORK_DATABASE_URL", "ALERT_OPS_EMAILS", "MENU_PROXY_SECRET", "GOOGLE_TOKEN_KEY", "WHATSAPP_TOKEN") {
+  foreach ($k in "CODEONTO_DATABASE_URL", "ALERT_OPS_EMAILS", "MENU_PROXY_SECRET", "GOOGLE_TOKEN_KEY", "WHATSAPP_TOKEN") {
     $hit = $lines | Where-Object { $_ -match "^\s*$k\s*=\s*\S" }
     "{0,-26} {1}" -f $k, $(if ($hit) { "set" } else { "MISSING or empty" })
   }

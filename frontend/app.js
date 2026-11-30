@@ -4795,7 +4795,7 @@ async function renderMarketComp(page, outletId) {
 
 // a loader that says what is going on: a ring, a line of text that changes, and grey placeholders that shimmer where the content will be
 // ---------- head to head: you against one or several competitors, as pictures (in the same modal the search results use) ----------
-const H2H_COLORS = ["#408fca", "#e08c3e", "#7c6cf0", "#14a37f", "#d6458a", "#0891b2", "#b08900"];
+const H2H_COLORS = ["#d9480f", "#e08c3e", "#7c6cf0", "#14a37f", "#d6458a", "#0891b2", "#b08900"];
 const h2hShort = (n) => (n.length > 24 ? `${n.slice(0, 23)}…` : n);
 async function openHeadToHead(outletId, resIds, label = "") {
   const dlg = searchModal(`You vs ${label || (resIds.length === 1 ? "this restaurant" : `${resIds.length} competitors`)}`, "reading the menus…", "");
