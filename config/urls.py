@@ -34,7 +34,7 @@ from apps.alerts import api as alerts
 from apps.integrations import google_oauth, instagram
 from apps.assistant import api as assistant
 from apps.competition import api as competition
-from apps.competition import market_api, market_export, photos
+from apps.competition import head_to_head, market_api, market_export, photos
 
 def mobile_web(request, path=""):
     """The phone app's web build (frontend/m, built from mobile/ with `expo export --platform web`) at /m. Real files are served
@@ -155,6 +155,8 @@ api = [
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/export", market_export.export),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>", market_api.restaurant),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/menu-export", market_export.menu_download),
+    path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/head-to-head", head_to_head.head_to_head),
+    path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/head-to-head", head_to_head.head_to_head_many),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/images", market_export.images),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/images/edit", photos.edit_photos),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/images/edit/<str:job>", photos.edit_photos_zip),
