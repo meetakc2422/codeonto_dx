@@ -247,7 +247,7 @@ def suggest(place: dict, text: str) -> list[dict]:
 
 
 def search_restaurants(place: dict, query: str, count: int = 10, page: int = 1, search: dict | None = None, postback: str | None = None,
-                       raw_out: list | None = None) -> dict:
+                       raw_out: list | None = None, veg_only: bool = False) -> dict:
     """Restaurants Zomato shows at a confirmed location (from location_details). Pass a suggestion's `search`
     to get exactly what the app shows for that dish or cuisine; without it Zomato ignores the keyword.
     Returns {total, has_more, restaurants: [...]}; ads are kept and flagged, as they hold real places too."""
@@ -259,6 +259,8 @@ def search_restaurants(place: dict, query: str, count: int = 10, page: int = 1, 
             "deeplink_flags": "as_load_more_flow,as_leader_state", "location": _search_location(place)}
     if postback:
         body["postback_params"] = postback
+    if veg_only:  # the app's own veg switch sends this; whether Zomato's search honours it here is checked with `manage.py inspect_zomato_similar --veg`
+        body["user_selected_menu_dietery_prefs"] = ["veg"]
     if search.get("tracking_params"):
         body["tracking_params"] = search["tracking_params"]
     if search.get("previous_search_id"):
