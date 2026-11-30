@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Compass",
-    "slug": "codeonto-mobile",
+    "name": "SocialSpork",
+    "slug": "ss-dashboard",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -47,6 +47,11 @@
     "experiments": {
       "typedRoutes": true,
       "baseUrl": "/m"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "4d081e09-f183-4f9d-938c-fe3c1ef3e84a"
+      }
     }
   }
 }
