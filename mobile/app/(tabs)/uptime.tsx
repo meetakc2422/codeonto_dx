@@ -66,15 +66,13 @@ export default function Uptime() {
         <View style={s.strip}>
           <Pressable style={s.cell2} onPress={() => setStatus('offline')}><CountUp style={[s.stripV, d.offline_now ? { color: C.bad } : null]} value={d.offline_now} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>offline now</Text></Pressable>
           <View style={s.cell2}><CountUp style={[s.stripV, d.uptime_pct != null && d.uptime_pct < 95 ? { color: C.warn } : null]} value={d.uptime_pct} format={(v) => `${v.toFixed(1)}%`} /><Text style={s.stripL}>uptime</Text></View>
-          <View style={s.cell2}><CountUp style={s.stripV} value={d.events} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>events</Text></View>
-          <View style={s.cell2}><CountUp style={s.stripV} value={d.avg_downtime} format={(v) => minutesText(Math.round(v))} /><Text style={s.stripL}>avg downtime</Text></View>
         </View>
       ) : <View />}
 
       {d ? (
         <View style={s.sticky}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
-            {STATUS.map(([v, l]) => <Chip key={v} label={l} n={v === 'offline' ? d.offline_now : v === 'attention' ? all.filter(needs).length : all.length} on={status === v} onPress={() => setStatus(v)} />)}
+            {STATUS.map(([v, l]) => <Chip key={v} label={l} on={status === v} onPress={() => setStatus(v)} />)}
             {cities.length > 1 ? <View style={s.sep} /> : null}
             {cities.length > 1 ? cities.map((c) => <Chip key={c} label={c} on={city === c} onPress={() => setCity(city === c ? '' : c)} />) : null}
           </ScrollView>
@@ -92,7 +90,7 @@ export default function Uptime() {
             <Text style={s.empty}>{status === 'attention' && !city && !q ? 'Every outlet is healthy. 🎉' : 'No outlets match these filters.'}</Text>
           ) : (
             <>
-              <Text style={s.count}>{status === 'attention' && !city && !q ? `${inr.format(rows.length)} outlet${rows.length === 1 ? '' : 's'} need attention · worst first · showing ${Math.min(visible, rows.length)}` : `${inr.format(rows.length)} outlet${rows.length === 1 ? '' : 's'} · showing ${Math.min(visible, rows.length)}`}</Text>
+              <Text style={s.count}>{status === 'attention' && !city && !q ? 'Worst first' : 'Outlets'}</Text>
               {rows.slice(0, visible).map((o, i) => <Reveal key={o.id} i={i}><OutletCard o={o} /></Reveal>)}
               {rows.length > visible ? <Pressable style={s.more} onPress={() => setVisible(visible + 10)}><Text style={s.moreT}>Show 10 more</Text></Pressable> : null}
             </>

@@ -56,8 +56,8 @@ export default function PillTabBar({ state, descriptors, navigation, emitter, na
 
 const s = StyleSheet.create({
   wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
-  bar: { flexDirection: 'row', backgroundColor: '#121A33', borderRadius: 40, padding: 6, gap: 4, marginBottom: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
-  item: { height: 46, minWidth: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
-  itemActive: { paddingHorizontal: 16 },
+  bar: { flexDirection: 'row', backgroundColor: '#121A33', borderRadius: 40, padding: 5, gap: 3, marginBottom: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
+  item: { height: 42, minWidth: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 10 },
+  itemActive: { paddingHorizontal: 14 },
   label: { color: Theme.white, fontWeight: '800', fontSize: 13 },
 });

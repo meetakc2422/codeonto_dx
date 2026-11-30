@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, ScrollView } from 'react-native';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
@@ -16,22 +16,32 @@ const PAGE = 100;
 const SHOW = 5;
 const PLATFORM = (p: string) => (p === 'zomato' ? 'Zomato' : p === 'swiggy' ? 'Swiggy' : p);
 
-function Row({ r, loss }: { r: any; loss?: any }) {
-  const back = !r.is_active;
+/** One dish: how many outlets it is out in and what it costs, once. Tap to see which outlets. */
+function Group({ g, loss }: { g: { name: string; rows: any[] }; loss?: any }) {
+  const [open, setOpen] = useState(false);
+  const one = g.rows.length === 1 ? g.rows[0] : null;
+  const first = g.rows.reduce((a, r) => (!a || (r.first_detected_at && r.first_detected_at < a) ? r.first_detected_at : a), '');
+  const back = g.rows.every((r) => !r.is_active);
+  const long = g.rows.some((r) => r.long_off);
+  const short = (r: any) => r.outlet_name?.split(' · ').slice(1).join(' · ') || r.outlet_name;
   return (
-    <View style={s.card}>
+    <Pressable style={s.card} onPress={() => g.rows.length > 1 && setOpen(!open)}>
       <View style={s.top}>
-        <Text style={s.item} numberOfLines={2}>{r.item_name}</Text>
+        <Text style={s.item} numberOfLines={2}>{g.name}</Text>
         {loss ? <Text style={s.loss}>~{rupeesShort(Math.round((loss.low + loss.high) / 2))}</Text> : null}
       </View>
-      <Text style={s.sub} numberOfLines={1}>{r.outlet_name?.split(' · ').slice(1).join(' · ') || r.outlet_name} · {PLATFORM(r.platform)}{r.mealtime ? ` · ${r.mealtime}` : ''}</Text>
-      <View style={s.tags}>
-        {back
-          ? <Text style={[s.tag, { color: C.good }]}>back after {minutesText(r.downtime_minutes)}</Text>
-          : <Text style={[s.tag, r.long_off ? { color: C.warn } : { color: C.bad }]}>{r.long_off ? 'off since ' : 'out '}{ago(r.first_detected_at)}</Text>}
-        {r.city ? <Text style={s.tagMuted}>{r.city}</Text> : null}
-      </View>
-    </View>
+      <Text style={s.sub} numberOfLines={1}>
+        {one ? `${short(one)} · ${PLATFORM(one.platform)}` : `${g.rows.length} outlets`}
+        {' · '}{back ? 'back in stock' : `${long ? 'off since ' : 'out '}${ago(first)}`}
+        {g.rows.length > 1 ? (open ? '  ▴' : '  ▾') : ''}
+      </Text>
+      {open ? g.rows.map((r) => (
+        <View key={r.id} style={s.sub2}>
+          <Text style={s.subRow} numberOfLines={1}>{short(r)} · {PLATFORM(r.platform)}{r.mealtime ? ` · ${r.mealtime}` : ''}</Text>
+          <Text style={s.subRow}>{r.is_active ? ago(r.first_detected_at) : `back after ${minutesText(r.downtime_minutes)}`}</Text>
+        </View>
+      )) : null}
+    </Pressable>
   );
 }
 
@@ -62,6 +72,11 @@ export default function StockOuts() {
   const lossBy: Record<string, any> = Object.fromEntries((loss?.items || []).map((i: any) => [i.item_name, i]));
   const outNow = d ? d.active - d.long_off : 0;
   const rows = [...(list.data?.pages || []).flat()].sort((a, b) => (((lossBy[b.item_name]?.high) || 0) - ((lossBy[a.item_name]?.high) || 0)));
+  const groups = useMemo(() => {
+    const m = new Map<string, any[]>();
+    rows.forEach((r) => { const k = r.item_name; m.set(k, [...(m.get(k) || []), r]); });
+    return [...m.entries()].map(([name, rs]) => ({ name, rows: rs }));
+  }, [list.data, lossBy]);
   const outletName = (oid: string) => (d?.by_outlet || []).find((o: any) => String(o.outlet_id) === oid)?.outlet?.split(' · ').slice(1).join(' · ') || `Outlet ${oid}`;
   const refetch = () => { summary.refetch(); list.refetch(); };
   const reset = () => { setMeal(''); setOutlet(''); setQ(''); setStatus('active'); };
@@ -71,10 +86,8 @@ export default function StockOuts() {
     <Screen title="Stock-outs" light onRefresh={refetch} refreshing={summary.isRefetching} stickyIndices={d ? [1] : undefined}>
       {d ? (
         <View style={s.strip}>
-          <Pressable style={s.cell} onPress={() => setStatus('active')}><CountUp style={[s.stripV, outNow ? { color: C.bad } : null]} value={outNow} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>out now</Text></Pressable>
-          <View style={s.cell}><CountUp style={s.stripV} value={d.outlets_affected} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>outlets</Text></View>
+          <Pressable style={s.cell} onPress={() => setStatus('active')}><CountUp style={[s.stripV, outNow ? { color: C.bad } : null]} value={outNow} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>items out now</Text></Pressable>
           <Pressable style={s.cell} onPress={() => setSheet('analytics')}><CountUp style={s.stripV} value={loss?.high ? Math.round((loss.low + loss.high) / 2) : null} format={(v) => rupeesShort(Math.round(v))} /><Text style={s.stripL}>sales lost</Text></Pressable>
-          <Pressable style={s.cell} onPress={() => setStatus('long')}><CountUp style={[s.stripV, d.long_off ? { color: C.warn } : null]} value={d.long_off} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>off {d.long_off_days}+ days</Text></Pressable>
         </View>
       ) : <View />}
 
@@ -84,7 +97,7 @@ export default function StockOuts() {
             {STATUS.map(([v, l]) => <Chip key={v} label={l} on={status === v} onPress={() => setStatus(v)} />)}
             <View style={s.sep} />
             {(d.by_meal || []).filter((m: any) => (status === 'active' ? m.out : m.count) > 0 || meal === m.meal).map((m: any) => (
-              <Chip key={m.meal} label={m.meal} n={status === 'active' ? m.out : m.count} on={meal === m.meal} onPress={() => setMeal(meal === m.meal ? '' : m.meal)} />
+              <Chip key={m.meal} label={m.meal} on={meal === m.meal} onPress={() => setMeal(meal === m.meal ? '' : m.meal)} />
             ))}
             <Chip label={outlet ? `${outletName(outlet)} ✕` : 'Outlet ▾'} on={!!outlet} onPress={() => (outlet ? setOutlet('') : setSheet('outlets'))} />
           </ScrollView>
@@ -99,13 +112,13 @@ export default function StockOuts() {
         <View>
           {filtered ? <Pressable onPress={reset}><Text style={s.reset}>Reset filters ✕</Text></Pressable> : null}
           {list.isLoading ? <SkeletonCards /> : list.error ? <ErrorBox text={errorText(list.error)} onRetry={() => list.refetch()} /> :
-            rows.length === 0 ? <Text style={s.empty}>{status === 'active' && !filtered ? 'Nothing is out of stock right now. 🎉' : 'Nothing matches these filters.'}</Text> : (
+            groups.length === 0 ? <Text style={s.empty}>{status === 'active' && !filtered ? 'Nothing is out of stock right now. 🎉' : 'Nothing matches these filters.'}</Text> : (
               <>
-                <Text style={s.count}>{status === 'active' && !filtered ? `${inr.format(outNow)} out right now · biggest losses first · showing ${Math.min(visible, rows.length)}` : `Showing ${Math.min(visible, rows.length)}${rows.length > visible || list.hasNextPage ? '+' : ''}`}</Text>
-                {rows.slice(0, visible).map((r, i) => <Reveal key={r.id} i={i}><Row r={r} loss={r.is_active ? lossBy[r.item_name] : undefined} /></Reveal>)}
-                {rows.length > visible || list.hasNextPage ? (
-                  <Pressable style={s.more} disabled={list.isFetchingNextPage} onPress={() => { const next = visible + 10; setVisible(next); if (next > rows.length - 3 && list.hasNextPage) list.fetchNextPage(); }}>
-                    {list.isFetchingNextPage ? <ActivityIndicator color={C.accent} /> : <Text style={s.moreT}>Show 10 more</Text>}
+                <Text style={s.count}>{status === 'active' && !filtered ? 'Biggest losses first' : status === 'restored' ? 'Back in stock' : status === 'long' ? 'Off for days: removed from the menu, or really out?' : 'Matching dishes'}</Text>
+                {groups.slice(0, visible).map((g, i) => <Reveal key={g.name} i={i}><Group g={g} loss={g.rows.some((r) => r.is_active) ? lossBy[g.name] : undefined} /></Reveal>)}
+                {groups.length > visible || list.hasNextPage ? (
+                  <Pressable style={s.more} disabled={list.isFetchingNextPage} onPress={() => { const next = visible + 10; setVisible(next); if (next > groups.length - 3 && list.hasNextPage) list.fetchNextPage(); }}>
+                    {list.isFetchingNextPage ? <ActivityIndicator color={C.accent} /> : <Text style={s.moreT}>Show more</Text>}
                   </Pressable>
                 ) : null}
               </>
@@ -190,6 +203,8 @@ const s = StyleSheet.create({
   itemSm: { color: C.ink, fontSize: 14, fontWeight: '700' },
   loss: { color: C.bad, fontSize: 14, fontWeight: '800' },
   sub: { color: C.muted, fontSize: 12, marginTop: 3, lineHeight: 17 },
+  sub2: { flexDirection: 'row', justifyContent: 'space-between', gap: 10, paddingTop: 8, marginTop: 8, borderTopWidth: 1, borderTopColor: C.line },
+  subRow: { color: C.muted, fontSize: 12, flexShrink: 1 },
   tags: { flexDirection: 'row', gap: 10, marginTop: 6 },
   tag: { fontSize: 12, fontWeight: '700' },
   tagMuted: { fontSize: 12, color: C.muted },

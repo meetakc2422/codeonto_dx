@@ -97,8 +97,6 @@ export default function Payouts() {
       {d ? (
         <View style={s.strip}>
           <Pressable style={s.cell} onPress={() => setStatus('issues')}><CountUp style={[s.stripV, d.with_issues ? { color: C.bad } : { color: C.good }]} value={d.with_issues} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>to check</Text></Pressable>
-          <View style={s.cell}><CountUp style={s.stripV} value={d.cycles} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>payouts</Text></View>
-          <Pressable style={s.cell} onPress={() => setStatus('paid')}><CountUp style={s.stripV} value={d.paid_total} format={(v) => rupeesShort(v)} /><Text style={s.stripL}>paid</Text></Pressable>
           <Pressable style={s.cell} onPress={() => setStatus('to_be_paid')}><CountUp style={s.stripV} value={d.to_be_paid_total} format={(v) => rupeesShort(v)} /><Text style={s.stripL}>to be paid</Text></Pressable>
         </View>
       ) : <View />}
@@ -106,7 +104,7 @@ export default function Payouts() {
       {d ? (
         <View style={s.sticky}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
-            {STATUS.map(([v, l]) => <Chip key={v || 'all'} label={l} n={v === 'issues' ? d.with_issues : v === 'paid' ? undefined : v === 'to_be_paid' ? d.to_be_paid_cycles : d.cycles} on={status === v} onPress={() => setStatus(v)} />)}
+            {STATUS.map(([v, l]) => <Chip key={v || 'all'} label={l} on={status === v} onPress={() => setStatus(v)} />)}
             {cities.length > 1 ? <View style={s.sep} /> : null}
             {cities.length > 1 ? cities.map((c) => <Chip key={c} label={c} on={city === c} onPress={() => setCity(city === c ? '' : c)} />) : null}
           </ScrollView>
@@ -124,7 +122,7 @@ export default function Payouts() {
             <Text style={s.empty}>{status === 'issues' && !city && !q ? 'Every checked payout matches its orders. 🎉' : 'No payouts match these filters.'}</Text>
           ) : (
             <>
-              <Text style={s.count}>{status === 'issues' && !city && !q ? `${inr.format(rows.length)} payout${rows.length === 1 ? '' : 's'} to check · showing ${Math.min(visible, rows.length)}` : `${inr.format(rows.length)} payout${rows.length === 1 ? '' : 's'} · showing ${Math.min(visible, rows.length)}`}</Text>
+              <Text style={s.count}>{status === 'issues' && !city && !q ? 'Payouts that need a look' : 'Payouts'}</Text>
               {rows.slice(0, visible).map((c, i) => <Reveal key={c.id} i={i}><PayoutCard c={c} brandId={id!} /></Reveal>)}
               {rows.length > visible ? <Pressable style={s.more} onPress={() => setVisible(visible + 10)}><Text style={s.moreT}>Show 10 more</Text></Pressable> : null}
               {list.data && list.data.total > all.length ? <Text style={s.sub}>Showing the first {all.length} of {inr.format(list.data.total)}. Choose a shorter period to see the rest.</Text> : null}

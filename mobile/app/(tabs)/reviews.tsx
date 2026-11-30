@@ -254,7 +254,7 @@ export default function Reviews() {
   const outletList: any[] = d?.by_outlet || [];
   const chip = (type: string, rmap: Map<string, number>, key: string, label: string, total: number, selected: string, set: (v: string) => void, tone?: 'bad') => (
     <Chip key={`${type}-${key}`} label={label} on={selected === key} tone={tone}
-      n={rmap.has(key) && selected !== key ? rmap.get(key) : total} linked={rmap.has(key)} faded={!!pickType && pickType !== type && !rmap.has(key)} onPress={() => set(key)} />
+      n={rmap.has(key) && selected !== key ? rmap.get(key) : undefined} linked={rmap.has(key)} faded={!!pickType && pickType !== type && !rmap.has(key)} onPress={() => set(key)} />
   );
   const pickedOutlet = sel.outlet ? names[Number(sel.outlet)] || `Outlet ${sel.outlet}` : '';
   const hasFilters = !!(sel.rating || sel.platform || sel.topic || sel.outlet || sel.q || sel.contact || sel.status !== 'pending');
@@ -272,9 +272,7 @@ export default function Reviews() {
 
       {d && view === 'store' ? (
         <View style={s.strip}>
-          <View style={s.stripCell}><Text style={s.stripV}><CountUp value={listing ? Number(listing.value) : d.avg_rating} format={(v) => v.toFixed(2)} /><Text style={s.stripStar}> ★</Text></Text><Text style={s.stripL}>{listing && ratingCount ? `${inr.format(Number(ratingCount.value))} ratings` : 'avg rating'}</Text></View>
-          <View style={s.stripCell}><CountUp style={s.stripV} value={d.total} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>reviews</Text></View>
-          <View style={s.stripCell}><CountUp style={[s.stripV, d.negative ? { color: C.bad } : null]} value={d.negative} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>1–2★</Text></View>
+          <View style={s.stripCell}><Text style={s.stripV}><CountUp value={listing ? Number(listing.value) : d.avg_rating} format={(v) => v.toFixed(2)} /><Text style={s.stripStar}> ★</Text></Text><Text style={s.stripL}>rating</Text></View>
           <View style={s.stripCell}><CountUp style={[s.stripV, d.pending ? { color: C.warn } : null]} value={d.pending} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>to reply</Text></View>
         </View>
       ) : <View />}
@@ -301,7 +299,7 @@ export default function Reviews() {
             {list.isLoading ? <SkeletonCards /> : list.error ? <ErrorBox text={errorText(list.error)} onRetry={() => list.refetch()} /> :
               rows.length === 0 ? <Text style={s.empty}>{sel.status === 'pending' && !pickType && !sel.q ? 'Nothing waiting for a reply. 🎉' : 'No reviews match these filters.'}</Text> : (
                 <>
-                  <Text style={s.count}>{sel.status === 'pending' && !pickType && !sel.q && !sel.contact ? `${inr.format(d.pending)} waiting for a reply · showing ${Math.min(visible, rows.length)}` : `Showing ${Math.min(visible, rows.length)}${list.hasNextPage || rows.length > visible ? '+' : ''}`}</Text>
+                  <Text style={s.count}>{sel.status === 'pending' && !pickType && !sel.q && !sel.contact ? 'Waiting for a reply' : 'Matching reviews'}</Text>
                   {rows.slice(0, visible).map((r, i) => <Reveal key={r.id} i={i}><ReviewCard r={r} brandName={brandName} canEdit={user?.can_edit !== false} /></Reveal>)}
                   {rows.length > visible || list.hasNextPage ? (
                     <Pressable style={s.loadMore} disabled={list.isFetchingNextPage} onPress={() => { const next = visible + 10; setVisible(next); if (next > rows.length - 3 && list.hasNextPage) list.fetchNextPage(); }}>
