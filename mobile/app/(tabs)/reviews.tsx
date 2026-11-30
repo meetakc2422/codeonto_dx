@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
 import { Donut } from '../../components/charts';
@@ -9,6 +9,7 @@ import { CountUp, Reveal, SkeletonCards } from '../../components/motion';
 import { useAuth } from '../../context/AuthContext';
 import { useFilters } from '../../context/FilterContext';
 import { apiClient, errorText } from '../../services/api';
+import { confirm, notify } from '../../services/dialog';
 import { Light, noOutline } from '../../constants/Colors';
 
 // The same page as the website's Reviews: numbers on top, three rings that filter the list, outlets to look at, then the reviews to read and answer.
@@ -67,7 +68,7 @@ function ContactBox({ r }: { r: any }) {
   const view = async () => {
     setBusy(true);
     try { setPhone((await apiClient.post(`/reviews/${r.id}/contact`, { action: 'view' })).data.phone); }
-    catch (e) { Alert.alert("Couldn't show the number", errorText(e)); }
+    catch (e) { notify("Couldn't show the number", errorText(e)); }
     setBusy(false);
   };
   const shown = phone ? phone.replace(/(\d{5})(\d{5})/, '$1 $2') : r.contact.hint;
@@ -96,10 +97,10 @@ function ReviewCard({ r, brandName, canEdit }: { r: any; brandName: string; canE
     onSuccess: (res, now) => {
       qc.invalidateQueries({ queryKey: ['reviews'] });
       qc.invalidateQueries({ queryKey: ['reviews-summary'] });
-      Alert.alert(now ? (res.sent ? 'Posted to Zomato' : 'Queued') : 'Draft saved', now && !res.sent ? 'It will be posted to Zomato shortly.' : undefined);
+      notify(now ? (res.sent ? 'Posted to Zomato' : 'Queued') : 'Draft saved', now && !res.sent ? 'It will be posted to Zomato shortly.' : undefined);
       setOpen(false);
     },
-    onError: (e) => Alert.alert("Couldn't send", errorText(e)),
+    onError: (e) => notify("Couldn't send", errorText(e)),
   });
   const tone = r.rating == null ? C.muted : r.rating <= 2 ? C.bad : r.rating < 4 ? C.warn : C.good;
   const status = r.queued ? 'queued' : r.reply_status;
@@ -128,7 +129,7 @@ function ReviewCard({ r, brandName, canEdit }: { r: any; brandName: string; canE
               <Pressable
                 style={[s.btn, (send.isPending || !text.trim()) && { opacity: 0.5 }]}
                 disabled={send.isPending || !text.trim()}
-                onPress={() => Alert.alert('Send to Zomato now?', "Once it is posted it can't be edited here.", [{ text: 'Cancel', style: 'cancel' }, { text: 'Send', onPress: () => send.mutate(true) }])}
+                onPress={() => confirm('Send to Zomato now?', "Once it is posted it can't be edited here.", 'Send', () => send.mutate(true))}
               ><Text style={s.btnText}>{send.isPending ? 'Sending…' : 'Send to Zomato'}</Text></Pressable>
             ) : null}
           </View>

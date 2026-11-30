@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
 import { Chip, Dropdown, Sheet } from '../../components/inbox';
@@ -8,6 +8,7 @@ import { ErrorBox, ago, inr, rupees, rupeesShort } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useFilters } from '../../context/FilterContext';
 import { apiClient, errorText } from '../../services/api';
+import { notify } from '../../services/dialog';
 import { Light, noOutline } from '../../constants/Colors';
 
 // The website's Complaints page (customer tickets) as an inbox: what needs an answer first, a few at a time.
@@ -34,7 +35,7 @@ function ComplaintCard({ c, canEdit }: { c: any; canEdit: boolean }) {
   const save = useMutation({
     mutationFn: async (body: { status?: string; note?: string }) => (await apiClient.patch(`/complaints/${c.id}`, body)).data,
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['complaints'] }); qc.invalidateQueries({ queryKey: ['complaints-summary'] }); },
-    onError: (e) => Alert.alert("Couldn't save", errorText(e)),
+    onError: (e) => notify("Couldn't save", errorText(e)),
   });
   const win = windowLeft(c);
   const statusColor = c.status === 'resolved' ? C.good : c.status === 'in_progress' ? C.warn : C.bad;
