@@ -1263,18 +1263,6 @@ async function renderOverview(page) {
   });
 }
 
-function leaderboardTable(rows, unit) {
-  const ranked = rows.filter((r) => r.value != null);
-  if (!ranked.length) return `<p class="muted">No data for this period.</p>`;
-  const max = Math.max(...ranked.map((r) => Math.abs(r.value)));
-  return `<table><thead><tr><th>#</th><th>Outlet</th><th>City</th><th class="num">Value</th></tr></thead><tbody>
-    ${ranked.map((r, i) => `<tr>
-      <td><span class="rank ${i < 3 ? "top" : ""}">${i + 1}</span></td>
-      <td>${esc(r.name)}</td><td class="muted">${esc(r.city || "")}</td>
-      <td class="num"><div class="bar-cell"><div class="bar" style="width:${Math.round((Math.abs(r.value) / max) * 80)}px"></div>${fmt(r.value, unit)}</div></td>
-    </tr>`).join("")}</tbody></table>`;
-}
-
 // ---------- generic module page ----------
 async function renderModule(page, module) {
   const modKpis = state.config.kpis.filter((k) => k.module === module);
@@ -1284,10 +1272,9 @@ async function renderModule(page, module) {
   const platforms = state.platform ? [] : state.config.connected_platforms;
 
   const sparkKpis = modKpis.filter((k) => k.code !== meta.code).slice(0, 7);  // each card gets a small trend line, which also fills the width a few cards leave
-  const [kpiRes, trend, board, sparkRes, ...perPlatform] = await Promise.all([
+  const [kpiRes, trend, sparkRes, ...perPlatform] = await Promise.all([
     api(`/brands/${state.brandId}/kpis`, filterParams({ module })),
     api(`/brands/${state.brandId}/kpis/${meta.code}/trend`, filterParams()),
-    api(`/brands/${state.brandId}/leaderboard/${meta.code}`, range()),
     Promise.all(sparkKpis.map((k) => api(`/brands/${state.brandId}/kpis/${k.code}/trend`, filterParams()).catch(() => []))),
     ...platforms.map((p) => api(`/brands/${state.brandId}/kpis/${meta.code}/trend`, filterParams({ platform: p.code }))),
   ]);
@@ -1331,13 +1318,9 @@ async function renderModule(page, module) {
       ${single ? singleDay() : `<div class="chart-box"><canvas id="cTrend"></canvas></div>`}
     </div>
     <div class="card" id="obCard" style="margin-top:16px">
-      <div class="card-head"><h3>Outlets side by side</h3><span class="muted">every figure on this page, one row per outlet · click a card above, or</span>
-        <button class="btn light" id="obToggle" type="button">Show</button></div>
-      <div id="obBody" hidden></div>
-    </div>
-    <div class="card" style="margin-top:16px">
-      <div class="card-head"><h3>Outlets ranked by ${esc(meta.name)}</h3><span class="muted">${meta.higher_is_better ? "higher is better" : "lower is better"}</span></div>
-      ${leaderboardTable(board, meta.unit)}
+      <div class="card-head"><h3>Outlets side by side</h3><span class="muted">ranked by ${esc(meta.name)} · every figure on this page, one row per outlet</span>
+        <button class="btn light" id="obToggle" type="button">Hide</button></div>
+      <div id="obBody"></div>
     </div>`;
 
   const labels = trend.map((p) => shortDate(p.date));
@@ -1355,18 +1338,21 @@ async function renderModule(page, module) {
   page.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
     location.hash = `#/${module}?kpi=${b.dataset.kpi}`;
   }));
-  wireOutletTable(page, module);
+  wireOutletTable(page, module, meta);
 }
 
 // ---------- outlets side by side: the page's totals broken down by outlet, every KPI of the module as a column ----------
-const outletView = { key: "", data: null, sort: "", dir: "desc", q: "", open: false };
-function wireOutletTable(page, module) {
+const outletView = { key: "", data: null, sort: "", dir: "desc", q: "", open: true, tab: "" };
+function wireOutletTable(page, module, meta) {
   const key = `${state.brandId}|${module}|${JSON.stringify(filterParams())}`;
-  if (outletView.key !== key) Object.assign(outletView, { key, data: null, sort: "", dir: "desc", q: "", open: false });  // other brand, module, dates or outlets: start over
+  if (outletView.key !== key) Object.assign(outletView, { key, data: null, sort: "", dir: "desc", q: "", open: true, tab: "" });  // other brand, module, dates or outlets: start over
+  if (outletView.tab !== meta.code) {  // a new tab on the page: rank by its KPI (best first)
+    outletView.tab = meta.code; outletView.sort = meta.code; outletView.dir = meta.higher_is_better === false ? "asc" : "desc";
+  }
   page.querySelectorAll(".kpi[data-kpi]").forEach((c) => { c.classList.add("kpi-click"); c.title = "Click to see this for every outlet"; });
   page.querySelectorAll(".kpi[data-kpi]").forEach((c) => c.addEventListener("click", () => openOutletTable(page, module, c.dataset.kpi, true)));
   $("#obToggle").addEventListener("click", () => (outletView.open ? closeOutletTable() : openOutletTable(page, module, "", false)));
-  if (outletView.open) openOutletTable(page, module, "", false);
+  if (outletView.open) openOutletTable(page, module, "", false); else { $("#obBody").hidden = true; $("#obToggle").textContent = "Show"; }
 }
 function closeOutletTable() {
   outletView.open = false;
@@ -1402,6 +1388,7 @@ function drawOutletTable(page, module) {
       const x = a.values[key]?.value, y = b.values[key]?.value;
       return x == null ? 1 : y == null ? -1 : sign * (x - y);
     });
+  const top = Math.max(0, ...rows.map((o) => Math.abs(o.values[key]?.value ?? 0)));  // the longest bar in the sorted column
   const change = (v, k) => {
     if (!v || v.value == null || v.previous == null || v.previous === 0) return "";
     const pct = ((v.value - v.previous) / Math.abs(v.previous)) * 100;
@@ -1411,10 +1398,15 @@ function drawOutletTable(page, module) {
   body.innerHTML = `<div class="toolbar ob-bar"><input id="obQ" type="search" placeholder="Search outlet or city…" value="${esc(outletView.q)}">
       <span class="muted">${rows.length} of ${d.outlets.length} outlets · click a column to sort, a row to open that outlet</span>
       <button class="btn light" id="obCsv" type="button" style="margin-left:auto">Download CSV</button></div>
-    <div class="table-wrap"><table class="cp-table ob-table"><thead><tr><th>Outlet</th><th>City</th>
+    <div class="table-wrap"><table class="cp-table ob-table"><thead><tr><th>#</th><th>Outlet</th><th>City</th>
       ${d.kpis.map((k) => `<th class="num ob-h ${k.code === key ? "on" : ""}" data-sort="${esc(k.code)}">${esc(k.name)}${k.code === key ? (sign === 1 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
-    <tbody>${rows.map((o) => `<tr class="cp-click" data-outlet="${o.id}"><td><b>${esc(o.name)}</b></td><td class="muted">${esc(o.city || "")}</td>
-      ${d.kpis.map((k) => { const v = o.values[k.code]; return `<td class="num ${k.code === key ? "ob-on" : ""}">${v && v.value != null ? `${fmt(v.value, k.unit, false)}${change(v, k)}` : "—"}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>`;
+    <tbody>${rows.map((o, i) => `<tr class="cp-click" data-outlet="${o.id}"><td><span class="rank ${i < 3 && !q ? "top" : ""}">${i + 1}</span></td><td><b>${esc(o.name)}</b></td><td class="muted">${esc(o.city || "")}</td>
+      ${d.kpis.map((k) => {
+        const v = o.values[k.code];
+        if (!v || v.value == null) return `<td class="num ${k.code === key ? "ob-on" : ""}">—</td>`;
+        const bar = k.code === key && top ? `<div class="bar" style="width:${Math.round((Math.abs(v.value) / top) * 70)}px"></div>` : "";
+        return `<td class="num ${k.code === key ? "ob-on" : ""}">${bar ? `<div class="bar-cell">${bar}<span>${fmt(v.value, k.unit, false)}${change(v, k)}</span></div>` : `${fmt(v.value, k.unit, false)}${change(v, k)}`}</td>`;
+      }).join("")}</tr>`).join("")}</tbody></table></div>`;
   body.querySelectorAll(".ob-h").forEach((h) => h.addEventListener("click", () => {
     outletView.dir = outletView.sort === h.dataset.sort && outletView.dir === "desc" ? "asc" : "desc";
     outletView.sort = h.dataset.sort;
