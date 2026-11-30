@@ -135,12 +135,32 @@ class HeadToHeadMany(TestCase):
 
 
 class Hygiene(SimpleTestCase):
-    def test_score_and_duplicates(self):
+    def test_variants_judged_on_common_dishes_only(self):
+        from .head_to_head import apply_variants
+        dishes_ = ["A", "B", "C", "D"]
+        var = lambda them: [{"dish": d, "ours": d in ("A", "B"), "theirs": t} for d, t in zip(dishes_, them)]
+        side = lambda: {"photo_pct": 60, "desc_pct": 60, "hygiene": {"duplicates": 0}}
+        us = side()
+        b1 = {"them": side(), "_var": var([True, True, True, True]), "verdict": []}
+        b2 = {"them": side(), "_var": var([True, False, False, False])[:3] , "verdict": []}  # only A, B, C in common with b1
+        apply_variants(us, [b1, b2])
+        self.assertEqual(us["hygiene"]["common_dishes"], 3)
+        self.assertEqual(us["hygiene"]["variant_pct"], 67)
+        self.assertEqual(b1["them"]["hygiene"]["variant_pct"], 100)
+        self.assertEqual(b2["them"]["hygiene"]["variant_pct"], 33)
+        self.assertEqual(b1["them"]["hygiene"]["score"], round((60 + 60 + 100) / 3))
+        self.assertTrue(any("hygiene" in v["text"] for v in b1["verdict"]))
+
+    def test_too_few_common_dishes_leaves_variants_out(self):
+        from .head_to_head import apply_variants
+        us = {"photo_pct": 50, "desc_pct": 100, "hygiene": {"duplicates": 0}}
+        b = {"them": {"photo_pct": 50, "desc_pct": 100, "hygiene": {"duplicates": 0}}, "_var": [{"dish": "A", "ours": True, "theirs": False}], "verdict": []}
+        apply_variants(us, [b])
+        self.assertIsNone(us["hygiene"]["variant_pct"])
+        self.assertEqual(us["hygiene"]["score"], 75)
+
+    def test_hygiene_counts_repeats(self):
         from .head_to_head import _hygiene
-        items = [{"name": "A"}, {"name": "a"}, {"name": "B"}, {"name": "C"}]
-        ins = {"photo_pct": 50, "desc_pct": 100, "out_of_stock": ["B"], "no_photo": ["A", "C"], "no_desc": []}
-        h = _hygiene(items, ins)
-        self.assertEqual(h["stock_pct"], 75)
+        h = _hygiene([{"name": "A"}, {"name": "a"}, {"name": "B"}], {"no_photo": ["A"], "no_desc": []})
         self.assertEqual(h["duplicates"], 1)
-        self.assertEqual(h["score"], 75)
         self.assertEqual(_hygiene([], {}), {})

@@ -17,20 +17,63 @@ MAX_PAIRS = 80
 MAX_RIVALS = 6  # one colour each in the picture
 
 
+def has_variants(item: dict) -> bool:
+    """Sizes or other options are set up: the cheapest and dearest option differ."""
+    return bool(item.get("min_price") and item.get("max_price") and item["max_price"] > item["min_price"])
+
+
 def _hygiene(items: list, ins: dict) -> dict:
-    """How tidy the listing is: share of dishes with a photo, a real description and in stock, repeated dish names, and one score (their average).
-    The score is a rough guide for comparing menus, not a platform figure."""
-    n = len(items)
-    if not n:
+    """How tidy the listing is on its own: photos, real descriptions and repeated dish names. The variant share and the score need the other
+    menus (only dishes everyone sells are fair to judge), so apply_variants adds them."""
+    if not items:
         return {}
-    photo, desc = ins.get("photo_pct") or 0, ins.get("desc_pct") or 0
-    oos = len(ins.get("out_of_stock") or [])
-    stock = round(100 * (n - oos) / n)
     names = Counter((i.get("name") or "").strip().lower() for i in items if i.get("name"))
-    dup = sum(c - 1 for c in names.values() if c > 1)
-    return {"score": round((photo + desc + stock) / 3), "stock_pct": stock, "duplicates": dup,
+    return {"duplicates": sum(c - 1 for c in names.values() if c > 1), "variant_pct": None, "common_dishes": 0,
             "no_photo": len(ins.get("no_photo") or []), "no_desc": len(ins.get("no_desc") or []),
-            "fix_photo": (ins.get("no_photo") or [])[:5], "fix_desc": (ins.get("no_desc") or [])[:5], "fix_stock": (ins.get("out_of_stock") or [])[:5]}
+            "fix_photo": (ins.get("no_photo") or [])[:5], "fix_desc": (ins.get("no_desc") or [])[:5]}
+
+
+def _score(side: dict) -> int | None:
+    parts = [side.get("photo_pct"), side.get("desc_pct"), (side.get("hygiene") or {}).get("variant_pct")]
+    parts = [x for x in parts if x is not None]
+    return round(sum(parts) / len(parts)) if parts else None
+
+
+MIN_COMMON = 3  # fewer shared dishes than this say nothing about variants
+
+
+def apply_variants(us: dict, builds: list[dict]) -> None:
+    """Among the dishes that every compared restaurant sells (ours matched in each rival's menu), the share of each restaurant's versions that have
+    variants set up; then each restaurant's score. Mutates the hygiene blocks of us and of each build's 'them'."""
+    common = None
+    for b in builds:
+        names = {v["dish"] for v in b["_var"]}
+        common = names if common is None else common & names
+    common = common or set()
+    use = len(common) >= MIN_COMMON
+    if us.get("hygiene"):
+        mine = {v["dish"]: v["ours"] for v in builds[0]["_var"]} if builds else {}
+        us["hygiene"]["common_dishes"] = len(common)
+        us["hygiene"]["variant_pct"] = round(100 * sum(mine[d] for d in common) / len(common)) if use else None
+    for b in builds:
+        theirs = {v["dish"]: v["theirs"] for v in b["_var"]}
+        h = b["them"].get("hygiene")
+        if h:
+            h["common_dishes"] = len(common)
+            h["variant_pct"] = round(100 * sum(theirs[d] for d in common) / len(common)) if use else None
+    for side in [us] + [b["them"] for b in builds]:
+        if side.get("hygiene"):
+            side["hygiene"]["score"] = _score(side)
+    for b in builds:  # the verdict line about hygiene needs the final scores
+        b["verdict"] = [v for v in b["verdict"] if not v["text"].startswith("Menu hygiene")] + _hygiene_verdict(us, b["them"])
+        b.pop("_var")
+
+
+def _hygiene_verdict(us: dict, them: dict) -> list[dict]:
+    a, b = (us.get("hygiene") or {}).get("score"), (them.get("hygiene") or {}).get("score")
+    if a is None or b is None or abs(a - b) < 5:
+        return []
+    return [{"tone": "bad" if b > a else "good", "text": f"Menu hygiene: theirs scores {b} against your {a}."}]
 
 
 def _side(r, ins: dict) -> dict:
@@ -55,7 +98,7 @@ def _pairs(us_items: list, their_items: list) -> list[dict]:
             continue
         diff = m["price"] - item["price"]
         out.append({"dish": item["name"], "type": dishes.classify(item)["label"], "ours": item["price"], "theirs": m["price"], "their_dish": m["name"],
-                    "diff": diff, "pct": round(100 * diff / item["price"], 1)})
+                    "diff": diff, "pct": round(100 * diff / item["price"], 1), "ours_var": has_variants(item), "theirs_var": has_variants(m)})
     out.sort(key=lambda p: -abs(p["diff"]))
     return out
 
@@ -85,10 +128,6 @@ def _verdict(us: dict, them: dict, pairs: list[dict]) -> list[dict]:
     if us["desc_pct"] is not None and them["desc_pct"] is not None and abs(us["desc_pct"] - them["desc_pct"]) >= 10:
         better = them["desc_pct"] > us["desc_pct"]
         out.append({"tone": "bad" if better else "good", "text": f"{them['desc_pct']}% of their items have a description; yours {us['desc_pct']}%."})
-    uh, th = us.get("hygiene") or {}, them.get("hygiene") or {}
-    if uh and th and abs(uh["score"] - th["score"]) >= 5:
-        better = th["score"] > uh["score"]
-        out.append({"tone": "bad" if better else "good", "text": f"Menu hygiene: theirs scores {th['score']} against your {uh['score']}."})
     if them["offers"] or us["offers"]:
         out.append({"tone": "neutral", "text": f"They run {them['offers']} offer{'s' if them['offers'] != 1 else ''}" + (f" (best: {them['offer_list'][0]})" if them["offer_list"] else "")
                     + f"; you run {us['offers']}."})
@@ -98,7 +137,7 @@ def _verdict(us: dict, them: dict, pairs: list[dict]) -> list[dict]:
 def build(us_r, us_ins: dict, them_r, them_ins: dict) -> dict:
     us, them = _side(us_r, us_ins), _side(them_r, them_ins)
     pairs = _pairs(us_r.items, them_r.items)
-    return {"us": us, "them": them, "pairs": pairs[:MAX_PAIRS], "pair_count": len(pairs), "mix": _mix(us_r.items, them_r.items), "verdict": _verdict(us, them, pairs)}
+    return {"us": us, "them": them, "pairs": [{k: v for k, v in p.items() if not k.endswith("_var")} for p in pairs[:MAX_PAIRS]], "pair_count": len(pairs), "_var": [{"dish": p["dish"], "ours": p["ours_var"], "theirs": p["theirs_var"]} for p in pairs], "mix": _mix(us_r.items, them_r.items), "verdict": _verdict(us, them, pairs)}
 
 
 @api_view(["GET"])
@@ -115,7 +154,9 @@ def head_to_head(request, brand_id, outlet_id, platform, res_id):
         return Response({"detail": f"We can't compare yet: this outlet's own {mk.name} menu isn't known. Mark which restaurant is yours first (\"This is us\")."}, status=404)
     if not them or not them.items:
         return Response({"detail": "That restaurant's menu hasn't been read yet. Open it or press Refresh first."}, status=404)
-    return Response(build(us, _insights(us), them, _insights(them)))
+    b = build(us, _insights(us), them, _insights(them))
+    apply_variants(b["us"], [b])
+    return Response(b)
 
 
 @api_view(["GET"])
@@ -146,4 +187,6 @@ def head_to_head_many(request, brand_id, outlet_id, platform):
         rivals.append(b)
     if not rivals:
         return Response({"detail": "None of those restaurants' menus has been read yet. Open one or press Refresh first."}, status=404)
-    return Response({"us": _side(us, us_ins), "rivals": rivals, "skipped": skipped, "truncated": len(ids) > MAX_RIVALS})
+    us_side = _side(us, us_ins)
+    apply_variants(us_side, rivals)
+    return Response({"us": us_side, "rivals": rivals, "skipped": skipped, "truncated": len(ids) > MAX_RIVALS})

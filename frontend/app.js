@@ -4524,7 +4524,7 @@ async function renderMarketComp(page, outletId) {
     <div class="card" style="margin-top:16px">
       <div class="card-head"><h3>${d.competitors.length ? `You vs ${plural(d.competitors.length, "competitor")}` : `Your ${zName()} competitors`}</h3>
         <span class="btn-row">${!d.us && d.our_res_id ? `<button class="btn light" id="zLoadUs">Add our own ${zName()} menu</button>` : ""}
-          ${d.competitors.length && d.us ? `<button class="btn blue" id="zH2HAll" type="button" title="You against the competitors ticked below, as pictures">Head to head (${d.competitors.length})</button>` : ""}
+          ${d.competitors.length && d.our_res_id ? `<button class="btn blue" id="zH2HAll" type="button" title="You against the competitors ticked below, as pictures">Head to head (${d.competitors.length})</button>` : ""}
           ${d.competitors.length ? `<a class="btn blue" id="zExport" href="${API}${zBase(outletId)}/export${d.us ? "" : "?us=0"}" download>Export analysis to Excel (${d.competitors.length + (d.us ? 1 : 0)})</a>` : `<span class="muted">up to ${d.max_tracked}</span>`}</span></div>
       ${!d.our_res_id ? `<p class="comp-note">We couldn't find this outlet's own ${zName()} listing, so there's no "You" row to compare with. Search for your restaurant above and click <b>This is us</b>.</p>`
         : d.our_how !== "linked" ? `<p class="comp-near" style="margin:0 0 12px">Your ${zName()} listing: <strong>${esc(d.our_name || d.our_res_id)}</strong> (res ID ${esc(d.our_res_id)}, ${d.our_how === "picked" ? "chosen by you" : "found by your brand name"}) · <button class="login-link" id="zNotUs">Not us?</button></p>` : ""}
@@ -4540,7 +4540,7 @@ async function renderMarketComp(page, outletId) {
           ${zGap(r.no_photo, r.items, us?.no_photo, us?.items, r.is_us)}${zGap(r.no_desc, r.items, us?.no_desc, us?.items, r.is_us)}
           <td class="num">${r.veg_pct != null ? `${r.veg_pct}%` : "—"}</td>
           <td class="comp-offer">${r.top_sellers?.[0] ? `${esc(r.top_sellers[0].name)} <small class="muted">₹${r.top_sellers[0].price}</small>` : "—"}</td>
-          <td class="num comp-acts">${r.is_us ? "" : `${d.us ? `<button class="btn light" data-zh2h="${esc(r.res_id)}" title="You against this restaurant">Head to head</button> ` : ""}<button class="btn light" data-zuntrack="${esc(r.res_id)}">Remove</button>`}</td></tr>`).join("")}
+          <td class="num comp-acts">${r.is_us ? "" : `${d.our_res_id ? `<button class="btn light" data-zh2h="${esc(r.res_id)}" title="You against this restaurant">Head to head</button> ` : ""}<button class="btn light" data-zuntrack="${esc(r.res_id)}">Remove</button>`}</td></tr>`).join("")}
       </tbody></table></div>` : `<p class="muted" style="margin:0">Search above, then click <b>Compare</b> on the restaurants you want to keep an eye on.</p>`}
     </div>
     <div id="zDetail"></div>`;
@@ -4720,13 +4720,13 @@ function h2hHtml(d) {
     const max = Math.max(...people.map((p) => p[k] || 0));
     return `<div class="h2h-m" ${cols}><span class="h2h-ml">${label}</span>${people.map((p, i) => bar(p[k], max, col(i), f)).join("")}</div>`;
   }).join("");
-  const hy = [["Hygiene score", "score", (v) => v], ["Items in stock", "stock_pct", (v) => `${v}%`], ["Repeated dish names", "duplicates", (v) => v]];
+  const hy = [["Hygiene score", "score", (v) => v], ["Variants set up (dishes all sell)", "variant_pct", (v) => `${v}%`], ["Repeated dish names", "duplicates", (v) => v]];
   const hyRows = hy.filter(([, k]) => people.some((p) => p.hygiene?.[k] != null)).map(([label, k, f]) => {
-    const max = Math.max(...people.map((p) => p.hygiene?.[k] || 0), k === "score" || k === "stock_pct" ? 100 : 0);
+    const max = Math.max(...people.map((p) => p.hygiene?.[k] || 0), k === "score" || k === "variant_pct" ? 100 : 0);
     return `<div class="h2h-m" ${cols}><span class="h2h-ml">${label}</span>${people.map((p, i) => bar(p.hygiene?.[k], max, col(i), f)).join("")}</div>`;
   }).join("");
   const h = d.us.hygiene || {};
-  const fixes = [["no photo", h.no_photo, h.fix_photo], ["no real description", h.no_desc, h.fix_desc], ["out of stock", d.us.out_of_stock, h.fix_stock]]
+  const fixes = [["no photo", h.no_photo, h.fix_photo], ["no real description", h.no_desc, h.fix_desc]]
     .filter(([, c]) => c).map(([what, c, ex]) => `<li><b>${inr.format(c)}</b> of your dishes ${what}${ex?.length ? ` <small class="muted">e.g. ${ex.map(esc).join(", ")}</small>` : ""}</li>`).join("");
   // the dishes both of us and at least one competitor sell, one row each: a dot per restaurant at its price
   const byDish = new Map();
@@ -4759,7 +4759,7 @@ function h2hHtml(d) {
     <div class="h2h-top" style="grid-template-columns:repeat(${Math.min(n, 4)}, minmax(0, 1fr))">${people.map(who).join("")}</div>
     ${verdicts}
     <h4>Key numbers ${key}</h4><div class="h2h-metrics">${metricRows}</div>
-    ${hyRows ? `<h4>Menu hygiene <small class="muted">score = average of photos, descriptions and items in stock</small>${key}</h4><div class="h2h-metrics">${hyRows}</div>${fixes ? `<p class="muted" style="margin:10px 0 2px">What to fix on your menu</p><ul class="h2h-fix">${fixes}</ul>` : ""}` : ""}
+    ${hyRows ? `<h4>Menu hygiene <small class="muted">score = photos, descriptions and variants on the dishes every compared restaurant sells</small>${key}</h4><div class="h2h-metrics">${hyRows}</div>${fixes ? `<p class="muted" style="margin:10px 0 2px">What to fix on your menu</p><ul class="h2h-fix">${fixes}</ul>` : ""}` : ""}
     ${ladder.length ? `<h4>Price on matching dishes <small class="muted">the dot is the price; the line is the gap${ladder.length > 12 ? "; the biggest first" : ""}</small>${key}</h4>
       <div class="h2h-ladder">${ladderRows}</div>${ladder.length > 12 ? `<button class="btn light" id="h2hAll" type="button" style="margin-top:8px">Show all ${ladder.length}</button>` : ""}`
       : '<h4>Price on matching dishes</h4><p class="muted">No dishes with a close match on both menus.</p>'}
