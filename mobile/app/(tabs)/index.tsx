@@ -36,8 +36,8 @@ function Change({ now, before, color }: { now: number; before: number; color?: s
 /** Insights as colour-block tiles: what needs attention, the latest day with its trend, uptime, best weekday, last week and this month. */
 export default function Insights() {
   const { brand, params: shared } = useFilters();
-  const { params: outletParams, dropdown: outletDropdown, outlet } = useOutletFilter(brand?.id);
-  const params = { ...shared, ...outletParams };  // everything on this page narrows to the picked outlet
+  const { params: outletParams, dropdowns, active: narrowed, key: outletKey } = useOutletFilter(brand?.id, shared.platform);
+  const params = { ...shared, ...outletParams };  // everything on this page narrows to the picked city, subzone or res id
   const router = useRouter();
   const { width } = useWindowDimensions();
   const id = brand?.id;
@@ -46,7 +46,7 @@ export default function Insights() {
   const m = METRICS[metric];
   const range = useMemo(() => { const end = new Date(), start = new Date(); start.setDate(end.getDate() - 180); return { start: iso(start), end: iso(end) }; }, []);
   const q = useQuery<Point[]>({
-    queryKey: ['trend', id, metric, params.platform, outlet, range],
+    queryKey: ['trend', id, metric, params.platform, outletKey, range],
     enabled: !!id,
     queryFn: async () => (await apiClient.get(`/brands/${id}/kpis/${m.code}/trend`, { params: { ...range, ...outletParams, ...(params.platform ? { platform: params.platform } : {}) } })).data,
   });
@@ -55,9 +55,9 @@ export default function Insights() {
   const reviews = useQuery({ queryKey: ['reviews-summary', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/reviews/summary`, { params })).data });
   // the same number for each platform over the chosen period, for the Zomato / Swiggy split (only when no single platform is picked)
   const platTotal = (p: string) => useQuery<number>({
-    queryKey: ['trend-plat', id, metric, p, outlet, params.start, params.end],
+    queryKey: ['trend-plat', id, metric, p, outletKey, params.start, params.end],
     enabled: !!id && !params.platform,
-    queryFn: async () => ((await apiClient.get(`/brands/${id}/kpis/${m.code}/trend`, { params: { start: params.start, end: params.end, platform: p, ...outletParams } })).data as Point[]).reduce((t, x) => t + (x.value || 0), 0),
+    queryFn: async () => ((await apiClient.get(`/brands/${id}/kpis/${m.code}/trend`, { params: { start: params.start, end: params.end, ...outletParams, platform: p } })).data as Point[]).reduce((t, x) => t + (x.value || 0), 0),
   });
   const zomato = platTotal('zomato'), swiggy = platTotal('swiggy');
   const [pickedDay, setPickedDay] = useState('');
@@ -92,7 +92,7 @@ export default function Insights() {
 
   return (
     <Screen title="Insights" light onRefresh={() => { q.refetch(); uptime.refetch(); stock.refetch(); reviews.refetch(); zomato.refetch(); swiggy.refetch(); }} refreshing={q.isRefetching}>
-      {outletDropdown ? <View style={{ flexDirection: 'row', marginBottom: 12 }}>{outletDropdown}</View> : null}
+      {dropdowns ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>{dropdowns}</View> : null}
       {cards && last(cards.daily) ? (
         <Text style={s.brief}>
           <Text style={s.briefB}>{m.fmt(last(cards.daily).value)}{metric === 'orders' ? ' orders' : ''}</Text> {dayWord(last(cards.daily).date)}
@@ -108,7 +108,7 @@ export default function Insights() {
       {stockOut > 0 ? <Strip icon={<AlertTriangle size={16} color={C.red} />} text={`${inr.format(stockOut)} item${stockOut === 1 ? '' : 's'} out of stock`} onPress={() => router.navigate('/stockouts' as any)} /> : null}
       {offline > 0 ? <Strip icon={<PowerOff size={16} color={C.red} />} text={`${offline} outlet${offline === 1 ? '' : 's'} offline right now`} onPress={() => router.navigate('/uptime' as any)} /> : null}
       {pending > 0 ? <Strip icon={<AlertTriangle size={16} color={C.warn} />} text={`${inr.format(pending)} review${pending === 1 ? '' : 's'} waiting for a reply`} onPress={() => router.navigate('/reviews' as any)} /> : null}
-      {stockOut <= 0 && offline <= 0 && pending <= 0 && !stock.isLoading && !uptime.isLoading ? <Strip ok icon={<CircleCheck size={16} color={C.up} />} text={outlet ? 'All clear: nothing out of stock, the outlet is online, every review answered' : 'All clear: nothing out of stock, every outlet online, every review answered'} /> : null}
+      {stockOut <= 0 && offline <= 0 && pending <= 0 && !stock.isLoading && !uptime.isLoading ? <Strip ok icon={<CircleCheck size={16} color={C.up} />} text={narrowed ? 'All clear for this selection: nothing out of stock, online, every review answered' : 'All clear: nothing out of stock, every outlet online, every review answered'} /> : null}
 
       {q.isLoading ? <SkeletonCards /> : q.error ? <ErrorBox text={errorText(q.error)} onRetry={() => q.refetch()} /> : !cards ? <Text style={s.empty}>Not enough data yet.</Text> : (
         <>

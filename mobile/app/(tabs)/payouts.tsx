@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
@@ -73,10 +73,9 @@ function PayoutCard({ c, brandId }: { c: any; brandId: number }) {
 export default function Payouts() {
   const { brand, params: shared } = useFilters();
   const id = brand?.id;
-  const { outlet, setOutlet, params: outletParams, dropdown: outletDropdown } = useOutletFilter(id);
-  const params = { ...shared, ...outletParams };  // totals and list both narrow to the picked outlet
+  const { params: outletParams, dropdowns, active: narrowed, key: outletKey, reset: resetOutlets } = useOutletFilter(id, shared.platform);
+  const params = { ...shared, ...outletParams };  // totals and list both narrow to the picked city, subzone or res id
   const [status, setStatus] = useState<Status>('issues');
-  const [city, setCity] = useState('');
   const [q, setQ] = useState('');
   const [sheet, setSheet] = useState(false);
   const [visible, setVisible] = useState(SHOW);
@@ -85,15 +84,13 @@ export default function Payouts() {
     queryKey: ['pay-list', id, params, status], enabled: !!id,
     queryFn: async () => (await apiClient.get(`/brands/${id}/payouts/cycles`, { params: { ...params, limit: 200, ...(status ? { status } : {}) } })).data,
   });
-  useEffect(() => setVisible(SHOW), [status, city, q, outlet, id, params.start, params.end, params.platform]);
+  useEffect(() => setVisible(SHOW), [status, q, outletKey, id, params.start, params.end, params.platform]);
 
   const d = summary.data;
   const all: any[] = list.data?.results || [];
-  const cities = useMemo(() => [...new Set(all.map((c) => c.city).filter(Boolean))].sort() as string[], [all]);
-  const rows = all.filter((c) => !city || c.city === city).filter((c) => !q || `${c.outlet} ${c.city} ${c.utr || ''}`.toLowerCase().includes(q.toLowerCase()));
-  const filtered = status !== 'issues' || !!city || !!q || !!outlet;
-  const reset = () => { setStatus('issues'); setCity(''); setQ(''); setOutlet(''); };
-  useEffect(() => { if (outlet) setCity(''); }, [outlet]);
+  const rows = all.filter((c) => !q || `${c.outlet} ${c.city} ${c.utr || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const filtered = status !== 'issues' || !!q || narrowed;
+  const reset = () => { setStatus('issues'); setQ(''); resetOutlets(); };
   const refetch = () => { summary.refetch(); list.refetch(); };
 
   return (
@@ -109,8 +106,7 @@ export default function Payouts() {
         <View style={s.sticky}>
           <View style={s.chipRow}>
             <Dropdown title="Status" value={status} options={STATUS} onChange={(v) => setStatus(v as Status)} />
-            {outletDropdown}
-            {cities.length > 1 ? <Dropdown title="City" placeholder="City" value={city} options={[['', 'All cities'], ...cities.map((c) => [c, c] as [string, string])]} onChange={setCity} /> : null}
+            {dropdowns}
           </View>
           <View style={s.searchRow}>
             <TextInput style={s.search} value={q} onChangeText={setQ} placeholder="Search outlet or UTR…" placeholderTextColor={C.muted} returnKeyType="search" />
@@ -123,10 +119,10 @@ export default function Payouts() {
         <View>
           {filtered ? <Pressable onPress={reset}><Text style={s.reset}>Reset filters ✕</Text></Pressable> : null}
           {list.isLoading ? <SkeletonCards /> : list.error ? <ErrorBox text={errorText(list.error)} onRetry={refetch} /> : rows.length === 0 ? (
-            <Text style={s.empty}>{status === 'issues' && !city && !q && !outlet ? 'Every checked payout matches its orders. 🎉' : 'No payouts match these filters.'}</Text>
+            <Text style={s.empty}>{status === 'issues' && !q && !narrowed ? 'Every checked payout matches its orders. 🎉' : 'No payouts match these filters.'}</Text>
           ) : (
             <>
-              <Text style={s.count}>{status === 'issues' && !city && !q ? 'Payouts that need a look' : 'Payouts'}</Text>
+              <Text style={s.count}>{status === 'issues' && !q && !narrowed ? 'Payouts that need a look' : 'Payouts'}</Text>
               {rows.slice(0, visible).map((c, i) => <Reveal key={c.id} i={i}><PayoutCard c={c} brandId={id!} /></Reveal>)}
               {rows.length > visible ? <Pressable style={s.more} onPress={() => setVisible(visible + 10)}><Text style={s.moreT}>Show 10 more</Text></Pressable> : null}
               {list.data && list.data.total > all.length ? <Text style={s.sub}>Showing the first {all.length} of {inr.format(list.data.total)}. Choose a shorter period to see the rest.</Text> : null}
