@@ -3,6 +3,7 @@ around it, open any restaurant's menu and offers, and keep a few to compare with
 the URL; markets.py does the app-specific part. The apps are only called on demand, never on a schedule."""
 
 import json
+import re
 from datetime import date, datetime, timedelta
 
 from django.http import Http404
@@ -258,6 +259,48 @@ def _add_areas(m, place, rows) -> None:
         row["area"] = _short_address(p["address"])
 
 
+_PRICE = re.compile(r"₹\s*([\d,]+)")
+SIMILAR_PRICE = (0.6, 1.7)  # a competitor costing between 60% and 170% of this outlet's price counts as similarly priced
+
+
+def price_number(text) -> int | None:
+    """'₹650 for one' -> 650; '₹1,200 for two' -> 1200; None when there is no price."""
+    m = _PRICE.search(text or "")
+    return int(m.group(1).replace(",", "")) if m else None
+
+
+def _add_costs(m, place, rows) -> None:
+    """Sets cost_text and cost on each row from the restaurant's info page (one call each, side by side). What was read before is reused for a
+    week; a restaurant whose page doesn't answer simply has no cost, and is neither favoured nor held back for it."""
+    from concurrent.futures import ThreadPoolExecutor
+    saved = {r.res_id: r for r in MarketRestaurant.objects.filter(platform=m.code, res_id__in=[x["res_id"] for x in rows])}
+    todo = []
+    for row in rows:
+        info = (saved[row["res_id"]].info or {}) if row["res_id"] in saved else {}
+        if info.get("cost_text") and _fresh(info.get("profile_at")):
+            row["cost_text"], row["cost"] = info["cost_text"], price_number(info["cost_text"])
+        else:
+            todo.append(row)
+    if not todo or not hasattr(m, "profile"):
+        return
+
+    def read(row):
+        try:
+            return row, m.profile(place, row["res_id"])
+        except m.Error:
+            return row, None
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        got = list(pool.map(read, todo))
+    for row, p in got:
+        if not p:
+            continue
+        r = saved.get(row["res_id"]) or MarketRestaurant.objects.get_or_create(platform=m.code, res_id=row["res_id"], defaults={"name": row["name"]})[0]
+        r.info = {**(r.info or {}), "cuisines": p["cuisines"], "cost_text": p["cost_text"], "address": p["address"],
+                  "open_text": p["open_text"], "timings": p["timings"], "profile_at": timezone.now().isoformat()}
+        r.save(update_fields=["info"])
+        row["cost_text"], row["cost"] = p["cost_text"], price_number(p["cost_text"])
+
+
 SEARCH_SHOWN = 10  # restaurants a search shows, on either app
 NEARBY_KM = 5  # a competitor farther than this is only suggested when too few are closer
 RANK_FRESH = 30 * 60  # seconds a cuisine's ranking is kept (half an hour: ad slots move through the day), so reopening the page does not search again
@@ -282,12 +325,14 @@ def _ranked_cached(m, outlet, place, tag):
     return _ranked_checked(m, outlet, place, tag)[:2]
 
 
-def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: int = 4, ads: bool | None = None) -> list[dict]:
+def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: int = 4, ads: bool | None = None,
+                     cost_of: dict | None = None, our_cost: int | None = None) -> list[dict]:
     """The nearby restaurants most like this outlet: those within a few km first, and among them the ones that show up for the most of
     its cuisines, then the closest, then the ones the app lists first. `found_by_tag` is {cuisine: [restaurant, ...]} in the app's own order. Skips the outlet itself, ones
     already tracked and ads without a name.
     ads=None keeps everything; ads=False only restaurants that appear organically in at least one list (flagged also_ad when they pay for a slot in another);
-    ads=True only the ones that show up purely as ads, that is, who is paying for visibility on this food."""
+    ads=True only the ones that show up purely as ads, that is, who is paying for visibility on this food.
+    cost_of {res_id: price} with our_cost: one whose price is far from ours (outside SIMILAR_PRICE) comes after the similarly priced; unknown prices are neutral."""
     seen: dict[str, dict] = {}
     for tag, found in found_by_tag.items():
         for pos, r in enumerate(found, start=1):
@@ -306,7 +351,10 @@ def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: 
         del c["ad_hits"], c["organic_hits"]
     if ads is not None:
         good = [c for c in good if c["is_ad"] == ads]
-    good.sort(key=lambda c: (c["distance_km"] is not None and c["distance_km"] > NEARBY_KM, -len(c["cuisines"]),
+    def off_price(c) -> bool:
+        price = (cost_of or {}).get(c["res_id"])
+        return bool(our_cost and price and not SIMILAR_PRICE[0] <= price / our_cost <= SIMILAR_PRICE[1])
+    good.sort(key=lambda c: (c["distance_km"] is not None and c["distance_km"] > NEARBY_KM, off_price(c), -len(c["cuisines"]),
                             c["distance_km"] if c["distance_km"] is not None else 99, c["best_rank"]))
     return good[:limit]
 
@@ -324,6 +372,7 @@ def suggested(request, brand_id, outlet_id, platform):
     ours = our_res_id(outlet, m, find=True)[0]
     r = MarketRestaurant.objects.filter(platform=m.code, res_id=ours).first() if ours else None
     tags = ((r.info or {}).get("cuisines") if r else None) or []
+    our_cost = price_number((r.info or {}).get("cost_text")) if r else None
     if not tags and not ours:
         # the cuisines belong to the brand: use what was read for another outlet of the brand that has a listing (the cuisine buttons already do)
         from apps.outlets.models import BrandOutlet
@@ -332,6 +381,7 @@ def suggested(request, brand_id, outlet_id, platform):
             kept = MarketRestaurant.objects.filter(platform=m.code, res_id=str(sid)).first() if sid else None
             if kept and (kept.info or {}).get("cuisines"):
                 tags = kept.info["cuisines"]
+                our_cost = price_number((kept.info or {}).get("cost_text"))
                 break
     if not tags:
         return Response({"detail": "Open the cuisine tags first so we know them.", "suggestions": []})
@@ -342,7 +392,23 @@ def suggested(request, brand_id, outlet_id, platform):
             found_by_tag[tag] = _ranked_cached(m, outlet, place, tag)[1]
         except m.Error as e:
             return _error(e, request)
-    return Response({"suggestions": pick_suggestions(found_by_tag, ours, tracked, ads=False), "advertisers": pick_suggestions(found_by_tag, ours, tracked, ads=True), "cuisines": tags})
+    # prices: only worth the extra lookups when we know our own price. The pool is the best few by the usual order; their prices come from
+    # their info pages (kept for a week), then the final picks put the similarly priced first.
+    cost_of, cost_text = {}, {}
+    if our_cost:
+        pool = pick_suggestions(found_by_tag, ours, tracked, limit=14)
+        try:
+            _add_costs(m, place, pool)
+        except Exception:  # noqa: BLE001  prices are a refinement: never cost the page its competitors
+            pass
+        cost_of = {c["res_id"]: c.get("cost") for c in pool if c.get("cost")}
+        cost_text = {c["res_id"]: c.get("cost_text", "") for c in pool}
+    picks = {"suggestions": pick_suggestions(found_by_tag, ours, tracked, ads=False, cost_of=cost_of, our_cost=our_cost),
+             "advertisers": pick_suggestions(found_by_tag, ours, tracked, ads=True, cost_of=cost_of, our_cost=our_cost)}
+    for group in picks.values():
+        for c in group:
+            c["cost_text"] = cost_text.get(c["res_id"], "")
+    return Response({**picks, "cuisines": tags, "our_cost_text": (r.info or {}).get("cost_text", "") if r else ""})
 
 
 @api_view(["POST"])

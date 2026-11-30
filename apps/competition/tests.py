@@ -4,6 +4,8 @@ from unittest import mock
 
 from django.test import SimpleTestCase, TestCase
 
+from apps.competition.models import MarketRestaurant
+
 from . import markets, swiggy, zomato
 
 CARD = json.loads((Path(__file__).parent / "test_data" / "swiggy_restaurant_card.json").read_text())["574401"]
@@ -249,6 +251,66 @@ class SuggestionsOrganicAndAds(SimpleTestCase):
         from .market_api import pick_suggestions
         found = {"Biryani": [self._r("1", "A"), self._r("2", "B", ad=True)]}
         self.assertEqual(sorted(c["name"] for c in pick_suggestions(found, None, set())), ["A", "B"])
+
+
+class SuggestionsPrice(SimpleTestCase):
+    def _r(self, rid, name, km=1.0):
+        return {"res_id": rid, "name": name, "rating": 4.2, "distance_km": km, "delivery_time": "", "offer": "", "is_ad": False}
+
+    def test_price_is_read_from_the_text(self):
+        from .market_api import price_number
+        self.assertEqual(price_number("₹650 for one"), 650)
+        self.assertEqual(price_number("₹1,200 for two"), 1200)
+        self.assertIsNone(price_number(""))
+        self.assertIsNone(price_number("Closed"))
+
+    def test_a_similarly_priced_place_comes_before_a_much_cheaper_one(self):
+        from .market_api import pick_suggestions
+        # both serve the same cuisine at the same distance; the snack shop costs a third of ours
+        found = {"North Indian": [self._r("snack", "Snack Shop"), self._r("dine", "Dine In")]}
+        got = pick_suggestions(found, None, set(), cost_of={"snack": 220, "dine": 700}, our_cost=650)
+        self.assertEqual([c["name"] for c in got], ["Dine In", "Snack Shop"])
+
+    def test_unknown_prices_change_nothing(self):
+        from .market_api import pick_suggestions
+        found = {"North Indian": [self._r("a", "A", km=2), self._r("b", "B", km=1)]}
+        self.assertEqual([c["name"] for c in pick_suggestions(found, None, set(), cost_of={}, our_cost=650)], ["B", "A"])
+        self.assertEqual([c["name"] for c in pick_suggestions(found, None, set(), cost_of={"a": 650}, our_cost=None)], ["B", "A"])
+
+    def test_nearby_still_beats_price(self):
+        from .market_api import pick_suggestions
+        found = {"North Indian": [self._r("far", "Far", km=6.5), self._r("near", "Near", km=1)]}
+        got = pick_suggestions(found, None, set(), cost_of={"far": 650, "near": 200}, our_cost=650)
+        self.assertEqual([c["name"] for c in got], ["Near", "Far"])  # over 5 km is still last, whatever the price
+
+
+class AddCostsTests(TestCase):
+    """Prices come from the restaurant's info page, kept for a week: a kept one is reused, a missing one is read once and kept."""
+
+    class FakeMarket:
+        code = "zomato"
+        Error = Exception
+
+        def __init__(self):
+            self.asked = []
+
+        def profile(self, place, res_id):
+            self.asked.append(res_id)
+            if res_id == "broken":
+                raise self.Error("no answer")
+            return {"cuisines": ["North Indian"], "cost_text": "₹450 for one", "address": "x", "open_text": "", "timings": []}
+
+    def test_kept_prices_are_reused_missing_ones_read_and_failures_ignored(self):
+        from django.utils import timezone
+        from .market_api import _add_costs
+        MarketRestaurant.objects.create(platform="zomato", res_id="kept", name="Kept", info={"cost_text": "₹700 for one", "profile_at": timezone.now().isoformat()})
+        m = self.FakeMarket()
+        rows = [{"res_id": "kept", "name": "Kept"}, {"res_id": "new", "name": "New"}, {"res_id": "broken", "name": "Broken"}]
+        _add_costs(m, {"lat": 1, "lng": 1}, rows)
+        self.assertEqual(sorted(m.asked), ["broken", "new"])  # the kept one was not asked again
+        self.assertEqual((rows[0]["cost"], rows[1]["cost"]), (700, 450))
+        self.assertNotIn("cost", rows[2])
+        self.assertEqual(MarketRestaurant.objects.get(res_id="new").info["cost_text"], "₹450 for one")  # kept for next time
 
 
 class UpstreamErrorForStaffTests(SimpleTestCase):
