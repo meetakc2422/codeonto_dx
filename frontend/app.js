@@ -4486,7 +4486,8 @@ async function loadSuggestedCompetitors(outletId, box, spot) {
         ${r.offer ? `<div class="sg-offer">${esc(r.offer)}</div>` : ""}
         ${r.also_ad ? '<div class="sg-also">Also paying for ads on this food</div>' : ""}
         <button class="btn light sg-track" type="button" data-sg="${esc(r.res_id)}">Compare with us</button></div>`;
-    slot.innerHTML = `${p.suggestions?.length ? `<div class="comp-cuisine-head"><b>Competitors near you serving the same food</b> <small class="muted">from ${zName()}'s own lists for ${esc((p.cuisines || []).join(", "))}, without ads</small></div>
+    const how = p.source === "similar" ? `from ${zName()}'s own results for this restaurant, in ${zName()}'s order; ${zName()} doesn't say which are ads` : `from ${zName()}'s own lists for ${esc((p.cuisines || []).join(", "))}, without ads`;
+    slot.innerHTML = `${p.suggestions?.length ? `<div class="comp-cuisine-head"><b>Competitors near you serving the same food</b> <small class="muted">${how}</small></div>
       <div class="sg-grid">${p.suggestions.map(card).join("")}</div>` : ""}
       ${p.advertisers?.length ? `<div class="comp-cuisine-head" style="margin-top:14px"><b>Paying for visibility on the same food</b> <small class="muted">they appear as ads in ${zName()}'s lists for these cuisines right now; ad slots change through the day</small></div>
       <div class="sg-grid">${p.advertisers.map(card).join("")}</div>` : ""}`;

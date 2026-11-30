@@ -147,6 +147,14 @@ class Swiggy:
             return []
 
     @staticmethod
+    def similar(spot, q):
+        """The restaurants Swiggy lists with a tapped restaurant, in the app's own order: after the tapped brand's branches come the places it shows
+        alongside them. Same search the Swiggy tab runs when a dropdown restaurant is tapped; [] when nothing is readable."""
+        hints = [h for h in swiggy.suggest(spot, q) if h["res_id"] and (h.get("type") or "RESTAURANT").upper() == "RESTAURANT"]
+        meta = hints[0].get("metadata") if hints else None
+        return [Swiggy._row(r) for r in Swiggy._nearby(spot, hints[0]["name"] if hints else q, meta)]
+
+    @staticmethod
     def _row(r):
         return {"res_id": r["res_id"], "name": r["name"], "rating": r["rating"], "offers": [], "is_ad": False,
                 "distance_km": r["distance_km"], "delivery_time": r["delivery_time"], "area": r["area"],

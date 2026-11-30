@@ -260,7 +260,8 @@ class SuggestionsPrice(SimpleTestCase):
     def test_price_is_read_from_the_text(self):
         from .market_api import price_number
         self.assertEqual(price_number("₹650 for one"), 650)
-        self.assertEqual(price_number("₹1,200 for two"), 1200)
+        self.assertEqual(price_number("₹1,200 for two"), 600)  # always per person, so a listing in 'for two' compares with one in 'for one'
+        self.assertEqual(price_number("₹1,300 for TWO"), 650)
         self.assertIsNone(price_number(""))
         self.assertIsNone(price_number("Closed"))
 

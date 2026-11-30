@@ -264,9 +264,13 @@ SIMILAR_PRICE = (0.6, 1.7)  # a competitor costing between 60% and 170% of this 
 
 
 def price_number(text) -> int | None:
-    """'₹650 for one' -> 650; '₹1,200 for two' -> 1200; None when there is no price."""
+    """The price for ONE person: '₹650 for one' -> 650; '₹1,200 for two' -> 600 (a listing may say either, and the two must be compared like for like);
+    None when there is no price."""
     m = _PRICE.search(text or "")
-    return int(m.group(1).replace(",", "")) if m else None
+    if not m:
+        return None
+    n = int(m.group(1).replace(",", ""))
+    return round(n / 2) if re.search(r"for\s+two", text, re.I) else n
 
 
 def _add_costs(m, place, rows) -> None:
@@ -359,16 +363,67 @@ def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: 
     return good[:limit]
 
 
+def _words(text: str) -> set:
+    return set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def pick_swiggy_suggestions(rows: list, brand: str, tracked: set, ours: str | None = None, limit: int = 4) -> tuple[list, dict]:
+    """Competitors from Swiggy's own results for the tapped brand (rows in the app's order). Leaves out the brand's own branches (a name holding every word of
+    the brand), ones already tracked or linked elsewhere, poorly rated ones and ones farther than NEARBY_KM (when the card says how far); a place sharing none of our
+    cuisines is left out when both sides list cuisines; a price far from ours comes after the similarly priced; otherwise Swiggy's order is kept.
+    Returns (picks, {"our_cuisines": [...], "our_cost_text": "..."}), what ours looks like from the branches it found."""
+    brand_words = _words(brand)
+    own = [r for r in rows if brand_words and brand_words <= _words(r["name"])]
+    our_cuisines = sorted({c for r in own for c in (r.get("cuisines") or [])})
+    ours_row = next((r for r in own if r["res_id"] == ours), None) or (own[0] if own else None)
+    our_cost_text = (ours_row or {}).get("cost_for_two", "")
+    our_cost = price_number(our_cost_text)
+    mine = {c.lower() for c in our_cuisines}
+    picks = []
+    for pos, r in enumerate(rows):
+        if r in own or r["res_id"] == ours or r["res_id"] in tracked or not r.get("name"):
+            continue
+        if r.get("rating") is not None and r["rating"] < 3.0:
+            continue
+        if r.get("distance_km") is not None and r["distance_km"] > NEARBY_KM:
+            continue
+        theirs = {c.lower() for c in (r.get("cuisines") or [])}
+        if mine and theirs and not mine & theirs:
+            continue
+        price = price_number(r.get("cost_for_two"))
+        off = bool(our_cost and price and not SIMILAR_PRICE[0] <= price / our_cost <= SIMILAR_PRICE[1])
+        picks.append((off, pos, {"res_id": r["res_id"], "name": r["name"], "rating": r.get("rating"), "distance_km": r.get("distance_km"),
+                                 "delivery_time": r.get("delivery_time", ""), "offer": "", "cuisines": (r.get("cuisines") or [])[:3],
+                                 "cost_text": r.get("cost_for_two", ""), "is_ad": False, "also_ad": False}))
+    picks.sort(key=lambda t: (t[0], t[1]))
+    return [p[2] for p in picks[:limit]], {"our_cuisines": our_cuisines, "our_cost_text": our_cost_text}
+
+
 @api_view(["GET"])
 def suggested(request, brand_id, outlet_id, platform):
     """3-4 nearby restaurants that serve the same food as this outlet (Zomato only), to compare against in one click."""
     m = _market(platform)
-    if not hasattr(m, "ranked"):
+    if not hasattr(m, "ranked") and not hasattr(m, "similar"):
         return Response({"detail": f"Suggestions aren't available on {m.name} yet.", "suggestions": []})
     outlet = _outlet(request, brand_id, outlet_id)
     place = _spot(request, outlet, m)
     if not place:
         return Response({"detail": f"Set the outlet's {m.name} location first.", "suggestions": []}, status=400)
+    if not hasattr(m, "ranked"):  # Swiggy: no cuisine lists, so the places it lists with the brand when its name is tapped
+        from django.core.cache import cache
+        key = f"similar:{m.code}:{outlet.id}:{place.get('lat')}:{place.get('lng')}"
+        rows = cache.get(key)
+        if rows is None:
+            try:
+                rows = m.similar(place, outlet.brand.name)
+            except m.Error as e:
+                return _error(e, request)
+            cache.set(key, rows, RANK_FRESH)
+        tracked = set(MarketCompetitor.objects.filter(outlet=outlet, restaurant__platform=m.code).values_list("restaurant__res_id", flat=True)) | _linked_elsewhere(outlet, m)
+        picks, ours_info = pick_swiggy_suggestions(rows, outlet.brand.name, tracked, our_res_id(outlet, m)[0])
+        if not picks:
+            return Response({"detail": "Swiggy didn't list other restaurants with this brand here.", "suggestions": []})
+        return Response({"suggestions": picks, "advertisers": [], "cuisines": ours_info["our_cuisines"], "our_cost_text": ours_info["our_cost_text"], "source": "similar"})
     ours = our_res_id(outlet, m, find=True)[0]
     r = MarketRestaurant.objects.filter(platform=m.code, res_id=ours).first() if ours else None
     tags = ((r.info or {}).get("cuisines") if r else None) or []
