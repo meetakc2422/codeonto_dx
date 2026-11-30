@@ -52,9 +52,11 @@ export function FilterProvider({ children }: { children: React.ReactNode }) {
   const brand = useMemo(() => brands.find((b) => b.id === brandId) || brands[0] || null, [brands, brandId]);
 
   const value = useMemo<Filters>(() => {
+    // days = -1 means yesterday only; otherwise the last N days up to and including today
     const end = new Date();
-    const start = new Date();
-    start.setDate(end.getDate() - (days - 1));
+    if (days === -1) end.setDate(end.getDate() - 1);
+    const start = new Date(end);
+    start.setDate(end.getDate() - (days === -1 ? 0 : days - 1));
     return {
       brands,
       brand,

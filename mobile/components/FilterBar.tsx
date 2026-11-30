@@ -30,7 +30,7 @@ export default function FilterBar({ title, dark }: { title: string; dark?: boole
   const { brands, brand, setBrandId, days, setDays, platform, setPlatform } = useFilters();
   const { user, logout } = useAuth();
   const [open, setOpen] = useState<'' | 'brand' | 'period' | 'filters' | 'me'>('');
-  const periodLabel = days === 1 ? 'Today' : `Last ${days} Days`;
+  const periodLabel = days === 1 ? 'Today' : days === -1 ? 'Yesterday' : `Last ${days} Days`;
   const initial = (user?.name || user?.username || 'S').trim().charAt(0).toUpperCase();
 
   return (
@@ -55,7 +55,7 @@ export default function FilterBar({ title, dark }: { title: string; dark?: boole
       </View>
 
       {open === 'brand' ? <Sheet title="Choose a brand" value={String(brand?.id)} options={brands.map((b) => ({ value: String(b.id), label: b.name, sub: b.client }))} onPick={(v) => setBrandId(Number(v))} onClose={() => setOpen('')} /> : null}
-      {open === 'period' ? <Sheet title="Period" value={String(days)} options={[{ value: '1', label: 'Today' }, { value: '7', label: 'Last 7 Days' }, { value: '30', label: 'Last 30 Days' }, { value: '90', label: 'Last 90 Days' }]} onPick={(v) => setDays(Number(v))} onClose={() => setOpen('')} /> : null}
+      {open === 'period' ? <Sheet title="Period" value={String(days)} options={[{ value: '1', label: 'Today' }, { value: '-1', label: 'Yesterday' }, { value: '7', label: 'Last 7 Days' }, { value: '30', label: 'Last 30 Days' }, { value: '90', label: 'Last 90 Days' }]} onPick={(v) => setDays(Number(v))} onClose={() => setOpen('')} /> : null}
       {open === 'filters' ? <Sheet title="Platform" value={platform} options={[{ value: '', label: 'All platforms' }, { value: 'zomato', label: 'Zomato' }, { value: 'swiggy', label: 'Swiggy' }]} onPick={(v) => setPlatform(v as '' | 'zomato' | 'swiggy')} onClose={() => setOpen('')} /> : null}
       {open === 'me' ? <Sheet title={`Signed in as ${user?.username || ''}`} value="" options={[{ value: 'out', label: 'Sign out' }]} onPick={() => logout()} onClose={() => setOpen('')} /> : null}
     </View>

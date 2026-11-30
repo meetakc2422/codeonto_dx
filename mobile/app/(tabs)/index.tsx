@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { AlertTriangle, ChevronRight, CircleCheck, PowerOff } from 'lucide-react-native';
 import Screen from '../../components/Screen';
-import { Ring, Sparkline } from '../../components/charts';
+import { DayBars, Ring } from '../../components/charts';
 import { ErrorBox, Pill, inr, rupeesShort } from '../../components/ui';
 import { CountUp, Reveal, SkeletonCards } from '../../components/motion';
 import { useFilters } from '../../context/FilterContext';
@@ -49,26 +49,53 @@ export default function Insights() {
   });
   const uptime = useQuery({ queryKey: ['uptime', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/uptime/summary`, { params })).data });
   const stock = useQuery({ queryKey: ['so-summary', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/stock-outs/summary`, { params })).data });
+  const reviews = useQuery({ queryKey: ['reviews-summary', id, params], enabled: !!id, queryFn: async () => (await apiClient.get(`/brands/${id}/reviews/summary`, { params })).data });
+  // the same number for each platform over the chosen period, for the Zomato / Swiggy split (only when no single platform is picked)
+  const platTotal = (p: string) => useQuery<number>({
+    queryKey: ['trend-plat', id, metric, p, params.start, params.end],
+    enabled: !!id && !params.platform,
+    queryFn: async () => ((await apiClient.get(`/brands/${id}/kpis/${m.code}/trend`, { params: { start: params.start, end: params.end, platform: p } })).data as Point[]).reduce((t, x) => t + (x.value || 0), 0),
+  });
+  const zomato = platTotal('zomato'), swiggy = platTotal('swiggy');
+  const [pickedDay, setPickedDay] = useState('');
 
   const cards = useMemo(() => {
     const pts = (q.data || []).filter((p) => p.value != null);
     if (pts.length < 2) return null;
     const daily = pts.slice(-14);
+    const prevDaily = pts.slice(-28, -14);
     const weekly = group(pts, weekKey).slice(-9);
     const monthly = group(pts, (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`).slice(-6);
     const byDay = DAYS.map((_, i) => { const v = pts.filter((p) => (new Date(`${p.date}T00:00:00`).getDay() + 6) % 7 === i).map((p) => p.value); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; });
-    return { daily, weekly, monthly, byDay };
+    return { daily, prevDaily, weekly, monthly, byDay };
   }, [q.data]);
 
   const stockOut = stock.data ? stock.data.active - stock.data.long_off : 0;
   const offline = uptime.data?.offline_now || 0;
+  const found = cards ? cards.daily.findIndex((p) => p.date === pickedDay) : -1;
+  const sel = cards ? (found >= 0 ? found : cards.daily.length - 1) : 0;
+  const day = cards ? cards.daily[sel] : null;
+  const dayBefore = cards && sel > 0 ? cards.daily[sel - 1] : null;
+  const pending = reviews.data?.pending || 0;
+  const things = (stockOut > 0 ? 1 : 0) + (offline > 0 ? 1 : 0) + (pending > 0 ? 1 : 0);
+  const zv = zomato.data ?? 0, sv = swiggy.data ?? 0, split = zv + sv;
+  const todayIso = iso(new Date()), yIso = (() => { const x = new Date(); x.setDate(x.getDate() - 1); return iso(x); })();
+  const dayWord = (d: string) => (d === yIso ? 'yesterday' : d === todayIso ? 'today' : `on ${new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`);
+  const dChange = day && dayBefore ? pct(day.value, dayBefore.value) : null;
   const bestIdx = cards ? cards.byDay.indexOf(Math.max(...cards.byDay)) : 0;
   const tile = (key: typeof open) => () => setOpen(open === key ? '' : key);
   const lastWeek = cards && cards.weekly.length >= 3 ? last(cards.weekly, 2)[1] : null;
   const weekBefore = cards && cards.weekly.length >= 3 ? last(cards.weekly, 3)[1] : 0;
 
   return (
-    <Screen title="Insights" light onRefresh={() => { q.refetch(); uptime.refetch(); stock.refetch(); }} refreshing={q.isRefetching}>
+    <Screen title="Insights" light onRefresh={() => { q.refetch(); uptime.refetch(); stock.refetch(); reviews.refetch(); zomato.refetch(); swiggy.refetch(); }} refreshing={q.isRefetching}>
+      {cards && last(cards.daily) ? (
+        <Text style={s.brief}>
+          <Text style={s.briefB}>{m.fmt(last(cards.daily).value)}{metric === 'orders' ? ' orders' : ''}</Text> {dayWord(last(cards.daily).date)}
+          {pct(last(cards.daily).value, last(cards.daily, 2).value) == null ? '' : `, ${pct(last(cards.daily).value, last(cards.daily, 2).value)! >= 0 ? 'up' : 'down'} ${Math.abs(pct(last(cards.daily).value, last(cards.daily, 2).value)!)}% on the day before`}.
+          {' '}{things ? `${things} thing${things === 1 ? '' : 's'} need${things === 1 ? 's' : ''} attention.` : 'Nothing needs attention.'}
+        </Text>
+      ) : null}
       <View style={{ flexDirection: 'row', marginBottom: 12 }}>
         {(Object.keys(METRICS) as (keyof typeof METRICS)[]).map((k) => <Pill key={k} tone={metric === k ? 'blue' : 'grey'} text={METRICS[k].label} active={metric === k} onPress={() => setMetric(k)} />)}
       </View>
@@ -76,20 +103,42 @@ export default function Insights() {
       <Text style={s.kicker}>Needs attention</Text>
       {stockOut > 0 ? <Strip icon={<AlertTriangle size={16} color={C.red} />} text={`${inr.format(stockOut)} item${stockOut === 1 ? '' : 's'} out of stock`} onPress={() => router.navigate('/stockouts' as any)} /> : null}
       {offline > 0 ? <Strip icon={<PowerOff size={16} color={C.red} />} text={`${offline} outlet${offline === 1 ? '' : 's'} offline right now`} onPress={() => router.navigate('/uptime' as any)} /> : null}
-      {stockOut <= 0 && offline <= 0 && !stock.isLoading && !uptime.isLoading ? <Strip ok icon={<CircleCheck size={16} color={C.up} />} text="All clear: nothing out of stock, every outlet online" /> : null}
+      {pending > 0 ? <Strip icon={<AlertTriangle size={16} color={C.warn} />} text={`${inr.format(pending)} review${pending === 1 ? '' : 's'} waiting for a reply`} onPress={() => router.navigate('/reviews' as any)} /> : null}
+      {stockOut <= 0 && offline <= 0 && pending <= 0 && !stock.isLoading && !uptime.isLoading ? <Strip ok icon={<CircleCheck size={16} color={C.up} />} text="All clear: nothing out of stock, every outlet online, every review answered" /> : null}
 
       {q.isLoading ? <SkeletonCards /> : q.error ? <ErrorBox text={errorText(q.error)} onRetry={() => q.refetch()} /> : !cards ? <Text style={s.empty}>Not enough data yet.</Text> : (
         <>
           <Reveal i={0}>
-          <Pressable onPress={tile('daily')} style={[s.tile, { backgroundColor: C.tile, marginTop: 10 }]}>
-            <Text style={s.tileLabel}>{m.label} · {last(cards.daily).date.slice(5)}</Text>
-            <View style={s.valueRow}>
-              <CountUp style={s.hero} value={last(cards.daily).value} format={m.fmt} />
-              <Change now={last(cards.daily).value} before={last(cards.daily, 2).value} />
+            <View style={[s.tile, { backgroundColor: C.tile, marginTop: 10 }]}>
+              <Text style={s.tileLabel}>{m.label} · {day ? new Date(`${day.date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : ''}</Text>
+              <View style={s.valueRow}>
+                <CountUp style={s.hero} value={day?.value ?? null} format={m.fmt} />
+                {dChange != null ? <Text style={[s.change, { color: dChange >= 0 ? C.up : C.down }]}>{dChange >= 0 ? '▲' : '▼'} {Math.abs(dChange)}%</Text> : null}
+              </View>
+              <View style={{ marginTop: 10 }}>
+                <DayBars values={cards.daily.map((p) => p.value)} labels={cards.daily.map((p) => 'MTWTFSS'[(new Date(`${p.date}T00:00:00`).getDay() + 6) % 7])}
+                  prev={cards.prevDaily.length === cards.daily.length ? cards.prevDaily.map((p) => p.value) : undefined}
+                  selected={sel} onSelect={(i) => setPickedDay(cards.daily[i].date)} width={Math.min(width, 560) - 36 - 28} color={C.accent} line="#94A3B8" />
+              </View>
+              <Text style={s.legend}>Tap a bar for that day{cards.prevDaily.length === cards.daily.length ? ' · dashed line is the 14 days before' : ''}</Text>
             </View>
-            <Sparkline values={cards.daily.map((p) => p.value)} color={C.accent} width={width - 36 - 28} height={64} />
-          </Pressable>
           </Reveal>
+
+          {!params.platform && split > 0 ? (
+            <Reveal i={1}>
+              <View style={[s.tile, { backgroundColor: C.tile, marginTop: 10 }]}>
+                <Text style={s.tileLabel}>{m.label} by platform · this period</Text>
+                <View style={s.split}>
+                  <View style={{ flex: zv || 0.001, backgroundColor: '#E23744' }} />
+                  <View style={{ flex: sv || 0.001, backgroundColor: '#FC8019' }} />
+                </View>
+                <View style={s.splitRow}>
+                  <Text style={s.splitT}><Text style={{ color: '#E23744' }}>●</Text> Zomato  <Text style={s.splitB}>{m.fmt(zv)}</Text>  {Math.round((100 * zv) / split)}%</Text>
+                  <Text style={s.splitT}><Text style={{ color: '#FC8019' }}>●</Text> Swiggy  <Text style={s.splitB}>{m.fmt(sv)}</Text>  {Math.round((100 * sv) / split)}%</Text>
+                </View>
+              </View>
+            </Reveal>
+          ) : null}
 
           <View style={s.grid}>
             <Reveal i={1} style={s.half}><View style={[s.tile, s.fill]}>
@@ -144,6 +193,13 @@ const Line = ({ l, r }: { l: string; r: string }) => (
 );
 
 const s = StyleSheet.create({
+  brief: { color: C.ink, fontSize: 18, lineHeight: 26, marginBottom: 14 },
+  briefB: { fontWeight: '800' },
+  legend: { color: C.muted, fontSize: 11, marginTop: 6 },
+  split: { flexDirection: 'row', height: 12, borderRadius: 6, overflow: 'hidden', marginTop: 12, gap: 2 },
+  splitRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
+  splitT: { color: C.muted, fontSize: 12 },
+  splitB: { color: C.ink, fontWeight: '800' },
   kicker: { color: C.muted, fontSize: 12, marginBottom: 6 },
   strip: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.tile, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 12, marginBottom: 6 },
   stripText: { flex: 1, color: C.ink, fontSize: 13, fontWeight: '700' },

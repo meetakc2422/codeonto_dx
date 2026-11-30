@@ -90,3 +90,27 @@ export function Ring({ pct, size = 84, color, track, text }: { pct: number | nul
     </Svg>
   );
 }
+
+/** Day bars you can tap. The picked bar is solid, the rest are pale; a dashed line shows the same days of the period before. */
+export function DayBars({ values, labels, prev, selected, onSelect, width, height = 120, color, line }: { values: number[]; labels: string[]; prev?: number[]; selected: number; onSelect: (i: number) => void; width: number; height?: number; color: string; line: string }) {
+  const n = values.length;
+  const max = Math.max(...values, ...(prev || []), 1);
+  const gap = 5, bw = Math.max(6, (width - gap * (n - 1)) / n), top = 6, h = height - top;
+  const x = (i: number) => i * (bw + gap);
+  const y = (v: number) => top + h - (v / max) * h;
+  const lineD = prev && prev.length === n ? prev.map((v, i) => `${i ? 'L' : 'M'} ${x(i) + bw / 2} ${y(v)}`).join(' ') : '';
+  return (
+    <Svg width={width} height={height + 18}>
+      {values.map((v, i) => (
+        <Rect key={i} x={x(i)} y={y(v)} width={bw} height={Math.max(3, top + h - y(v))} rx={Math.min(7, bw / 2)} fill={color} opacity={i === selected ? 1 : 0.28} />
+      ))}
+      {lineD ? <Path d={lineD} stroke={line} strokeWidth={1.6} strokeDasharray="4 4" fill="none" strokeLinecap="round" /> : null}
+      {values.map((_, i) => (
+        <Rect key={`t${i}`} x={x(i) - gap / 2} y={0} width={bw + gap} height={height} fill="transparent" onPress={() => onSelect(i)} />
+      ))}
+      {labels.map((l, i) => (
+        <SvgText key={`l${i}`} x={x(i) + bw / 2} y={height + 13} fontSize={10} fill={i === selected ? Theme.ink : '#9CA3AF'} fontWeight={i === selected ? '700' : '400'} textAnchor="middle">{l}</SvgText>
+      ))}
+    </Svg>
+  );
+}
