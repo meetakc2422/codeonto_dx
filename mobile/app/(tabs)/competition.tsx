@@ -17,7 +17,7 @@ const short = (n: string) => (n.length > 18 ? `${n.slice(0, 17)}…` : n);
 const toneColor = (t: string) => (t === 'good' ? C.good : t === 'bad' ? C.bad : C.muted);
 
 /** One bar per restaurant for a single figure: you first, then each competitor in its own colour. */
-function Bars({ label, people, get, fmt }: { label: string; people: any[]; get: (p: any) => number | null | undefined; fmt: (v: number) => string }) {
+function Bars({ label, people, names, get, fmt }: { label: string; people: any[]; names: string[]; get: (p: any) => number | null | undefined; fmt: (v: number) => string }) {
   const vals = people.map(get);
   if (vals.every((v) => v == null)) return null;
   const max = Math.max(...vals.map((v) => v || 0), 1);
@@ -26,6 +26,7 @@ function Bars({ label, people, get, fmt }: { label: string; people: any[]; get: 
       <Text style={s.metricL}>{label}</Text>
       {people.map((p, i) => (
         <View key={i} style={s.barRow}>
+          <Text style={s.barName} numberOfLines={1}>{names[i]}</Text>
           <View style={s.track}><View style={[s.fill, { width: `${vals[i] == null ? 0 : Math.max(3, (100 * (vals[i] as number)) / max)}%`, backgroundColor: COLORS[i % COLORS.length] }]} /></View>
           <Text style={s.barV}>{vals[i] == null ? '—' : fmt(vals[i] as number)}</Text>
         </View>
@@ -36,37 +37,41 @@ function Bars({ label, people, get, fmt }: { label: string; people: any[]; get: 
 
 function HeadToHead({ d, onClose }: { d: any; onClose: () => void }) {
   const people = [d.us, ...d.rivals.map((r: any) => r.them)];
+  // short names beside each bar; two restaurants with the same name (two outlets of one chain) get a number so they can be told apart
+  const seen: Record<string, number> = {};
+  const names = people.map((p, i) => { if (!i) return 'You'; const n = short(p.name); seen[n] = (seen[n] || 0) + 1; return n; }).map((n, i, all) => (i && all.filter((x) => x === n).length > 1 ? `${n} (${all.slice(1, i + 1).filter((x) => x === n).length})` : n));
   // the dishes both of us and a competitor sell, the biggest price gaps first
   const byDish = new Map<string, any>();
   d.rivals.forEach((rv: any, ri: number) => rv.pairs.forEach((p: any) => { const e = byDish.get(p.dish) || { dish: p.dish, ours: p.ours, at: {} }; e.at[ri + 1] = p; byDish.set(p.dish, e); }));
   const gaps = [...byDish.values()].map((e) => ({ ...e, spread: Math.max(...(Object.values(e.at) as any[]).map((p) => Math.abs(p.diff))) })).sort((a, b) => b.spread - a.spread).slice(0, 8);
   return (
     <Sheet title={`You vs ${d.rivals.length === 1 ? short(d.rivals[0].them.name) : `${d.rivals.length} competitors`}`} onClose={onClose}>
+      <View style={s.narrow}>
       <View style={s.legend}>
         {people.map((p, i) => (
-          <View key={i} style={s.legendItem}><View style={[s.dot, { backgroundColor: COLORS[i % COLORS.length] }]} /><Text style={s.legendT} numberOfLines={1}>{i ? short(p.name) : 'You'}</Text></View>
+          <View key={i} style={s.legendItem}><View style={[s.dot, { backgroundColor: COLORS[i % COLORS.length] }]} /><Text style={s.legendT} numberOfLines={1}>{names[i]}</Text></View>
         ))}
       </View>
       {d.rivals.map((rv: any, i: number) => rv.verdict.length ? (
         <View key={i} style={s.panel}>
-          {d.rivals.length > 1 ? <Text style={s.panelT}>{rv.them.name}</Text> : null}
+          {d.rivals.length > 1 ? <Text style={s.panelT}>{names[i + 1]}</Text> : null}
           {rv.verdict.map((v: any, j: number) => <Text key={j} style={[s.verdict, { color: toneColor(v.tone) }]}>• {v.text}</Text>)}
         </View>
       ) : null)}
       <View style={s.panel}>
         <Text style={s.panelT}>Key numbers</Text>
-        <Bars label="Rating" people={people} get={(p) => p.rating} fmt={(v) => `${Number(v).toFixed(1)} ★`} />
-        <Bars label="Cost for one" people={people} get={(p) => p.cost} fmt={(v) => `₹${inr.format(v)}`} />
-        <Bars label="Average item price" people={people} get={(p) => p.avg_price} fmt={(v) => `₹${inr.format(v)}`} />
-        <Bars label="Menu items" people={people} get={(p) => p.items} fmt={(v) => inr.format(v)} />
-        <Bars label="Items with a photo" people={people} get={(p) => p.photo_pct} fmt={(v) => `${v}%`} />
+        <Bars names={names} label="Rating" people={people} get={(p) => p.rating} fmt={(v) => `${Number(v).toFixed(1)} ★`} />
+        <Bars names={names} label="Cost for one" people={people} get={(p) => p.cost} fmt={(v) => `₹${inr.format(v)}`} />
+        <Bars names={names} label="Average item price" people={people} get={(p) => p.avg_price} fmt={(v) => `₹${inr.format(v)}`} />
+        <Bars names={names} label="Menu items" people={people} get={(p) => p.items} fmt={(v) => inr.format(v)} />
+        <Bars names={names} label="Items with a photo" people={people} get={(p) => p.photo_pct} fmt={(v) => `${v}%`} />
       </View>
       {people.some((p) => p.hygiene?.score != null) ? (
         <View style={s.panel}>
           <Text style={s.panelT}>Menu hygiene</Text>
           <Text style={s.sub}>photos 50%, descriptions 25%, variants 25%</Text>
-          <Bars label="Score" people={people} get={(p) => p.hygiene?.score} fmt={(v) => String(v)} />
-          <Bars label="Variants set up (dishes all sell)" people={people} get={(p) => p.hygiene?.variant_pct} fmt={(v) => `${v}%`} />
+          <Bars names={names} label="Score" people={people} get={(p) => p.hygiene?.score} fmt={(v) => String(v)} />
+          <Bars names={names} label="Variants set up (dishes all sell)" people={people} get={(p) => p.hygiene?.variant_pct} fmt={(v) => `${v}%`} />
           {d.us.hygiene?.no_photo ? <Text style={s.fix}>{inr.format(d.us.hygiene.no_photo)} of your dishes have no photo{d.us.hygiene.fix_photo?.length ? ` · e.g. ${d.us.hygiene.fix_photo.slice(0, 3).join(', ')}` : ''}</Text> : null}
           {d.us.hygiene?.no_desc ? <Text style={s.fix}>{inr.format(d.us.hygiene.no_desc)} have no real description</Text> : null}
         </View>
@@ -89,6 +94,7 @@ function HeadToHead({ d, onClose }: { d: any; onClose: () => void }) {
         </View>
       ) : null}
       {d.skipped?.length ? <Text style={s.sub}>Menu not read yet: {d.skipped.join(', ')}.</Text> : null}
+      </View>
     </Sheet>
   );
 }
@@ -319,9 +325,11 @@ const s = StyleSheet.create({
   verdict: { fontSize: 13, marginTop: 6, lineHeight: 18, fontWeight: '600' },
   metric: { marginTop: 12 },
   metricL: { color: C.muted, fontSize: 12, marginBottom: 4 },
-  barRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 },
-  track: { flex: 1, height: 8, backgroundColor: C.tile2, borderRadius: 99, overflow: 'hidden' },
-  fill: { height: 8, borderRadius: 99 },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 5 },
+  narrow: { width: '100%', maxWidth: 560, alignSelf: 'center' },
+  barName: { width: 92, color: C.muted, fontSize: 11 },
+  track: { flex: 1, height: 10, backgroundColor: C.tile2, borderRadius: 99, overflow: 'hidden' },
+  fill: { height: 10, borderRadius: 99 },
   barV: { width: 64, textAlign: 'right', color: C.ink, fontSize: 12, fontWeight: '800' },
   fix: { color: C.bad, fontSize: 12, marginTop: 8, lineHeight: 17 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

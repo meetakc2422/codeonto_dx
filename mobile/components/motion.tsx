@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleProp, Text, TextStyle, View, ViewStyle } from 'react-native';
-import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { Light } from '../constants/Colors';
 
 /** Slides a card up and fades it in; `i` staggers a list so the cards arrive one after another. */
 export function Reveal({ i = 0, children, style }: { i?: number; children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <Animated.View style={style} entering={FadeInDown.delay(Math.min(i, 8) * 55).duration(340).springify().damping(16)}>{children}</Animated.View>;
+  return <Animated.View style={style} entering={FadeInDown.delay(Math.min(i, 8) * 40).duration(280).easing(Easing.out(Easing.cubic))}>{children}</Animated.View>;
 }
 
 /** A number that rolls from its old value (zero on first show) to the new one. */
