@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from apps.billing.access import require_module
 from apps.outlets.access import get_brand, in_scope, require_outlet_edit, outlet_ids
 
-from . import insights
+from . import insights, zomato_actions
 from .models import Complaint
 
 # the platform's response window ends within this many hours: shown as "expiring soon"
@@ -96,3 +96,41 @@ def update_complaint(request, complaint_id):
         c.note = (request.data.get("note") or "").strip()[:5000]
     c.save()
     return Response(_json(c))
+
+
+def _answerable(request, complaint_id) -> Complaint:
+    c = get_object_or_404(Complaint.objects.select_related("outlet__brand", "outlet__zomato__account"), pk=complaint_id, platform_id="zomato")
+    require_module(request.user, get_brand(request.user, c.outlet.brand_id), "tickets")
+    require_outlet_edit(request.user, c.outlet_id)
+    return c
+
+
+@api_view(["GET"])
+def zomato_complaint(request, complaint_id):
+    """What can be done with this complaint right now, read live from Zomato, and what has been done from here."""
+    c = _answerable(request, complaint_id)
+    history = [{"kind": a.kind, "status": a.status, "by": a.by, "at": a.created_at, "amount": a.payload.get("amount"),
+                "reason": a.payload.get("description")} for a in c.actions.all()[:10]]
+    try:
+        now = zomato_actions.live(c)
+    except zomato_actions.Refused as e:
+        return Response({"detail": str(e), "history": history}, status=409)
+    num = lambda v: float(v) if v is not None else None
+    return Response({"state": now["state"], "requested": num(now["requested"]), "options": [num(x) for x in now["options"]],
+                     "min": num(now["min"]), "max": num(now["max"]), "issues_on_order": now["issues_on_order"],
+                     "reasons": zomato_actions.REASONS, "live": zomato_actions.enabled(), "history": history})
+
+
+@api_view(["POST"])
+def zomato_complaint_action(request, complaint_id):
+    """{action: "refund", amount} or {action: "dismiss", reason, text}. Money: see zomato_actions for the safeguards."""
+    c = _answerable(request, complaint_id)
+    kind = request.data.get("action")
+    if kind not in ("refund", "dismiss"):
+        return Response({"detail": "Unknown action"}, status=400)
+    try:
+        result = zomato_actions.send(c, kind, request.user, amount=request.data.get("amount"),
+                                     reason=request.data.get("reason"), text=request.data.get("text") or "")
+    except zomato_actions.Refused as e:
+        return Response({"detail": str(e)}, status=409)
+    return Response(result)

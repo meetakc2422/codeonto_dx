@@ -47,14 +47,10 @@ def _login_cookies(outlet) -> dict | None:
         return None
 
 
-def post_now(review, reply) -> dict:
-    """Try to post `reply` to Zomato now. {"sent": bool, "queued": bool, "error": str}. Never raises."""
+def merchant_session(cookies: dict):
+    """A requests session that looks like the partner dashboard for this login, with a fresh CSRF token when Zomato gives one."""
     import requests
 
-    res_id = review.outlet.zomato_id
-    cookies = _login_cookies(review.outlet)
-    if not res_id or not cookies:
-        return {"sent": False, "queued": True, "error": "no saved Zomato login for this outlet"}
     s = requests.Session()
     for k, v in cookies.items():
         s.cookies.set(str(k), str(v), domain=".zomato.com")
@@ -71,6 +67,18 @@ def post_now(review, reply) -> dict:
             s.headers["x-zomato-csrft"] = s.headers["x-zomato-mx-csrf-token"] = token
     except Exception:  # noqa: BLE001  the saved tokens may still work
         pass
+    return s
+
+
+def post_now(review, reply) -> dict:
+    """Try to post `reply` to Zomato now. {"sent": bool, "queued": bool, "error": str}. Never raises."""
+    import requests
+
+    res_id = review.outlet.zomato_id
+    cookies = _login_cookies(review.outlet)
+    if not res_id or not cookies:
+        return {"sent": False, "queued": True, "error": "no saved Zomato login for this outlet"}
+    s = merchant_session(cookies)
 
     reply.status, reply.error = "failed", SENDING  # recorded first: a reply that may have gone out is never posted twice
     reply.save(update_fields=["status", "error"])

@@ -106,6 +106,8 @@ api = [
     path("brands/<int:brand_id>/complaints", complaints.brand_complaints),
     path("brands/<int:brand_id>/complaints/summary", complaints.complaints_summary),
     path("complaints/<int:complaint_id>", complaints.update_complaint),
+    path("complaints/<int:complaint_id>/zomato", complaints.zomato_complaint),
+    path("complaints/<int:complaint_id>/zomato/action", complaints.zomato_complaint_action),
     path("brands/<int:brand_id>/stock-outs", stockouts.brand_stock_outs),
     path("brands/<int:brand_id>/stock-outs/summary", stockouts.stock_outs_summary),
     path("brands/<int:brand_id>/stock-outs/export", stockouts.stock_outs_export),

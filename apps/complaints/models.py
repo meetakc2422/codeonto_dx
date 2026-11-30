@@ -40,3 +40,26 @@ class Complaint(models.Model):
 
     def __str__(self):
         return f"{self.platform} {self.issue_type or 'complaint'} · {self.outlet}"
+
+
+class ComplaintAction(models.Model):
+    """One attempt to refund or dismiss a complaint on the platform from the dashboard: what was sent, by whom, what came back."""
+
+    SENDING, SENT, FAILED, UNKNOWN, DRY_RUN = "sending", "sent", "failed", "unknown", "dry_run"
+    STATUS_CHOICES = [(SENDING, "Sending"), (SENT, "Sent"), (FAILED, "Failed"), (UNKNOWN, "Unconfirmed"), (DRY_RUN, "Test, not sent")]
+    MAY_HAVE_GONE = [SENDING, SENT, UNKNOWN]  # any of these blocks another attempt
+
+    complaint = models.ForeignKey(Complaint, on_delete=models.CASCADE, related_name="actions")
+    kind = models.CharField(max_length=10, choices=[("refund", "Refund"), ("dismiss", "Dismiss")])
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES)
+    payload = models.JSONField(default=dict)
+    http_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    response = models.TextField(blank=True)
+    by = models.CharField(max_length=150)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "complaint_actions"
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["complaint", "status"])]

@@ -2064,8 +2064,72 @@ function complaintDetail(c) {
       ${kv("Customer", [c.customer_name, c.customer_context].filter(Boolean).join(" · "))}
       ${kv("Platform", [c.platform_status, c.resolution].filter(Boolean).join(" · "))}${kv("Assigned to", c.assigned_to)}
       ${kv("Note", c.note)}</div>
+    ${canEdit && c.platform === "zomato" && ["OPENED", "FEEDBACK_SUBMITTED"].includes(c.platform_status) ? `<div class="btn-row cp-zomato">
+      <button class="btn blue" data-zact="refund">Give refund</button>
+      ${c.platform_status === "OPENED" ? '<button class="btn light" data-zact="dismiss">Dismiss</button>' : '<span class="muted">Dismissed on Zomato</span>'}</div>` : ""}
     ${canEdit ? `<div class="reply-box"><textarea rows="1" placeholder="Note: what was done about it…"></textarea>
       <button class="btn blue" data-note>Save note</button></div>` : ""}</td></tr>`;
+}
+
+// Give a refund or dismiss a complaint on Zomato. A refund is money out of the payout and can't be undone: the choices come live
+// from Zomato, the button names the amount, and a second confirmation is asked. The server checks everything again.
+const exactRupees = (v) => `₹${Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const ZACT_STATUS = { sent: "sent", failed: "failed", unknown: "not confirmed", dry_run: "test only", sending: "sending" };
+async function openZomatoComplaint(c, kind) {
+  document.querySelector(".link-modal")?.remove();
+  const m = document.createElement("div");
+  m.className = "link-modal";
+  const title = kind === "refund" ? "Give refund" : "Dismiss complaint";
+  m.innerHTML = `<div class="card link-box"><div class="card-head"><h3>${title} · order ${esc(c.order_id)}</h3><button class="btn light" data-close>Close</button></div>
+    <p class="muted" style="margin-top:0">${esc([c.outlet_name, c.customer_name, c.items].filter(Boolean).join(" · "))}</p>
+    <div data-body><p class="muted">Reading this complaint from Zomato…</p></div></div>`;
+  document.body.appendChild(m);
+  m.addEventListener("click", (e) => { if (e.target === m || e.target.closest("[data-close]")) m.remove(); });
+  const body = m.querySelector("[data-body]");
+  let z;
+  try { z = await api(`/complaints/${c.id}/zomato`); }
+  catch (e) { body.innerHTML = `<p class="login-error">${esc(userMessage(e))}</p>`; return; }
+  const open = z.state === "OPENED";
+  if (!open && !(z.state === "FEEDBACK_SUBMITTED" && kind === "refund")) { body.innerHTML = `<p class="muted">Zomato shows this complaint as closed, so there is nothing to send.</p>`; return; }
+  const history = z.history.length ? `<p class="muted" style="margin:10px 0 0">Earlier from here: ${z.history.map((h) => `${h.kind} ${h.amount != null ? exactRupees(h.amount) : ""} (${ZACT_STATUS[h.status] || h.status}, ${esc(h.by)}, ${timeAgo(h.at)})`).join("; ")}</p>` : "";
+  const test = z.live ? "" : `<p class="sess-note">Test mode: nothing is sent to Zomato. You'll see the request that would be sent.</p>`;
+  let form;
+  if (kind === "refund" && open) {
+    form = `<p>The customer asked for <b>${z.requested != null ? exactRupees(z.requested) : "an unknown amount"}</b>. This sends the full amount from your payout. For a part refund use Zomato's dashboard.</p>`;
+  } else if (kind === "refund") {
+    form = `<div class="cp-choices">${z.options.map((v, i) => `<label><input type="radio" name="zamt" value="${v}" ${i === 0 ? "checked" : ""}> ${exactRupees(v)}</label>`).join("")}
+      <label><input type="radio" name="zamt" value="custom" ${z.options.length ? "" : "checked"}> Another amount
+        <input type="number" data-custom min="${z.min}" max="${z.max}" step="0.01" placeholder="${z.min} to ${z.max}"></label></div>
+      <p class="muted">The amount goes to the customer from your payout.</p>`;
+  } else {
+    form = `<div class="cp-choices">${z.reasons.map((r, i) => `<label><input type="radio" name="zreason" value="${esc(r)}" ${i === 0 ? "checked" : ""}> ${esc(r)}</label>`).join("")}</div>
+      <textarea data-text rows="3" style="width:100%" placeholder="Write the reason (for Other reasons)" maxlength="300"></textarea>
+      ${z.issues_on_order > 1 ? `<p class="muted">This order has ${z.issues_on_order} complaints; Zomato takes the reason for the order.</p>` : ""}`;
+  }
+  body.innerHTML = `${test}${form}<p class="login-error" data-err></p><div class="btn-row"><button class="btn blue" data-go></button></div>${history}`;
+  const go = body.querySelector("[data-go]"), err = body.querySelector("[data-err]");
+  const amount = () => {
+    if (open) return z.requested;
+    const picked = body.querySelector('[name="zamt"]:checked')?.value;
+    return picked === "custom" ? Number(body.querySelector("[data-custom]").value) || null : Number(picked) || null;
+  };
+  const label = () => { go.textContent = kind === "dismiss" ? "Dismiss complaint" : amount() ? `Refund ${exactRupees(amount())}` : "Refund"; go.disabled = kind === "refund" && !amount(); };
+  body.addEventListener("input", () => { err.textContent = ""; label(); });
+  body.querySelector("[data-custom]")?.addEventListener("focus", () => { body.querySelector('[value="custom"]').checked = true; label(); });
+  label();
+  go.addEventListener("click", async () => {
+    const data = kind === "refund" ? { action: "refund", amount: amount() }
+      : { action: "dismiss", reason: body.querySelector('[name="zreason"]:checked')?.value, text: body.querySelector("[data-text]").value };
+    const ask = kind === "refund" ? `Send ${exactRupees(data.amount)} to the customer for order ${c.order_id}? It comes out of your payout and can't be undone.`
+      : `Dismiss the complaint on order ${c.order_id} on Zomato? This can't be undone.`;
+    if (z.live && !confirm(ask)) return;
+    go.disabled = true; err.textContent = "";
+    try {
+      const r = await apiJSON(`/complaints/${c.id}/zomato/action`, "POST", data);
+      body.innerHTML = `<p class="${r.status === "sent" || r.status === "dry_run" ? "" : "login-error"}"><b>${esc(r.detail)}</b></p>
+        ${r.status === "dry_run" ? `<pre style="background:#f5f6f8;padding:10px;font-size:12px;white-space:pre-wrap">${esc(JSON.stringify(r.payload, null, 2))}</pre>` : ""}`;
+    } catch (e) { err.textContent = userMessage(e); go.disabled = false; }
+  });
 }
 
 function bindComplaints(list) {
@@ -2085,6 +2149,8 @@ function bindComplaints(list) {
   });
   list.addEventListener("click", (e) => {
     if (e.target.closest("select")) return;
+    const act = e.target.closest("[data-zact]");
+    if (act) return openZomatoComplaint(complaintRows.get(act.closest(".cp-detail").dataset.detail), act.dataset.zact);
     const noteBtn = e.target.closest("[data-note]");
     if (noteBtn) {
       const note = noteBtn.closest(".cp-detail").querySelector("textarea").value.trim();
