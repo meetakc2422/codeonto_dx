@@ -9,7 +9,7 @@ import { CountUp, Reveal, SkeletonCards } from '../../components/motion';
 import { useAuth } from '../../context/AuthContext';
 import { useFilters } from '../../context/FilterContext';
 import { apiClient, errorText } from '../../services/api';
-import { Light } from '../../constants/Colors';
+import { Light, noOutline } from '../../constants/Colors';
 
 // The same page as the website's Reviews: numbers on top, three rings that filter the list, outlets to look at, then the reviews to read and answer.
 const C = { ...Light, tile2: Light.tile2 };
@@ -388,7 +388,7 @@ const s = StyleSheet.create({
   chipT: { color: C.ink, fontSize: 13, fontWeight: '700' },
   chipN: { color: C.muted, fontSize: 12, fontWeight: '600' },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
-  search: { flex: 1, minWidth: 0, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13, borderWidth: 1, borderColor: C.line },
+  search: { ...noOutline, flex: 1, minWidth: 0, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13, borderWidth: 1, borderColor: C.line },
   sChip: { paddingVertical: 8, paddingHorizontal: 9, borderRadius: 999 },
   sChipOn: { backgroundColor: C.ink },
   sChipT: { color: C.muted, fontSize: 12, fontWeight: '700' },
@@ -437,7 +437,7 @@ const s = StyleSheet.create({
   note: { color: C.good, fontSize: 12, marginTop: 8, lineHeight: 17 },
   contact: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   contactNum: { color: C.ink, fontWeight: '700' },
-  input: { backgroundColor: C.tile2, color: C.ink, borderRadius: 14, padding: 12, minHeight: 120, textAlignVertical: 'top', marginTop: 6 },
+  input: { ...noOutline, backgroundColor: C.tile2, color: C.ink, borderRadius: 14, padding: 12, minHeight: 120, textAlignVertical: 'top', marginTop: 6 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 10 },
   btn: { backgroundColor: C.accent, borderRadius: 999, paddingVertical: 10, paddingHorizontal: 18 },
   btnText: { color: '#fff', fontWeight: '800' },

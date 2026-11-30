@@ -8,7 +8,7 @@ import { ErrorBox, ago, inr, rupees, rupeesShort } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useFilters } from '../../context/FilterContext';
 import { apiClient, errorText } from '../../services/api';
-import { Light } from '../../constants/Colors';
+import { Light, noOutline } from '../../constants/Colors';
 
 // The website's Complaints page (customer tickets) as an inbox: what needs an answer first, a few at a time.
 const C = Light;
@@ -234,7 +234,7 @@ const s = StyleSheet.create({
   chipRow: { gap: 6, paddingRight: 18, alignItems: 'center' },
   sep: { width: 1, height: 22, backgroundColor: C.line, marginHorizontal: 2 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
-  search: { flex: 1, minWidth: 0, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13, borderWidth: 1, borderColor: C.line },
+  search: { ...noOutline, flex: 1, minWidth: 0, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13, borderWidth: 1, borderColor: C.line },
   analytics: { backgroundColor: C.tile, borderRadius: 999, paddingVertical: 9, paddingHorizontal: 14, borderWidth: 1, borderColor: C.line },
   analyticsT: { color: C.ink, fontWeight: '800', fontSize: 13 },
   reset: { color: C.accent, fontSize: 12, fontWeight: '700', marginBottom: 8, textAlign: 'right' },
@@ -254,7 +254,7 @@ const s = StyleSheet.create({
   statusRow: { flexDirection: 'row', gap: 6, marginTop: 10 },
   sBtn: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.tile },
   sBtnT: { color: C.ink, fontSize: 12, fontWeight: '700' },
-  input: { backgroundColor: C.tile2, color: C.ink, borderRadius: 14, padding: 12, minHeight: 64, textAlignVertical: 'top', marginTop: 10 },
+  input: { ...noOutline, backgroundColor: C.tile2, color: C.ink, borderRadius: 14, padding: 12, minHeight: 64, textAlignVertical: 'top', marginTop: 10 },
   save: { alignSelf: 'flex-start', backgroundColor: C.accent, borderRadius: 999, paddingVertical: 9, paddingHorizontal: 16, marginTop: 8 },
   saveT: { color: '#fff', fontWeight: '800' },
   more: { alignItems: 'center', paddingVertical: 14 },

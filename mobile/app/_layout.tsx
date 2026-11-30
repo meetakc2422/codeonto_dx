@@ -39,7 +39,7 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <FilterProvider>
-          <StatusBar style="light" />
+          <StatusBar style="dark" />
           <Guard />
         </FilterProvider>
       </AuthProvider>

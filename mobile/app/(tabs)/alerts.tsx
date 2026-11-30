@@ -7,7 +7,7 @@ import { CountUp, Reveal, SkeletonCards } from '../../components/motion';
 import { ErrorBox, ago, inr } from '../../components/ui';
 import { useFilters } from '../../context/FilterContext';
 import { apiClient, errorText } from '../../services/api';
-import { Light } from '../../constants/Colors';
+import { Light, noOutline } from '../../constants/Colors';
 
 // The website's Alerts page as an inbox: what is wrong right now, worst first, a few at a time.
 const C = Light;
@@ -99,7 +99,7 @@ const s = StyleSheet.create({
   sticky: { backgroundColor: C.page, paddingBottom: 8, paddingTop: 2, marginHorizontal: -18, paddingHorizontal: 18 },
   chipRow: { gap: 6, paddingRight: 18, alignItems: 'center' },
   sep: { width: 1, height: 22, backgroundColor: C.line, marginHorizontal: 2 },
-  search: { marginTop: 8, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13, borderWidth: 1, borderColor: C.line },
+  search: { ...noOutline, marginTop: 8, backgroundColor: C.tile, color: C.ink, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13, borderWidth: 1, borderColor: C.line },
   reset: { color: C.accent, fontSize: 12, fontWeight: '700', marginBottom: 8, textAlign: 'right' },
   count: { color: C.muted, fontSize: 12, marginBottom: 8 },
   empty: { color: C.muted, textAlign: 'center', marginTop: 24 },
