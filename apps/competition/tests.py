@@ -524,6 +524,6 @@ class OpenRestaurantRequest(SimpleTestCase):
     def test_the_chain_id_comes_from_the_recent_search_hook(self):
         from apps.competition.management.commands.inspect_zomato_similar import chain_of
         card = {"secondary_click_actions": [{"type": "api_call_on_tap", "api_call_on_tap": {
-            "url": "gateway/search/v1/recent_search", "postback_params": '{"city_id":"1","context":"delivery","entity_id":"122","entity_type":"chain","name":"Lazeez Affaire Since 1999"}'}}]}
+            "url": "gateway/search/v1/recent_search", "postback_params": '{"city_id":"1","context":"delivery","entity_id":"122","entity_type":"chain","name":"Tandoor Affaire Since 1999"}'}}]}
         self.assertEqual(chain_of(card), "122")
         self.assertIsNone(chain_of({"secondary_click_actions": []}))
