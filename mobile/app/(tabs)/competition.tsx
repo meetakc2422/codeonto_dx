@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Screen from '../../components/Screen';
@@ -103,6 +103,10 @@ function HeadToHead({ d, onClose }: { d: any; onClose: () => void }) {
 function AddSheet({ brandId, outletId, platform, platformName, hasUs, onClose, onChanged }: { brandId: number; outletId: number; platform: string; platformName: string; hasUs: boolean; onClose: () => void; onChanged: () => void }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<any[] | null>(null);
+  const [more, setMore] = useState<string | null>(null);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreMsg, setMoreMsg] = useState('');
+  const searchNo = useRef(0); // so a late "Show more" answer never lands in a newer search
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [added, setAdded] = useState<string[]>([]);
@@ -111,9 +115,22 @@ function AddSheet({ brandId, outletId, platform, platformName, hasUs, onClose, o
 
   const search = async () => {
     if (!q.trim()) return;
-    setBusy('search'); setMsg('');
-    try { const r = (await apiClient.post(`${base}/search`, { q: q.trim() }, { timeout: 90000 })).data; setResults(r.results || []); if (!(r.results || []).length) setMsg('Nothing found for that.'); }
+    searchNo.current += 1;
+    setBusy('search'); setMsg(''); setMore(null); setMoreBusy(false); setMoreMsg('');
+    try { const r = (await apiClient.post(`${base}/search`, { q: q.trim() }, { timeout: 90000 })).data; setResults(r.results || []); setMore(r.more || null); if (!(r.results || []).length) setMsg('Nothing found for that.'); }
     catch (e) { setMsg(errorText(e)); } finally { setBusy(''); }
+  };
+  const showMore = async () => {
+    const mine = searchNo.current;
+    setMoreBusy(true); setMoreMsg('');
+    try {
+      const r = (await apiClient.post(`${base}/search`, { more }, { timeout: 90000 })).data;
+      if (mine !== searchNo.current) return;
+      setResults((was) => [...(was || []), ...(r.results || []).filter((x: any) => !(was || []).some((w) => w.res_id === x.res_id))]);
+      setMore(r.more || null);
+      if (r.expired) setMoreMsg('These results are old now. Search again to see more.');
+    } catch (e) { if (mine === searchNo.current) setMoreMsg(errorText(e)); }
+    if (mine === searchNo.current) setMoreBusy(false);
   };
   const track = async (r: any) => {
     setBusy(r.res_id); setMsg('');
@@ -152,7 +169,14 @@ function AddSheet({ brandId, outletId, platform, platformName, hasUs, onClose, o
       </View>
       {msg ? <Text style={[s.sub, { marginTop: 8 }]}>{msg}</Text> : null}
       {busy === 'search' ? <ActivityIndicator color={C.accent} style={{ marginTop: 16 }} /> : null}
-      {results ? results.map(row) : (
+      {results ? (
+        <>
+          {results.map(row)}
+          {moreBusy ? <ActivityIndicator color={C.accent} style={{ marginTop: 14 }} />
+            : more ? <Pressable style={[s.addBtn, s.moreBtn]} onPress={showMore}><Text style={s.addBtnT}>Show more</Text></Pressable> : null}
+          {moreMsg ? <Text style={[s.sub, { marginTop: 8 }]}>{moreMsg}</Text> : null}
+        </>
+      ) : (
         <>
           <Text style={s.panelT2}>Suggested nearby</Text>
           {sug.isLoading ? <><ActivityIndicator color={C.accent} style={{ marginTop: 12 }} /><Text style={s.sub}>Looking at what's around…</Text></>
@@ -337,6 +361,7 @@ const s = StyleSheet.create({
   addRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.line },
   addBtn: { backgroundColor: C.accent, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 16 },
   addBtnT: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  moreBtn: { alignSelf: 'center', marginTop: 14 },
   addDone: { color: C.good, fontWeight: '800', fontSize: 12 },
   remove: { color: C.accent, fontSize: 12, fontWeight: '700', marginTop: 6 },
   panelT2: { color: C.ink, fontSize: 15, fontWeight: '800', marginTop: 14, marginBottom: 2 },

@@ -4,6 +4,7 @@ the URL; markets.py does the app-specific part. The apps are only called on dema
 
 import json
 import re
+import uuid
 from datetime import date, datetime, timedelta
 
 from django.http import Http404
@@ -305,7 +306,8 @@ def _add_costs(m, place, rows) -> None:
         row["cost_text"], row["cost"] = p["cost_text"], price_number(p["cost_text"])
 
 
-SEARCH_SHOWN = 10  # restaurants a search shows, on either app
+SEARCH_SHOWN = 10  # restaurants a search shows at a time, on either app
+MORE_KEPT = 30 * 60  # seconds "Show more" can carry on from a search
 NEARBY_KM = 5  # a competitor farther than this is only suggested when too few are closer
 RANK_FRESH = 30 * 60  # seconds a cuisine's ranking is kept (half an hour: ad slots move through the day), so reopening the page does not search again
 
@@ -519,22 +521,8 @@ def peek(request, brand_id, outlet_id, platform):
     return Response({"title": d["title"], "address": d["address"], "spot": {k: d.get(k) for k in m.SPOT_KEYS}})
 
 
-@api_view(["POST"])
-def search(request, brand_id, outlet_id, platform):
-    """{q}: a restaurant name gives those restaurants; a dish or cuisine gives what the app lists for it here."""
-    m = _market(platform)
-    outlet = _outlet(request, brand_id, outlet_id)
-    place = _spot(request, outlet, m)
-    if not place:
-        return Response({"detail": f"Set the outlet's {m.name} location first."}, status=400)
-    q = (request.data.get("q") or "").strip()
-    if not q:
-        return Response({"detail": "Type a restaurant, dish or cuisine."}, status=400)
-    try:
-        kind = request.data.get("kind") if request.data.get("kind") in ("restaurant", "dish", "cuisine") else None
-        query, total, found = m.search(place, q, kind)
-    except m.Error as e:
-        return _error(e, request)
+def _search_rows(m, outlet, place, found) -> list[dict]:
+    """The first SEARCH_SHOWN of a search's restaurants as the page shows them: marked if compared already or ours, with areas filled in."""
     tracked = set(MarketCompetitor.objects.filter(outlet=outlet, restaurant__platform=m.code).values_list("restaurant__res_id", flat=True))
     ours = our_res_id(outlet, m)[0]
     rows = []
@@ -560,7 +548,53 @@ def search(request, brand_id, outlet_id, platform):
     shown = rows[:SEARCH_SHOWN]
     if hasattr(m, "profile"):
         _add_areas(m, place, shown)
-    return Response({"query": query, "total": total, "results": shown})
+    return shown
+
+
+def _keep_more(m, outlet, place, cursor) -> str | None:
+    """A token "Show more" sends back to carry on a search; None when there is nothing more. Each batch gets its own token, so one that
+    failed can be asked for again."""
+    from django.core.cache import cache
+    if not cursor:
+        return None
+    token = uuid.uuid4().hex
+    cache.set(f"search-more:{token}", {"platform": m.code, "outlet": outlet.id, "place": place, "cursor": cursor}, MORE_KEPT)
+    return token
+
+
+def _search_more(m, outlet, token, request):
+    from django.core.cache import cache
+    kept = cache.get(f"search-more:{token}")
+    if not kept or kept["platform"] != m.code or kept["outlet"] != outlet.id or not hasattr(m, "more"):
+        return Response({"results": [], "more": None, "expired": True})
+    try:
+        found, cursor = m.more(kept["place"], kept["cursor"])
+    except m.Error as e:
+        return _error(e, request)
+    return Response({"results": _search_rows(m, outlet, kept["place"], found), "more": _keep_more(m, outlet, kept["place"], cursor)})
+
+
+@api_view(["POST"])
+def search(request, brand_id, outlet_id, platform):
+    """{q}: a restaurant name gives those restaurants; a dish or cuisine gives what the app lists for it here.
+    {more}: the token of an earlier answer gives the restaurants after it (Zomato only)."""
+    m = _market(platform)
+    outlet = _outlet(request, brand_id, outlet_id)
+    if request.data.get("more"):
+        return _search_more(m, outlet, str(request.data["more"]), request)
+    place = _spot(request, outlet, m)
+    if not place:
+        return Response({"detail": f"Set the outlet's {m.name} location first."}, status=400)
+    q = (request.data.get("q") or "").strip()
+    if not q:
+        return Response({"detail": "Type a restaurant, dish or cuisine."}, status=400)
+    after = {}
+    try:
+        kind = request.data.get("kind") if request.data.get("kind") in ("restaurant", "dish", "cuisine") else None
+        query, total, found = m.search(place, q, kind, **({"after": after} if hasattr(m, "more") else {}))
+    except m.Error as e:
+        return _error(e, request)
+    return Response({"query": query, "total": total, "results": _search_rows(m, outlet, place, found), "more": _keep_more(m, outlet, place, after)})
 
 
 @api_view(["GET"])

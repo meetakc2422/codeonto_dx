@@ -375,6 +375,49 @@ class ZomatoNameMatchNotPushedOff(SimpleTestCase):
         self.assertEqual(rows[-1]["name"], "Natural Ice Creams")
 
 
+class ZomatoSearchShowMore(SimpleTestCase):
+    DISH = {"name": "Biryani", "kind": "Dish", "res_id": None, "search": {"y": 1}}
+    SPOT = {"lat": 17.4, "lng": 78.4}
+
+    @staticmethod
+    def pages(count, size=6):
+        """A stand-in for Zomato: `count` pages of `size` restaurants; a page is only given with the token of the one before."""
+        def search_restaurants(spot, q, page=1, search=None, postback=None, **_):
+            assert postback == (None if page == 1 else f"p{page - 1}"), (page, postback)
+            rows = [{"res_id": str(i), "name": f"R{i}", "rating": 4.0, "distance_km": 1.0, "is_ad": False, "offers": []} for i in range((page - 1) * size, page * size)]
+            return {"total": count * size, "has_more": page < count, "postback": f"p{page}", "restaurants": rows}
+        return search_restaurants
+
+    def read_all(self, hints, kind=None):
+        with mock.patch.object(zomato, "suggest", return_value=hints), mock.patch.object(zomato, "search_restaurants", side_effect=self.pages(5)):
+            after = {}
+            _, _, rows = markets.Zomato.search(self.SPOT, "biryani", kind, after=after)
+            batches, cursor = [rows], after or None
+            while cursor:
+                rows, cursor = markets.Zomato.more(self.SPOT, cursor)
+                batches.append(rows)
+        return batches
+
+    def test_each_batch_carries_on_where_the_last_stopped_until_the_list_ends(self):
+        for kind in (None, "dish"):
+            batches = self.read_all([self.DISH], kind)
+            self.assertEqual([len(b) for b in batches], [10, 10, 10])
+            self.assertEqual([r["res_id"] for b in batches for r in b], [str(i) for i in range(30)])
+
+    def test_results_pushed_off_by_a_name_match_come_next_and_the_match_is_not_repeated(self):
+        hint = {"name": "R25", "kind": "", "res_id": "25", "search": {"x": 1}}
+        far = {"name": "Far Away", "kind": "", "res_id": "999", "search": {"x": 2}}
+        batches = self.read_all([self.DISH, hint, far])
+        ids = [r["res_id"] for b in batches for r in b]
+        self.assertEqual(ids[:10], [str(i) for i in range(8)] + ["25", "999"])
+        self.assertEqual(ids[10:12], ["8", "9"])
+        self.assertEqual(sorted(ids, key=int), [str(i) for i in range(30)] + ["999"])
+
+    def test_a_restaurant_name_search_has_no_more(self):
+        hint = {"name": "R1", "kind": "", "res_id": "1", "search": {"x": 1}}
+        self.assertEqual(len(self.read_all([self.DISH, hint], "restaurant")), 1)
+
+
 class SwiggySearchLikeTheCustomerApp(SimpleTestCase):
     def test_a_restaurant_the_dropdown_names_comes_first_even_when_the_list_lacks_it(self):
         card = lambda i, n: {"res_id": i, "name": n, "rating": 4.5, "distance_km": 11.1, "delivery_time": "20-25 mins", "area": "", "image": "", "cuisines": [], "cost_for_two": ""}

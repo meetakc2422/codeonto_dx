@@ -4747,8 +4747,11 @@ async function renderMarketComp(page, outletId) {
         <span class="cs-act"><button class="btn light" data-zres="${i}" data-act="view">View</button>
           ${x.is_us ? "" : `${d.our_how === "linked" ? "" : `<button class="btn light" data-zres="${i}" data-act="us">This is us</button>`}
             <button class="btn ${x.tracked ? "light" : "blue"}" data-zres="${i}" data-act="track" ${x.tracked ? "disabled" : ""}>${x.tracked ? "Comparing" : "Compare"}</button>`}</span></div>`).join("")
+        + (entry.more ? `<div class="cs-more"><button type="button" class="btn light" data-zmore ${entry.loading ? "disabled" : ""}>${entry.loading ? "Loading more…" : "Show more"}</button></div>` : "")
         : '<p class="muted cs-note">Nothing found.</p>');
     dlg.body.onclick = (ev) => {
+      const moreBtn = ev.target.closest("[data-zmore]");
+      if (moreBtn) { showMore(entry, dlg, moreBtn); return; }
       const b = ev.target.closest("[data-zres]");
       if (!b) return;
       const x = results[Number(b.dataset.zres)];
@@ -4764,6 +4767,21 @@ async function renderMarketComp(page, outletId) {
     };
     dlg.onClose = () => { if (dlg.changed) render(); };  // what was added shows in the table behind once, when the pop-up is closed
     return dlg;
+  };
+  // the next restaurants of the same search, added under the ones already listed
+  const showMore = async (entry, dlg, btn) => {
+    if (entry.loading) return;
+    entry.loading = true; btn.disabled = true; btn.textContent = "Loading more…";
+    try {
+      const r = await apiJSON(`${zBase(outletId)}/search`, "POST", { more: entry.more });
+      const have = new Set(entry.results.map((x) => String(x.res_id)));
+      entry.results.push(...r.results.filter((x) => !have.has(String(x.res_id))));
+      entry.more = r.more;
+      if (r.expired) toast("These results are old now. Search again to see more.");
+    } catch (x) { toast(userMessage(x)); }
+    entry.loading = false; showLast();
+    // redraw only if the list is still what's open (not a restaurant, and the pop-up not closed), keeping the reader's place
+    if (dlg.body.isConnected && dlg.body.querySelector("[data-zmore]")) { const at = dlg.body.scrollTop; showResults(entry, dlg); dlg.body.scrollTop = at; }
   };
   // a restaurant opens inside the same pop-up, with a way back to the results (which are still there)
   const showDetail = (entry, x, dlg) => {
@@ -4783,7 +4801,7 @@ async function renderMarketComp(page, outletId) {
     runLoader(dlg.body);
     try {
       const r = await apiJSON(`${zBase(outletId)}/search`, "POST", { q: e.target.q.value, kind, spot: zPeek(outletId)?.spot });
-      const entry = { asked, query: r.query, total: r.total, results: r.results, at: Date.now() };
+      const entry = { asked, query: r.query, total: r.total, results: r.results, more: r.more, at: Date.now() };
       state.zSearchCache[ck] = entry; state.zLastSearch[lastKey] = entry;
       Object.keys(state.zSearchCache).sort((a, b2) => state.zSearchCache[a].at - state.zSearchCache[b2].at).slice(0, -20).forEach((k) => delete state.zSearchCache[k]);
       showLast(); showResults(entry, dlg);

@@ -34,24 +34,37 @@ class Zomato:
         return zomato.location_details(pick)
 
     @staticmethod
-    def _listing(spot, q, search, want=10, max_pages=3):
-        """{total, restaurants}: up to `want` restaurants for a search. Zomato sends about 6 a page; the next page needs the previous page's token."""
-        out, seen, total, pb = [], set(), None, None
-        for page in range(1, max_pages + 1):
-            got = zomato.search_restaurants(spot, q, page=page, search=search, postback=pb)
+    def _listing(spot, q, search, want=10, max_pages=3, cursor=None):
+        """{total, restaurants, cursor}: up to `want` restaurants for a search. Zomato sends about 6 a page; the next page needs the previous
+        page's token. cursor is where the list stopped (None at its end): pass it back to get the ones after these."""
+        c = cursor or {"q": q, "search": search, "page": 1, "postback": None, "has_more": True, "total": None, "left": [], "seen": []}
+        out, seen = list(c["left"]), set(c["seen"])
+        page, pb, has_more, total = c["page"], c["postback"], c["has_more"], c["total"]
+        for _ in range(max_pages):
+            if len(out) >= want or not has_more:
+                break
+            got = zomato.search_restaurants(spot, c["q"], page=page, search=c["search"], postback=pb)
             total, pb = got.get("total") if total is None else total, got.get("postback")
+            page, has_more = page + 1, bool(got.get("has_more") and pb)
             for r in got["restaurants"]:
                 if r["res_id"] and r["res_id"] not in seen:
                     seen.add(r["res_id"])
                     out.append(r)
-            if len(out) >= want or not got.get("has_more") or not pb:
-                break
-        return {"total": total, "restaurants": out[:want]}
+        left = out[want:]
+        after = {**c, "page": page, "postback": pb, "has_more": has_more, "total": total, "left": left, "seen": sorted(seen)} if left or has_more else None
+        return {"total": total, "restaurants": out[:want], "cursor": after}
 
     @staticmethod
-    def search(spot, q, kind=None):
+    def more(spot, cursor):
+        """(restaurants, cursor): the next ones of a search, from where `cursor` stopped."""
+        listed = Zomato._listing(spot, cursor["q"], cursor["search"], cursor=cursor)
+        return listed["restaurants"], listed["cursor"]
+
+    @staticmethod
+    def search(spot, q, kind=None, after=None):
         """kind: None works out what was typed; "restaurant", "dish" or "cuisine" asks for only that. Zomato's own suggestions tell them
-        apart: a restaurant has a res_id, a dish is marked "Dish", and a cuisine or category is marked "See all restaurants"."""
+        apart: a restaurant has a res_id, a dish is marked "Dish", and a cuisine or category is marked "See all restaurants".
+        after: a dict that gets the cursor for `more` when the list goes on (restaurant name matches have no more)."""
         hints = zomato.suggest(spot, q)
         # a restaurant in the typing dropdown is a name match. The dropdown does not say whether it delivers here, and a check through Zomato's own search
         # turned out to be unreliable (the customer app shows restaurants that check missed), so it is never hidden: it is listed after the real results, marked
@@ -64,16 +77,27 @@ class Zomato:
             hit = next((h for h in hints if h["search"] and not h["res_id"] and (h.get("kind") or "").strip() == want), None)
             if not hit:
                 return q, 0, []
-            return hit["name"], None, Zomato._listing(spot, q, hit["search"])["restaurants"]
+            listed = Zomato._listing(spot, q, hit["search"])
+            if after is not None and listed["cursor"]:
+                after.update(listed["cursor"])
+            return hit["name"], None, listed["restaurants"]
         dish = next((h for h in hints if h["search"] and not h["res_id"]), None)
-        listed = Zomato._listing(spot, q, dish["search"]) if dish else {"total": None, "restaurants": []}
+        listed = Zomato._listing(spot, q, dish["search"]) if dish else {"total": None, "restaurants": [], "cursor": None}
         label = dish["name"] if dish else q
         if "|{" in label or label.startswith("<"):  # Zomato's own styling markup, not text to show
             label = q
         # the list is the app's own order, but a restaurant the dropdown named is never pushed off the end by it: those take the last places
         real = {r["res_id"] for r in listed["restaurants"]}
         extra = [n for n in named if n["res_id"] not in real]
-        rows = listed["restaurants"][:max(10 - len(extra), 0)] + extra
+        keep = max(10 - len(extra), 0)
+        rows = listed["restaurants"][:keep] + extra
+        if after is not None and dish:
+            # the ones the name matches pushed off open the next batch, and a name match already shown is not listed again
+            cursor, pushed = listed["cursor"], listed["restaurants"][keep:]
+            if cursor or pushed:
+                cursor = cursor or {"q": q, "search": dish["search"], "page": 1, "postback": None, "has_more": False, "total": listed["total"], "left": [], "seen": []}
+                shown = {n["res_id"] for n in extra}
+                after.update({**cursor, "left": pushed + [r for r in cursor["left"] if r["res_id"] not in shown], "seen": sorted(set(cursor["seen"]) | shown)})
         return label, listed.get("total"), rows[:10]
 
     @staticmethod

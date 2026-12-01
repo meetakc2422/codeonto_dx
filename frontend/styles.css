@@ -1807,6 +1807,7 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .cs-x { flex: none; width: 30px; height: 30px; border: 0; border-radius: 8px; background: #f3f5f9; color: var(--text); cursor: pointer; font-size: 13px; } .cs-x:hover { background: #e7ebf3; }
 .cs-body { overflow-y: auto; padding: 6px 18px 12px; }
 .cs-note { margin: 14px 0; }
+.cs-more { display: flex; justify-content: center; padding: 12px 0 4px; }
 .cs-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 11px 6px; margin: 0 -6px; border-radius: 10px; transition: background .12s; } .cs-row:hover { background: #f6f8fc; }
 .cs-row + .cs-row { border-top: 0; }
 .cs-thumb { position: relative; width: 56px; height: 56px; border-radius: 12px; overflow: hidden; background: #eef1f7; display: grid; place-items: center; }
