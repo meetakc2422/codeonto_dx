@@ -497,7 +497,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     start = end - timedelta(days=LOOKBACK_DAYS)
     start, end = cfg.date_range(start, end)  # BACKFILL_FROM/TO
 
-    stop = threading.Event()
+    stop = threading.Event()  # stops every store: rate limit or a changed report format
+    expired = set()  # logins whose session expired: only their own stores stop, the other logins carry on
     lock = threading.Lock()
     tally = Counter()
 
@@ -506,11 +507,15 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     def work(s, last=False):
         if stop.is_set():
             return
-        res_id, cookies = str(s["res_id"]), creds[s["account_id"] if s["account_id"] in by_id else default]
+        acc_id = s["account_id"] if s["account_id"] in by_id else default
+        res_id, cookies = str(s["res_id"]), creds[acc_id]
+        if acc_id in expired:
+            tally["skipped_expired"] += 1
+            return
         try:
             cycles = fetch_cycles(cookies, res_id, start, end)
             for cycle in cycles:
-                if stop.is_set():
+                if stop.is_set() or acc_id in expired:
                     return
                 # a cycle that is PAID in our copy and still PAID on Zomato is done; if Zomato now says something else
                 # (a held or reversed payout), read it again so our status follows
@@ -546,10 +551,14 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             log.warning("zomato payouts %s · %s (%s): this login has no access to its payouts", s["brand"], s["outlet_name"], res_id)
             tally["no_access"] += 1
         except PermissionError as e:
-            stop.set()
-            log.error("zomato payouts: %s", e)
-            alerts.incident("Zomato session expired", str(e), "Run `python run.py zomato session`, then run payouts again.")
-            tally["failed"] += 1
+            label = by_id[acc_id].get("label", acc_id)
+            with lock:
+                first = acc_id not in expired
+                expired.add(acc_id)
+            if first:  # once per login; its other stores are skipped, other logins' stores still run
+                log.error("zomato payouts (login %s): %s; skipping this login's stores, other logins carry on", label, e)
+                alerts.incident(f"Zomato session expired: {label}", str(e), "Run `python run.py zomato session` for this login, then run payouts again.")
+                tally["failed"] += 1
         except RateLimited as e:
             stop.set()
             log.error("zomato payouts: %s; stopping this run, the next one continues", e)
@@ -579,4 +588,6 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             work(s, last=True)
     log.info("zomato payouts: %s cycles saved, %s reconciled (%s orders), %s waiting for the next run, %s not ready, %s stores without access, %s failed",
              tally["cycles"], tally["reconciled"], tally["orders"], tally["deferred"], tally["not_ready"], tally["no_access"], tally["failed"])
+    if tally["skipped_expired"]:
+        log.warning("zomato payouts: %s stores skipped because their login has expired", tally["skipped_expired"])
     return not tally["failed"]
