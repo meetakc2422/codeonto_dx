@@ -136,7 +136,7 @@ def print_ready(ws, title_rows: str | None = None, landscape: bool = True) -> No
     ws.page_margins.top = ws.page_margins.bottom = 0.6
     if title_rows:
         ws.print_title_rows = title_rows
-    ws.oddFooter.left.text = "SocialSpork competition report"
+    ws.oddFooter.left.text = "Compass competition report"
     ws.oddFooter.right.text = "Page &P of &N"
 
 
