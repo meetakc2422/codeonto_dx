@@ -38,6 +38,7 @@ $Jobs = @(
     @{ Name = "Zomato timings";         Args = "run.py zomato timings --headless"; When = "07:00" },
     @{ Name = "Zomato payouts";         Args = "run.py zomato payouts --headless"; When = "11:00,19:00" },
     @{ Name = "Swiggy payouts";         Args = "run.py swiggy payouts --headless"; When = "11:05,19:05" },
+    @{ Name = "Zomato dining payouts";  Args = "run.py zomato dining_cycles";  When = "10:30" },
     @{ Name = "All ratings";            Args = "run.py all ratings --headless";    When = "06:00" },
     @{ Name = "Google performance";     Args = "run.py google performance --headless"; When = "08:00" },
     @{ Name = "Google profile";         Args = "run.py google profile --headless"; When = "08:15" }
