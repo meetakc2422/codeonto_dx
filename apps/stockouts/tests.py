@@ -83,6 +83,43 @@ class TopSellers(OutletsBase):
         self.assertEqual(days2, days - 10)
         self.assertEqual(round(rate2["Dinner"], 3), 3.0)  # 30 units over the 10 in-stock traded days
 
+    def _sibling_orders(self, first_ago: int, last_ago: int):
+        today = loss.service_day(timezone.now())
+        OrderLine.objects.bulk_create([OrderLine(outlet=self.sibling, platform=self.platform, order_id=f"q{i}", order_date=today - timedelta(days=i),
+                                                 placed_at=datetime.combine(today - timedelta(days=i), datetime.min.time(), tzinfo=IST) + timedelta(hours=20),
+                                                 mealtime="Dinner", status="Delivered", item_name="Hit Burger", quantity=3, unit_price=Decimal("400"))
+                                       for i in range(last_ago, first_ago + 1)])
+        now = timezone.now()
+        return StockOut.objects.create(category="Burgers", outlet=self.sibling, platform=self.platform, item_name="Hit Burger", log_date=today,
+                                       first_detected_at=now - timedelta(hours=2), last_detected_at=now)
+
+    def test_an_outlet_with_no_recent_orders_gets_no_figure(self):
+        out = self._sibling_orders(first_ago=20, last_ago=5)  # traded for two weeks, then nothing for the last 4 days
+        res = loss.top_sellers_out([out], timezone.now())
+        self.assertEqual(res["items"], [])  # closed or paused: nothing it has out is costing sales
+        self.assertEqual(res["inactive_outlets"], [self.sibling.pk])
+        now = timezone.now()
+        today = loss.service_day(now)
+        period = loss.period_loss([out], today, today, now, now - timedelta(days=3))
+        self.assertEqual(period["items"], [])
+        self.assertEqual(period["inactive_outlets"], [self.sibling.pk])
+
+    def test_an_outlet_that_traded_yesterday_still_gets_a_figure(self):
+        out = self._sibling_orders(first_ago=20, last_ago=1)
+        res = loss.top_sellers_out([out], timezone.now())
+        self.assertEqual([i["item_name"] for i in res["items"]], ["Hit Burger"])
+        self.assertEqual(res["inactive_outlets"], [])
+
+    def test_a_past_period_is_judged_as_of_its_last_day(self):
+        out = self._sibling_orders(first_ago=20, last_ago=5)  # traded up to 5 days ago, then stopped
+        now = timezone.now()
+        today = loss.service_day(now)
+        out.log_date = today - timedelta(days=6)  # the stock-out was while it was still trading
+        out.first_detected_at = now - timedelta(days=6, hours=-2)
+        out.restored_at = now - timedelta(days=6, hours=-6)
+        period = loss.period_loss([out], today - timedelta(days=6), today - timedelta(days=6), now, now - timedelta(days=3))
+        self.assertEqual(period["inactive_outlets"], [])  # it had orders in the 3 days up to that day
+
     def test_a_new_outlet_is_not_averaged_over_days_before_it_traded(self):
         today = loss.service_day(timezone.now())
         OrderLine.objects.bulk_create([OrderLine(outlet=self.sibling, platform=self.platform, order_id=f"n{i}", order_date=today - timedelta(days=i),

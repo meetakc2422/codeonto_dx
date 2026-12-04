@@ -27,6 +27,7 @@ ITEMS_WITH_EPISODES = 12  # dishes that carry that list (the rest are totals onl
 NEGLIGIBLE_PCT = 5      # a stock-out that loses under this % of a normal day's sales of the dish at that outlet is shown as negligible
 CAP_DAYS = 3            # a stock-out counts for at most its first 3 days: beyond that the dish is more likely delisted than lost sales (same rule as the 'off 3+ days' group)
 MIN_DAYS = 7            # and this many in-stock days before we put a rupee figure on it
+INACTIVE_DAYS = 3       # an outlet with no sold order in this many service days is most likely closed or paused: nothing it has out of stock is costing sales
 LOW_FACTOR = 0.4        # low end of the range: share of the loss that is real if some customers choose something else
 SOLD = ("Delivered", "Picked up")
 MEALS = {"Breakfast": (5, 12), "Lunch": (12, 16), "Evening Snacks": (16, 19), "Dinner": (19, 23), "Late Night Dinner": (23, 29)}
@@ -94,6 +95,18 @@ def _best_sellers(outlet_ids, today: date, platform=None) -> dict[int, set[str]]
             cum += u
         top[oid] = keep
     return top
+
+
+def inactive_outlets(outlet_ids, ref: date, platform=None) -> set[int]:
+    """Outlets with no sold order in the INACTIVE_DAYS service days ending on `ref` (that day included; on one platform when given).
+    Worked out each time from the orders, never stored: an outlet that reopens counts again straight away."""
+    outlet_ids = set(outlet_ids)
+    if not outlet_ids:
+        return set()
+    qs = OrderLine.objects.filter(outlet_id__in=outlet_ids, status__in=SOLD, order_date__gt=ref - timedelta(days=INACTIVE_DAYS), order_date__lte=ref)
+    if platform:
+        qs = qs.filter(platform_id=platform)
+    return outlet_ids - set(qs.order_by().values_list("outlet_id", flat=True).distinct())
 
 
 def traded_days(outlet_ids, since: date, today: date, platform=None) -> dict[int, set[date]]:
@@ -179,9 +192,10 @@ def _top_sellers_out_one(active: list[StockOut], now: datetime, platform) -> dic
     """The currently out items that are best sellers, with what they have cost so far today.
     -> {"items": [{item_name, outlets, since, units, low, high, price, enough_history}], "low": ₹, "high": ₹}"""
     if not active:
-        return {"items": [], "low": 0, "high": 0, "by_meal": {}}
+        return {"items": [], "low": 0, "high": 0, "by_meal": {}, "inactive_outlets": []}
     today = service_day(now)
     top = best_sellers({s.outlet_id for s in active}, today, platform)
+    inactive = inactive_outlets({s.outlet_id for s in active}, today, platform)  # closed or paused: no sales to lose
     since = today - timedelta(days=WINDOW_DAYS)
     episodes = defaultdict(set)  # (outlet, item) -> days it was out
     for outlet_id, item_name, log_date, restored_at in (StockOut.objects.filter(outlet_id__in=list(top), platform_id=platform, log_date__gte=since - timedelta(days=60))
@@ -192,7 +206,7 @@ def _top_sellers_out_one(active: list[StockOut], now: datetime, platform) -> dic
             episodes[(outlet_id, item_name)].add(d)
             d += timedelta(days=1)
     merged: dict[str, dict] = {}
-    best = [s for s in active if s.item_name in top.get(s.outlet_id, ())]
+    best = [s for s in active if s.item_name in top.get(s.outlet_id, ()) and s.outlet_id not in inactive]
     pairs = {(s.outlet_id, s.item_name) for s in best}
     rates = rates_for(pairs, today, episodes, platform) if pairs else {}
     prices = prices_for(pairs, platform)
@@ -211,7 +225,7 @@ def _top_sellers_out_one(active: list[StockOut], now: datetime, platform) -> dic
             m["low"] += loss["low"] or 0
             m["high"] += loss["high"] or 0
     items = sorted(merged.values(), key=lambda x: -x["high"])
-    return {"items": items, "low": sum(i["low"] for i in items), "high": sum(i["high"] for i in items)}
+    return {"items": items, "low": sum(i["low"] for i in items), "high": sum(i["high"] for i in items), "inactive_outlets": sorted(inactive)}
 
 
 def top_sellers_out(active: list[StockOut], now: datetime) -> dict:
@@ -235,7 +249,8 @@ def top_sellers_out(active: list[StockOut], now: datetime) -> dict:
             m["enough_history"] = m["enough_history"] and it["enough_history"]
             m["price"] = m["price"] or it["price"]
     items = sorted(merged.values(), key=lambda x: -x["high"])
-    return {"items": items, "low": sum(i["low"] for i in items), "high": sum(i["high"] for i in items)}
+    return {"items": items, "low": sum(i["low"] for i in items), "high": sum(i["high"] for i in items),
+            "inactive_outlets": sorted({o for part in parts for o in part.get("inactive_outlets", [])})}
 
 
 def rejected_for_stock(outlet_ids, start: date, end: date) -> dict:
@@ -292,12 +307,13 @@ def _period_loss_one(platform, episodes: list[StockOut], start: date, end: date,
     lo_t, hi_t = _period_bounds(start, end, now)
     eps = list(episodes)  # a best seller still out after days is a real loss too: its first CAP_DAYS count, the rest do not
     if not eps:
-        return {"items": [], "low": 0, "high": 0, "by_meal": {}}
+        return {"items": [], "low": 0, "high": 0, "by_meal": {}, "inactive_outlets": []}
     today = service_day(now)
     top = best_sellers({e.outlet_id for e in eps}, today, platform)
-    eps = [e for e in eps if e.item_name in top.get(e.outlet_id, ())]
+    inactive = inactive_outlets({e.outlet_id for e in eps}, min(end, today), platform)  # as of the period's last day, so a day it was trading still counts after it closes
+    eps = [e for e in eps if e.item_name in top.get(e.outlet_id, ()) and e.outlet_id not in inactive]
     if not eps:
-        return {"items": [], "low": 0, "high": 0, "by_meal": {}}
+        return {"items": [], "low": 0, "high": 0, "by_meal": {}, "inactive_outlets": sorted(inactive)}
     pairs = {(e.outlet_id, e.item_name) for e in eps}
     outlets = {o for o, _ in pairs}
     since = today - timedelta(days=WINDOW_DAYS)
@@ -362,7 +378,7 @@ def _period_loss_one(platform, episodes: list[StockOut], start: date, end: date,
                      "episodes": sorted((x for x in m["episodes"] if x["high"] >= 1), key=lambda x: -x["high"])[:EPISODES_SHOWN]}
                     for m in merged.values() if m["high"] >= 1), key=lambda x: -x["high"])
     return {"items": items, "low": sum(i["low"] for i in items), "high": sum(i["high"] for i in items),
-            "by_meal": {k: {"low": round(v * LOW_FACTOR), "high": round(v)} for k, v in by_meal.items()}}
+            "by_meal": {k: {"low": round(v * LOW_FACTOR), "high": round(v)} for k, v in by_meal.items()}, "inactive_outlets": sorted(inactive)}
 
 
 def period_loss(episodes: list[StockOut], start: date, end: date, now: datetime, long_cutoff: datetime) -> dict:
@@ -380,8 +396,10 @@ def _period_loss(episodes: list[StockOut], start: date, end: date, now: datetime
         by_platform[e.platform_id].append(e)
     merged: dict[str, dict] = {}
     by_meal = defaultdict(lambda: {"low": 0, "high": 0})
+    inactive: set[int] = set()
     for plat, rows in by_platform.items():
         part = _period_loss_one(plat, rows, start, end, now, long_cutoff)
+        inactive |= set(part.get("inactive_outlets", []))
         for meal, v in part["by_meal"].items():
             by_meal[meal]["low"] += v["low"]
             by_meal[meal]["high"] += v["high"]
@@ -399,4 +417,5 @@ def _period_loss(episodes: list[StockOut], start: date, end: date, now: datetime
     items = sorted(merged.values(), key=lambda x: -x["high"])
     for i, it in enumerate(items):
         it["episodes"] = sorted(it["episodes"], key=lambda x: -x["high"])[:EPISODES_SHOWN] if i < ITEMS_WITH_EPISODES else []
-    return {"items": items, "low": sum(i["low"] for i in items), "high": sum(i["high"] for i in items), "by_meal": dict(by_meal)}
+    return {"items": items, "low": sum(i["low"] for i in items), "high": sum(i["high"] for i in items), "by_meal": dict(by_meal),
+            "inactive_outlets": sorted(inactive)}
