@@ -365,6 +365,7 @@ function renderFilters() {
 async function loadBrand(id) {
   state.brandId = id; store.set("ss_brand", id);
   state.locationId = ""; state.platform = "";
+  clearPayoutFilters();
   const [config, outlets, dining] = await Promise.all([api(`/brands/${id}/config`), api(`/brands/${id}/outlets`), api(`/brands/${id}/dining`, { summary: 1 }).catch(() => ({}))]);
   state.config = config;
   state.hasDining = Boolean(dining.has_dining);
@@ -410,6 +411,7 @@ async function render() {
   STAT_PCT = {};  // each page sets its own tile bars
   closePicker();
   const route = currentRoute(), prevRoute = snapRoute; snapRoute = route;
+  if (route === "reconciliation" && prevRoute !== route) clearPayoutFilters();
   // a slow page (Overview makes 8 requests) must not paint over the page opened after it: once a newer render starts,
   // this render's writes go to a throwaway element instead of the screen
   const mine = ++pageSeq, real = $("#page"), sink = document.createElement("div");
@@ -2610,6 +2612,9 @@ async function renderDiningPayouts(page) {
   };
 }
 
+// the list filters last only while you stay on the page: left on, they hide payouts the next time
+function clearPayoutFilters() { Object.assign(payoutFilters, { status: "", q: "", issue: "", open: null }); }
+
 async function renderReconciliation(page) {
   const listParams = filterParams({ status: payoutFilters.status, q: payoutFilters.q, issue: payoutFilters.issue });
   const [summary, cycles, combined] = await Promise.all([
@@ -2625,6 +2630,12 @@ async function renderReconciliation(page) {
   Object.entries(listParams).forEach(([k, v]) => { if (v !== "" && v != null) exportUrl.searchParams.set(k, v); });
   const combinedXlsx = new URL(`${API}/brands/${state.brandId}/payouts/combined/xlsx`, location.origin);
   Object.entries(listParams).forEach(([k, v]) => { if (v !== "" && v != null) combinedXlsx.searchParams.set(k, v); });
+  // what is narrowing the list, said above it so an empty or short list is never a surprise
+  const filtered = [
+    payoutFilters.issue && `<b>${esc((summary.issues.find((i) => i.code === payoutFilters.issue) || {}).label || payoutFilters.issue)}</b>`,
+    payoutFilters.status && `<b>${{ issues: "To check", paid: "Paid", to_be_paid: "To be paid" }[payoutFilters.status]}</b>`,
+    payoutFilters.q && `search <b>“${esc(payoutFilters.q)}”</b>`,
+  ].filter(Boolean);
   page.innerHTML = `
     <div class="card rc-strip">
       <div class="rc-stat main ${summary.with_issues ? "bad" : ""}"><small>${summary.with_issues === 1 ? "Payout" : "Payouts"} to check</small><b>${inr.format(summary.with_issues)}</b><span>${inr.format(summary.reconciled)} of ${inr.format(summary.cycles)} checked</span></div>
@@ -2661,10 +2672,10 @@ async function renderReconciliation(page) {
         <input id="payoutSearch" type="search" placeholder="Search outlet or UTR…" value="${esc(payoutFilters.q)}">
         <div class="segmented" id="payoutView">${[["list", "List"], ["statements", "Statement view"], ["analytics", "Analytics"]].map(([v, l]) => `<button data-view="${v}" class="${payoutFilters.view === v ? "active" : ""}">${l}</button>`).join("")}</div>
         ${payoutFilters.view === "statements" ? '<button class="btn blue" id="exportBook">Export Book</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a>`}
-        ${payoutFilters.issue ? `<button class="btn light" id="payoutIssueClear">${esc((summary.issues.find((i) => i.code === payoutFilters.issue) || {}).label || payoutFilters.issue)} ✕</button>` : ""}
         <div class="segmented" id="payoutStatus">${[["", "All"], ["issues", "To check"], ["paid", "Paid"], ["to_be_paid", "To be paid"]]
           .map(([v, l]) => `<button data-v="${v}" class="${payoutFilters.status === v ? "active" : ""}">${l}</button>`).join("")}</div>
       </div>
+      ${filtered.length ? `<div class="rc-filtered"><span>Showing only ${filtered.join(" · ")}</span><button type="button" class="btn light" id="payoutFilterClear">Show all payouts</button></div>` : ""}
       ${analytics ? renderAnalytics(analytics) : statements ? renderStatementBlocks(statements.groups) : cycles.results.length ? `<div class="table-wrap payout-table"><table>
         <thead><tr><th>Outlet</th><th>Cycle</th><th>Payout date</th><th>Status</th><th>UTR</th><th class="num">Orders</th><th class="num">Net payout</th><th>Check</th></tr></thead>
         <tbody>${cycles.results.map((c) => `<tr data-cycle="${c.id}" class="${String(payoutFilters.open) === String(c.id) ? "open" : ""} ${c.issues.some((i) => i !== "overdue") ? "rc-bad" : c.issues.includes("overdue") ? "rc-late" : ""}">
@@ -2677,6 +2688,7 @@ async function renderReconciliation(page) {
           <td class="num"><b>${rupees(c.net_payout)}</b></td>
           <td>${payoutCheckCell(c)}</td></tr>`).join("")}</tbody></table></div>
         ${cycles.total > cycles.results.length ? `<p class="muted" style="margin:10px 0 0">Showing ${inr.format(cycles.results.length)} of ${inr.format(cycles.total)}. Narrow the dates or search to see the rest.</p>` : ""}`
+        : filtered.length ? `<div class="empty-state"><h3>No payouts match this filter</h3><p>Use “Show all payouts” above to clear it.</p></div>`
         : `<div class="empty-state"><h3>No payouts for these dates</h3><p>Pick other dates above. Payouts are collected once a day, for the recent dates the job covers.</p></div>`}
     </div>`;
   const pickDates = () => {
@@ -2721,7 +2733,7 @@ async function renderReconciliation(page) {
     if (payoutFilters.issue) payoutFilters.status = "";
     renderReconciliation(page).then(() => $(".payout-table, .so-list")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }));
-  $("#payoutIssueClear")?.addEventListener("click", () => { payoutFilters.issue = ""; renderReconciliation(page); });
+  $("#payoutFilterClear")?.addEventListener("click", () => { clearPayoutFilters(); renderReconciliation(page); });
   page.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => togglePayoutDetail(b.closest("tr"), Number(b.dataset.open))));
 }
 
