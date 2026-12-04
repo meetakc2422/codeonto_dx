@@ -27,7 +27,7 @@ POLLS = cfg.integer("SWIGGY_REPORT_POLLS", 5)
 THROTTLE_TRIES = cfg.integer("SWIGGY_REPORT_THROTTLE_TRIES", 3)  # how many times to sit out Swiggy's "try again in 5 minutes" before giving up
 POLL_WAIT = cfg.integer("SWIGGY_REPORT_POLL_WAIT_SEC", 12)
 QUERY = cfg.text("SWIGGY_BUSINESS_REPORT_QUERY", """query GenerateBusinessReport($input: GenerateBusinessReportInput!) {
-  generateBusinessReport(input: $input) { reportUrl message { value } } }""")
+  generateBusinessReport(input: $input) { isDownload icon title message { value variant color attribute_values { email { type value color } number { type value color } } } reportUrl } }""")
 
 _MAP = cfg.mapping("swiggy_business_report")  # mappings/swiggy_business_report.json
 KPI_CODES = derive.kpi_codes(_MAP)
@@ -46,18 +46,22 @@ def _day(header) -> date | None:
         return None
 
 
-def _request(token: str, rids: list[int], start: date, end: date) -> str:
+def _request(token: str, rids: list[int], start: date, end: date, cookies: dict | None = None) -> str:
     """Report download link; polls while Swiggy builds it and waits out its 'try again in 5 minutes' throttle."""
     import requests
 
     headers = {"Content-Type": "application/json", "Accept": "*/*", "Origin": ORIGIN, "Referer": ORIGIN + "/",
-               "User-Agent": cfg.user_agent(), "access_token": token}
+               "User-Agent": cfg.user_agent(), "access_token": token,
+               # what the partner site's own browser sends, as the old report script does
+               "Accept-Language": "en-US,en;q=0.9", "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty",
+               "Priority": "u=3, i", "sec-ch-ua": '"Not A(Brand";v="8", "Chromium";v="132", "Google Chrome";v="132"',
+               "sec-ch-ua-mobile": "?0", "sec-ch-ua-platform": '"macOS"'}
     body = {"query": QUERY, "operationName": "GenerateBusinessReport", "variables": {"input": {
         "rids": rids, "aggregation": "DAILY", "duration": "CUSTOM",
         "startDate": start.isoformat(), "endDate": end.isoformat(), "entityDetailsType": "RX"}}}
     waited = 0
     for attempt in range(POLLS + THROTTLE_TRIES):
-        resp = requests.post(REPORT_URL, headers=headers, json=body, timeout=cfg.http_timeout())
+        resp = requests.post(REPORT_URL, headers=headers, cookies=cookies or None, json=body, timeout=cfg.http_timeout())  # the login's own cookies, as the partner site sends them
         if resp.status_code in (401, 403):
             raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
         resp.raise_for_status()
@@ -178,7 +182,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                 for i in range(0, len(rids), BATCH):
                     batch = rids[i:i + BATCH]
                     everything: dict = {}
-                    report = _read(_request(token, batch, start, stop), keep=everything)
+                    report = _read(_request(token, batch, start, stop, creds.get("cookies") or {}), keep=everything)
                     with db.transaction() as cur:
                         for rid in batch:
                             report_rows.save(cur, by_rid[rid]["outlet_id"], "swiggy", everything.get(rid, []))  # the whole sheet, not only the mapped rows
