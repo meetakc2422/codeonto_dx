@@ -16,6 +16,8 @@ from apps.billing.access import unlocked
 from apps.complaints.models import Complaint
 from apps.metrics.http_cache import cached_get
 from apps.metrics.models import MetricDaily
+from apps.payouts.api import _is_due, _is_paid
+from apps.payouts.models import PayoutCycle
 from apps.reviews.models import Review
 from apps.uptime.models import UptimeDaily
 
@@ -25,7 +27,8 @@ from .models import BrandOutlet
 PLATFORMS = ["zomato", "swiggy"]  # delivery only: District dining figures would not compare
 # billing module -> the totals it unlocks
 MODULES = {"marketplace_sales": ("sales", "net_sales", "orders"), "reviews": ("rating_sum", "reviews"),
-           "tickets": ("complaints", "refunds"), "store_uptime": ("checks", "online")}
+           "tickets": ("complaints", "refunds"), "store_uptime": ("checks", "online"),
+           "reconciliation": ("paid", "to_be_paid", "commissionable", "service_fee")}
 
 
 def _outlet_totals(ids, start, end, platforms, open_modules) -> dict[int, dict]:
@@ -47,6 +50,14 @@ def _outlet_totals(ids, start, end, platforms, open_modules) -> dict[int, dict]:
         for r in UptimeDaily.objects.filter(outlet_id__in=ids, platform_id__in=platforms, day__range=(start, end)) \
                 .values("outlet_id").annotate(checks=Sum("checks"), online=Sum("online_checks")):
             out[r["outlet_id"]].update(checks=r["checks"] or 0, online=r["online"] or 0)
+    if "reconciliation" in open_modules:  # the same payouts the Reconciliation page counts: those ending in the period
+        for c in PayoutCycle.objects.filter(outlet_id__in=ids, platform_id__in=platforms, end_date__range=(start, end)) \
+                .values_list("outlet_id", "status", "net_payout", "commissionable_total", "service_fee_total"):
+            outlet_id, status, net, commissionable, fee = c
+            row = out[outlet_id]
+            for key, value in (("paid", net if _is_paid(status) else 0), ("to_be_paid", net if _is_due(status) else 0),
+                               ("commissionable", commissionable), ("service_fee", fee)):
+                row[key] = row.get(key, 0) + float(value or 0)
     return out
 
 
@@ -59,7 +70,9 @@ def _summary(outlets, totals, open_modules) -> dict:
     rows = [totals.get(o.id, {}) for o in outlets]
     t = {k: sum(r.get(k, 0) for r in rows) for keys in MODULES.values() for k in keys}
     selling = [r for r in rows if "sales" in r or "orders" in r]
-    sales, reviews, tickets, uptime = (m in open_modules for m in MODULES)
+    sales, reviews, tickets, uptime, payouts = (m in open_modules for m in MODULES)
+    settled = [r for r in rows if "paid" in r]
+    has_payouts = payouts and bool(settled)
     has_sales = sales and bool(selling)
     # complaints per order only from stores whose orders we hold, or a store with no sales data would push the rate up
     rated = [r for r in selling if r.get("orders")]
@@ -78,6 +91,12 @@ def _summary(outlets, totals, open_modules) -> dict:
         if tickets and sales else None,
         "refunds": round(t["refunds"]) if tickets else None,
         "uptime_pct": _ratio(t["online"], t["checks"], 100, 1) if uptime else None,
+        "outlets_with_payouts": len(settled),
+        "paid": round(t["paid"]) if has_payouts else None,
+        "to_be_paid": round(t["to_be_paid"]) if has_payouts else None,
+        "payout_per_outlet": _ratio(t["paid"] + t["to_be_paid"], len(settled), places=0) if payouts else None,
+        "service_fee": round(t["service_fee"]) if has_payouts and t["commissionable"] else None,
+        "service_fee_pct": _ratio(t["service_fee"], t["commissionable"], 100) if payouts else None,
     }
 
 

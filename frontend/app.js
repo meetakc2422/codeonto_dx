@@ -5937,6 +5937,9 @@ const OWN_ROWS = [
   ["complaints_per_100_orders", "Complaints per 100 orders", (v) => (v == null ? "—" : v.toFixed(2)), -1],
   ["uptime_pct", "Store uptime", (v) => (v == null ? "—" : `${v}%`), 1],
   ["sales", "Total sales", ownMoney, 0], ["net_sales", "Net sales", ownMoney, 0], ["orders", "Total orders", ownNum, 0],
+  ["outlets_with_payouts", "Outlets with payouts", ownNum, 0], ["payout_per_outlet", "Payout per outlet (paid + due)", ownMoney, 1],
+  ["service_fee_pct", "Service fee rate", (v) => (v == null ? "—" : `${v.toFixed(2)}%`), -1],
+  ["paid", "Total paid out", ownMoney, 0], ["to_be_paid", "Still to be paid", ownMoney, 0], ["service_fee", "Service fees", ownMoney, 0],
   ["reviews", "Reviews", ownNum, 0], ["complaints", "Complaints", ownNum, 0], ["refunds", "Complaint refunds", ownMoney, 0],
 ];
 
@@ -5955,6 +5958,7 @@ async function renderOwnership(page) {
   };
   const cell = (key, fmtValue, dir, side) => `<td class="num">${better(key, dir, side) ? `<strong class="own-best">${fmtValue(d.total[side][key])}</strong>` : fmtValue(d.total[side][key])}</td>`;
   const brandCols = [["outlets", "Outlets", ownNum], ["sales_per_outlet", "Sales per outlet", ownMoney], ["avg_order_value", "Order value", ownMoney],
+    ["payout_per_outlet", "Payout per outlet", ownMoney], ["service_fee_pct", "Fee rate", (v) => (v == null ? "—" : `${v.toFixed(2)}%`)],
     ["avg_rating", "Rating", OWN_ROWS[5][2]], ["complaints_per_100_orders", "Complaints / 100", OWN_ROWS[6][2]]];
   const missing = (g, name) => g.outlets > g.outlets_with_sales && !d.locked.includes("marketplace_sales")
     ? `${g.outlets - g.outlets_with_sales} of ${g.outlets} ${name} outlets have no sales data for this period.` : "";
@@ -5968,7 +5972,7 @@ async function renderOwnership(page) {
       <div class="table-wrap"><table class="tbl ov-table"><thead><tr><th>Measure</th><th class="num">Company owned (COCO)</th><th class="num">Franchise owned (FOCO)</th><th class="num">COCO vs FOCO</th></tr></thead>
       <tbody>${OWN_ROWS.map(([key, label, f, dir]) => `<tr><td>${label}</td>${cell(key, f, dir, "coco")}${cell(key, f, dir, "foco")}
         <td class="num">${dir ? ownershipGap(coco[key], foco[key]) : ""}</td></tr>`).join("")}</tbody></table></div>
-      <p class="muted" style="margin:10px 0 0">The better figure is in green. Per-outlet figures count only outlets with sales data. Zomato and Swiggy only.</p>
+      <p class="muted" style="margin:10px 0 0">The better figure is in green. Per-outlet figures count only outlets with sales data. Zomato and Swiggy only. Payouts are those whose period ends within the dates chosen, as on Reconciliation.</p>
     </div>
     <div class="card">
       <div class="card-head"><h3>Brand by brand</h3></div>

@@ -19,6 +19,7 @@ from apps.assistant.db import scope_value
 from apps.listings.models import ListingProfile
 from apps.masters.models import Industry, Kpi, Platform
 from apps.metrics.models import MetricDaily
+from apps.payouts.models import PayoutCycle
 from apps.reviews.models import Review
 from apps.stockouts.models import StockOut
 
@@ -627,6 +628,13 @@ class OwnershipComparisonTests(Base):
         self.assertEqual((foco["outlets"], foco["sales"], foco["avg_order_value"]), (1, 900, 300))
         self.assertIsNone(foco["avg_rating"])  # no reviews: not zero
         self.assertEqual([b["name"] for b in d["brands"]], ["Brand A", "Brand B"])
+
+    def test_payouts(self):
+        for outlet, status, net in ((self.mine, "PAID", 700), (self.far, "TO BE PAID", 300), (self.sibling, "PAID", 100)):
+            PayoutCycle.objects.create(outlet=outlet, platform=self.platform, start_date=self.today, end_date=self.today, status=status,
+                                       net_payout=net, commissionable_total=1000, service_fee_total=200, fetched_at=timezone.now())
+        coco = self.get(self.owner).json()["total"]["coco"]
+        self.assertEqual((coco["paid"], coco["to_be_paid"], coco["payout_per_outlet"], coco["service_fee_pct"]), (700, 300, 500, 20))
 
     def test_access(self):
         self.assertEqual(self.get(self.other_owner).status_code, 404)
