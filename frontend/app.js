@@ -3962,7 +3962,8 @@ async function renderSetup(page, { creating = false } = {}) {
         </div>
         <p class="muted" style="margin:0">Columns: <b>store_name, area, city, ownership, zomato_res_id, swiggy_id, google_location_id</b>.
           A store_name that already exists updates that store. Every row is checked first; nothing is saved unless all rows are valid.
-          To only mark COCO / FOCO, upload <b>zomato_res_id, swiggy_id, ownership</b> (coco or foco; blank leaves a store as it is). It covers all of this client's brands.</p>
+          To only mark COCO / FOCO, upload <b>zomato_res_id, swiggy_id, ownership</b> (coco or foco; blank leaves a store as it is). It covers all of this client's brands.
+          To link Swiggy IDs to Zomato stores, upload only <b>zomato_res_id, swiggy_id</b> (or z_rid, s_rid) without store_name or ownership. Rows with problems are skipped.</p>
         <div id="csvResult"></div>
       </div>
       <div class="table-wrap"><table class="setup-table">
@@ -3989,6 +3990,7 @@ async function renderSetup(page, { creating = false } = {}) {
   }
   if (staff) setupBackfill(state.brandId, brand?.name || "this brand");
   $("#toggleCsv").addEventListener("click", () => { $("#csvPanel").hidden = !$("#csvPanel").hidden; });
+  if (csvState.result) { $("#csvPanel").hidden = false; renderCsvResult(csvState.result); csvState.result = null; }
   $("#csvTemplate").addEventListener("click", downloadTemplate);
   $("#csvOwnership").addEventListener("click", downloadOwnership);
   $("#csvFile").addEventListener("change", (e) => e.target.files[0] && previewCsv(e.target.files[0]));
@@ -5921,7 +5923,7 @@ function lockIfViewer(root) {
 }
 
 // ---------- bulk CSV upload ----------
-const csvState = { text: "" };
+const csvState = { text: "", result: null };
 
 function downloadTemplate() {
   saveFile("store_name,area,city,ownership,zomato_res_id,swiggy_id,google_location_id\nSector 29,Sector 29,Gurugram,coco,,,\n", "stores");
@@ -5952,7 +5954,25 @@ async function previewCsv(file) {
   } catch (e) { $("#csvResult").innerHTML = `<p class="login-error">${esc(userMessage(e))}</p>`; }
 }
 
+// zomato_res_id + swiggy_id pairs: the good rows can be saved even when others have problems
+function renderLinkResult(res) {
+  const s = res.summary, count = s.add + s.move;
+  $("#csvSave").disabled = res.committed || !count || !state.me.can_edit;
+  $("#csvSave").textContent = !res.committed && count ? `Link ${plural(count, "store")}` : "Save";
+  const ordered = [...res.rows].sort((a, b) => Boolean(b.errors.length) - Boolean(a.errors.length) || (b.action === "move") - (a.action === "move"));
+  $("#csvResult").innerHTML = `
+    ${res.file_errors.map((e) => `<p class="muted">${esc(e)}</p>`).join("")}
+    <p><b>${s.rows}</b> rows · ${s.add} ${res.committed ? "added" : "to add"} · ${s.move} ${res.committed ? "moved" : "to move"} · ${s.unchanged} already linked · <b class="${s.errors ? "warn" : ""}">${s.errors} skipped</b></p>
+    <div class="table-wrap" style="max-height:340px"><table class="setup-table">
+      <thead><tr><th>Line</th><th>Store</th><th>City</th><th>Zomato</th><th>Swiggy</th><th>Action</th><th>Details</th></tr></thead>
+      <tbody>${ordered.map((r) => `<tr class="${r.errors.length ? "row-error" : ""}">
+        <td>${r.line}</td><td>${esc(r.outlet_name)}</td><td>${esc(r.city)}</td><td><code>${esc(r.zomato)}</code></td><td><code>${esc(r.swiggy)}</code></td>
+        <td>${r.action}</td><td>${esc(r.errors.join("; ") || r.note || "✓")}</td></tr>`).join("")}</tbody>
+    </table></div>`;
+}
+
 function renderCsvResult(res) {
+  if (res.link) return renderLinkResult(res);
   const s = res.summary;
   const blocking = res.file_errors.filter((e) => !e.startsWith("Ignored"));
   const count = res.ownership_only ? s.update : s.rows;
@@ -5977,6 +5997,12 @@ async function saveCsv() {
   try {
     const res = await apiJSON(`/brands/${state.brandId}/outlets/import`, "POST", { csv: csvState.text, commit: true });
     if (!res.committed) return renderCsvResult(res);
+    if (res.link) {  // keep the result on screen: it lists what was skipped
+      toast(`Linked ${plural(res.summary.add + res.summary.move, "store")}${res.summary.errors ? `, skipped ${res.summary.errors}` : ""}`);
+      csvState.result = res;  // shown again once the page has reloaded
+      await loadBrand(state.brandId);
+      return;
+    }
     toast(res.ownership_only ? `Updated ownership of ${plural(res.summary.update, "store")}` : `Saved ${res.summary.rows} stores (${res.summary.create} new, ${res.summary.update} updated)`);
     await loadBrand(state.brandId);
   } catch (e) { toast(userMessage(e)); $("#csvSave").disabled = false; }

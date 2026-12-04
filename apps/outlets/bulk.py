@@ -10,6 +10,10 @@ happens when no row has an error.
 ownership is coco or foco ("not set" clears it; blank leaves it as it is). A file with only
 zomato_res_id / swiggy_id and ownership just marks the stores holding those ids, in any of
 the client's brands, and touches nothing else.
+
+A file with zomato_res_id and swiggy_id (or z_rid and s_rid) and no store_name or ownership links
+each Swiggy id to the store holding the Zomato id (apps/outlets/res_links.py). There, rows with
+problems are skipped and the rest are saved.
 """
 
 import csv
@@ -20,13 +24,14 @@ from django.utils import timezone
 
 from .catalog import CATALOGS
 from .mapping import MappingConflict, MappingError, save_brand_outlets
+from .res_links import import_links
 from .models import Brand, BrandOutlet
 
 COLUMNS = {"store_name": "outlet_name", "area": "area", "city": "city",
            "ownership": "ownership", "zomato_res_id": "zomato", "swiggy_id": "swiggy", "google_location_id": "google"}
 ALIASES = {"outlet_name": "store_name", "store": "store_name", "outlet": "store_name", "zomato": "zomato_res_id",
            "zomato_id": "zomato_res_id", "res_id": "zomato_res_id", "swiggy": "swiggy_id", "google": "google_location_id",
-           "google_id": "google_location_id", "location_id": "google_location_id"}
+           "google_id": "google_location_id", "location_id": "google_location_id", "z_rid": "zomato_res_id", "s_rid": "swiggy_id"}
 MAX_ROWS = 2000
 REFERENCE = "reference_name"  # only there so a person can tell the rows apart
 OWNERSHIP = {"coco": "coco", "company_owned": "coco", "company": "coco", "foco": "foco", "franchise_owned": "foco",
@@ -62,8 +67,9 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
     if not rows:
         return [], ["The file is empty"]
     header = [_header(h) for h in rows[0]]
-    if "store_name" not in header and not ("ownership" in header and {"zomato_res_id", "swiggy_id"} & set(header)):
-        return [], ["Header row must include store_name, or ownership with zomato_res_id / swiggy_id (columns: "
+    ids = {"zomato_res_id", "swiggy_id"} & set(header)
+    if "store_name" not in header and not ("ownership" in header and ids) and len(ids) < 2:
+        return [], ["Header row must include store_name, or zomato_res_id and swiggy_id, or ownership with either id (columns: "
                     + ", ".join(COLUMNS) + ")"]
     unknown = [h for h in header if h and h not in COLUMNS and h != REFERENCE]
     if len(rows) - 1 > MAX_ROWS:
@@ -150,8 +156,15 @@ def check_ownership(brand: Brand, rows: list[dict]) -> list[dict]:
     return rows
 
 
+def links_ids(rows: list[dict]) -> bool:
+    keys = set().union(*rows) if rows else set()
+    return "outlet_name" not in keys and {"zomato", "swiggy"} <= keys and not ownership_only(rows)
+
+
 def import_csv(brand: Brand, text: str, commit: bool, assign_unowned: bool = False) -> dict:
     rows, file_errors = parse(text)
+    if links_ids(rows):
+        return import_links(brand, rows, file_errors, commit, assign_unowned)
     only = ownership_only(rows)
     if rows:
         rows = check_ownership(brand, rows) if only else check(brand, rows, assign_unowned)

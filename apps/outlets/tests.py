@@ -22,7 +22,7 @@ from apps.metrics.models import MetricDaily
 from apps.reviews.models import Review
 from apps.stockouts.models import StockOut
 
-from .models import Brand, BrandOutlet, Client, ClientUser, ZomatoOutlet
+from .models import Brand, BrandOutlet, Client, ClientUser, SwiggyOutlet, ZomatoOutlet
 
 User = get_user_model()
 PASSWORD = "Strong-pass-4821!"
@@ -552,3 +552,52 @@ class OwnershipTests(Base):
     def test_only_owners_may_change_it(self):
         for user in (self.manager, self.viewer):
             self.assertEqual(self.upload(user, "zomato_res_id,ownership\n111,coco\n").status_code, 403)
+
+
+class LinkByResIdTests(Base):
+    """A sheet of Zomato and Swiggy res ids: add, move a Swiggy-only row over with its history, skip the doubtful ones."""
+
+    def setUp(self):
+        def zomato(o, rid):
+            o.zomato = ZomatoOutlet.objects.create(res_id=rid, name=rid, client=self.acme)
+            o.save()
+
+        def swiggy(sid, client=None):
+            return SwiggyOutlet.objects.create(swiggy_id=sid, name=sid, client=client or self.acme)
+
+        zomato(self.mine, "111")
+        zomato(self.far, "222")
+        swiggy("S1")
+        swiggy("SZ", self.other)
+        self.alone = BrandOutlet.objects.create(brand=self.brand_a, outlet_name="Swiggy only", swiggy=swiggy("S2"), ownership="foco")
+        self.manager.client_membership.outlets.add(self.alone)
+        Review.objects.create(outlet=self.alone, platform=Platform.objects.get(code="swiggy"), external_review_id="sw1", body="x", rating=5,
+                              reviewed_at=timezone.now())
+
+    def upload(self, csv, commit=True):
+        return self.as_user(self.owner).post(f"/api/brands/{self.brand_a.pk}/outlets/import", {"csv": csv, "commit": commit}, format="json").json()
+
+    def test_adds_moves_and_skips(self):
+        csv = "z_rid,s_rid,sr_no,city\n111,S2,1,Delhi\n222,S1,2,Delhi\n333,S9,3,Delhi\n"
+        preview = self.upload(csv, commit=False)
+        self.assertEqual([r["action"] for r in preview["rows"]], ["move", "add", "skip"])
+        self.assertTrue(BrandOutlet.objects.filter(pk=self.alone.pk).exists())
+        self.assertTrue(self.upload(csv)["committed"])
+        mine, far = BrandOutlet.objects.get(pk=self.mine.pk), BrandOutlet.objects.get(pk=self.far.pk)
+        self.assertEqual((mine.swiggy_id, far.swiggy_id, mine.ownership), ("S2", "S1", "foco"))
+        self.assertEqual(Review.objects.get(external_review_id="sw1").outlet_id, mine.pk)
+        self.assertIn(mine, self.manager.client_membership.outlets.all())
+        self.assertFalse(BrandOutlet.objects.filter(pk=self.alone.pk).exists())
+
+    def test_an_old_row_with_other_data_is_kept(self):
+        Alert.objects.create(outlet=self.alone, kind="test", title="keep me")
+        res = self.upload("zomato_res_id,swiggy_id\n111,S2\n")
+        self.assertIn("kept", res["rows"][0]["note"])
+        self.assertTrue(BrandOutlet.objects.filter(pk=self.alone.pk, swiggy=None).exists())
+
+    def test_doubtful_rows_change_nothing(self):
+        res = self.upload("zomato_res_id,swiggy_id\n111,SZ\n222,\n")
+        self.assertFalse(res["committed"])
+        self.assertEqual(res["summary"]["errors"], 2)
+        self.upload("zomato_res_id,swiggy_id\n111,S1\n")
+        self.assertIn("already has", self.upload("zomato_res_id,swiggy_id\n111,S2\n")["rows"][0]["errors"][0])
