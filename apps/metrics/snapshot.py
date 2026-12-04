@@ -158,7 +158,8 @@ def brand_snapshot(request, brand_id):
             "ads": _kpi_sum(outlets, ["ad_spend"], day, platform)}
     return Response({
         "empty": False, "client": "All clients" if is_staff(request.user) else brand.client.name, "brands": brand_names, "outlet_count": len(outlets), "date": day.isoformat(), "weekday": day.strftime("%A"),
-        "ignored": ignored, "sales": {"value": round(cur, 2), "last_week": round(prev, 2), "change": _pct(cur, prev), "usual": round(sum(usual) / len(usual), 2) if usual else None, "bars": bars},
+        "ignored": ignored if is_staff(request.user) else [],  # for us to check; a client can do nothing with it
+        "sales": {"value": round(cur, 2), "last_week": round(prev, 2), "change": _pct(cur, prev), "usual": round(sum(usual) / len(usual), 2) if usual else None, "bars": bars},
         "orders": {"value": int(_kpi_sum(outlets, ["delivered_orders"], day, platform))},
         "platforms": by_platform, "outlets": outlet_card,
         "reviews": {**rv, "pending": pending.count()},
