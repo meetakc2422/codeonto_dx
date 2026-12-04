@@ -96,10 +96,22 @@ def _best_sellers(outlet_ids, today: date, platform=None) -> dict[int, set[str]]
     return top
 
 
+def traded_days(outlet_ids, since: date, today: date, platform=None) -> dict[int, set[date]]:
+    """{outlet: days in the window it had a sold order (on one platform when given)}. A dish's normal sales are averaged over these days,
+    not over every calendar day: a new outlet, or one whose history starts late, would otherwise look much slower than it is."""
+    qs = OrderLine.objects.filter(outlet_id__in=list(outlet_ids), status__in=SOLD, order_date__gte=since, order_date__lt=today)
+    if platform:
+        qs = qs.filter(platform_id=platform)
+    out = defaultdict(set)
+    for outlet_id, day in qs.order_by().values_list("outlet_id", "order_date").distinct():
+        out[outlet_id].add(day)
+    return out
+
+
 def meal_rates(outlet_id: int, item: str, today: date, out_days: set[date], platform=None) -> tuple[dict[str, float], int]:
-    """({meal: units per in-stock day}, number of in-stock days) for one item, ignoring days it was out of stock."""
+    """({meal: units per in-stock day}, number of in-stock days) for one item: averaged over the days the outlet traded, ignoring days the item was out."""
     since = today - timedelta(days=WINDOW_DAYS)
-    days = {since + timedelta(days=i) for i in range((today - since).days)} - out_days
+    days = traded_days([outlet_id], since, today, platform).get(outlet_id, set()) - out_days
     if not days:
         return {}, 0
     units = defaultdict(float)
@@ -142,7 +154,7 @@ def prices_for(pairs: set, platform=None) -> dict:
 def rates_for(pairs: set, today: date, out_days: dict, platform=None) -> dict:
     """{(outlet, item): ({meal: units per in-stock day}, in-stock days)} for many items in one query (same as meal_rates per item)."""
     since = today - timedelta(days=WINDOW_DAYS)
-    window = {since + timedelta(days=i) for i in range((today - since).days)}
+    traded = traded_days({o for o, _ in pairs}, since, today, platform)
     sold = defaultdict(list)
     qs = OrderLine.objects.filter(outlet_id__in={o for o, _ in pairs}, item_name__in={i for _, i in pairs}, status__in=SOLD,
                                   order_date__gte=since, order_date__lt=today)
@@ -151,7 +163,7 @@ def rates_for(pairs: set, today: date, out_days: dict, platform=None) -> dict:
             sold[(r["outlet_id"], r["item_name"])].append((r["mealtime"], r["order_date"], float(r["u"])))
     out = {}
     for key in pairs:
-        days = window - out_days.get(key, set())
+        days = traded.get(key[0], set()) - out_days.get(key, set())
         if not days:
             out[key] = ({}, 0)
             continue
@@ -289,7 +301,7 @@ def _period_loss_one(platform, episodes: list[StockOut], start: date, end: date,
     pairs = {(e.outlet_id, e.item_name) for e in eps}
     outlets = {o for o, _ in pairs}
     since = today - timedelta(days=WINDOW_DAYS)
-    window = {since + timedelta(days=i) for i in range((today - since).days)}
+    traded = traded_days(outlets, since, today, platform)  # the days each outlet had orders: a dish's normal sales are averaged over these
 
     out_days = defaultdict(set)  # days each item was out in the learning window: not normal demand
     for outlet_id, item_name, log_date, restored_at in (StockOut.objects.filter(outlet_id__in=outlets, item_name__in={i for _, i in pairs}, platform_id=platform,
@@ -316,7 +328,7 @@ def _period_loss_one(platform, episodes: list[StockOut], start: date, end: date,
 
     rates = {}
     for key in pairs:
-        days = window - out_days[key]
+        days = traded.get(key[0], set()) - out_days[key]
         if len(days) >= MIN_DAYS:
             per = defaultdict(float)
             for meal, day, u in sold[key]:

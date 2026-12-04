@@ -76,11 +76,21 @@ class TopSellers(OutletsBase):
     def test_rate_ignores_days_the_item_was_out(self):
         today = loss.service_day(timezone.now())
         rate, days = loss.meal_rates(self.mine.pk, "Hit Burger", today, set())
-        self.assertEqual(round(rate["Dinner"], 3), round(60 / 30, 3))  # 20 days x 3 units over 30 days
+        self.assertEqual(days, 20)  # the outlet traded on 20 of the 30 days: the other 10 are not counted
+        self.assertEqual(round(rate["Dinner"], 3), 3.0)  # 20 days x 3 units over those 20 traded days
         out_days = {today - timedelta(days=i) for i in range(1, 11)}  # out for 10 of those days
         rate2, days2 = loss.meal_rates(self.mine.pk, "Hit Burger", today, out_days)
         self.assertEqual(days2, days - 10)
-        self.assertEqual(round(rate2["Dinner"], 3), 1.5)  # 30 units over the 20 in-stock days
+        self.assertEqual(round(rate2["Dinner"], 3), 3.0)  # 30 units over the 10 in-stock traded days
+
+    def test_a_new_outlet_is_not_averaged_over_days_before_it_traded(self):
+        today = loss.service_day(timezone.now())
+        OrderLine.objects.bulk_create([OrderLine(outlet=self.sibling, platform=self.platform, order_id=f"n{i}", order_date=today - timedelta(days=i),
+                                                 placed_at=datetime.combine(today - timedelta(days=i), datetime.min.time(), tzinfo=IST) + timedelta(hours=20),
+                                                 mealtime="Dinner", status="Delivered", item_name="New Dish", quantity=2) for i in range(1, 9)])  # opened 8 days ago
+        rate, days = loss.meal_rates(self.sibling.pk, "New Dish", today, set())
+        self.assertEqual(days, 8)
+        self.assertEqual(round(rate["Dinner"], 3), 2.0)  # 2 a day, not 16 units over 30 days
 
     def test_not_enough_history_gives_no_rupees(self):
         res = loss.top_sellers_out([StockOut(outlet=self.sibling, platform=self.platform, item_name="Hit Burger", log_date=date.today(),
@@ -144,9 +154,9 @@ class TopSellers(OutletsBase):
         rate_z, _ = loss.meal_rates(self.mine.pk, "Hit Burger", today, set(), "zomato")
         rate_s, _ = loss.meal_rates(self.mine.pk, "Hit Burger", today, set(), "swiggy")
         rate_all, _ = loss.meal_rates(self.mine.pk, "Hit Burger", today, set())
-        self.assertEqual(round(rate_z["Dinner"], 3), 2.0)   # Zomato alone: 20 days x 3 over 30
-        self.assertEqual(round(rate_s["Dinner"], 3), 2.0)   # Swiggy alone
-        self.assertEqual(round(rate_all["Dinner"], 3), 4.0)  # mixing them would double the loss
+        self.assertEqual(round(rate_z["Dinner"], 3), 3.0)   # Zomato alone: 3 a day over its 20 traded days
+        self.assertEqual(round(rate_s["Dinner"], 3), 3.0)   # Swiggy alone
+        self.assertEqual(round(rate_all["Dinner"], 3), 6.0)  # mixing them would double the loss
 
     def test_swiggy_cancellations_for_stock_are_counted(self):
         from apps.masters.models import Platform
