@@ -5,6 +5,8 @@ For every Zomato id mapped to a store and marked as dining in the dashboard (zom
   2. get-payout-cycle-details for each: the orders, the ad lines and any other additions / deductions
   3. get-payout-cycle-summary for each: the totals of the Payout Details panel (walk-in / prebook, discounts, commission, tax ...)
 A cycle that is PAID, whose amount has not changed and whose rows added up is not read again (--force reads it anyway).
+If Zomato renames or drops something this job reads, that cycle is not saved (what is already stored stays) and ops are emailed;
+the same email goes out for a cycle whose money does not add up.
 Only the web login is needed. The emailed Excel report (zomato.dining_payouts) is separate and has its own tables.
 
 Run:  python run.py zomato dining_cycles                          (the last DINING_CYCLE_LOOKBACK_DAYS days)
@@ -48,6 +50,18 @@ class BadAnswer(Exception):
 
 def config(account: str) -> dict:
     return require_env("SOCIALSPORK_DATABASE_URL")
+
+
+class FormatChanged(Exception):
+    """The answer no longer has what we read from it: nothing is saved from it."""
+
+
+class NoCycleList(FormatChanged):
+    """No pastCycles in the answer. Only a change of format when no store in the run has one."""
+
+
+# keys of Zomato's answers that we cannot do without
+CYCLE_KEYS = ("status", "payoutAmount", "numberOfTransactions")
 
 
 # ---- reading the answers ----------------------------------------------------------------------------------------
@@ -113,6 +127,30 @@ def parse_details(data: dict, cycle: dict) -> dict:
             "other_net": totals["other"], "difference": difference, "complete": complete, "summary": summary}
 
 
+def read_cycles(payload: dict) -> list[dict]:
+    if "pastCycles" not in payload:
+        raise NoCycleList(f"no pastCycles in the cycle list (it has: {', '.join(payload) or 'nothing'})")
+    cycles = []
+    for row in payload["pastCycles"] or []:
+        missing = [k for k in CYCLE_KEYS if k not in row]
+        cycle = None if missing else parse_cycle(row)
+        if not cycle or not cycle["status"] or cycle["payout_amount"] is None:
+            raise FormatChanged(f"a cycle without {', '.join(missing) or 'a readable date, status or amount'} (it has: {', '.join(row)})")
+        cycles.append(cycle)
+    return cycles
+
+
+def check_details(data: dict, details: dict, cycle: dict) -> None:
+    """Raise before saving, so rows already stored are never replaced by an answer we cannot read."""
+    expected = int((data.get("summary") or {}).get("transactionCount") or cycle["order_count"] or 0)
+    if expected and not details["orders"]:
+        raise FormatChanged(f"{expected} transactions but no orderRows (the answer has: {', '.join(data) or 'nothing'})")
+    if any(not o["transaction_id"] or o["net_revenue"] is None for o in details["orders"]):
+        raise FormatChanged("an order without transactionId or netRevenue")
+    if any(x["amount"] is None for x in details["lines"]):
+        raise FormatChanged("an ad / other line without an amount")
+
+
 def parse_summary(sections: list) -> list[dict]:
     """The Payout Details panel, with its amounts ('₹63,108.5') and counts ('49') as numbers."""
     def entry(x):
@@ -134,7 +172,9 @@ def save(cur, res_id: str, outlet_id: int, cycle: dict, details: dict, now: date
            **{k: details[k] for k in ("gross_total", "ads_net", "other_net", "difference", "complete")},
            "raw": Jsonb({"cycle": cycle["raw"], "summary": details["summary"]}), "breakdown": Jsonb(details.get("breakdown") or []),
            "fetched_at": now}
-    updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in row if c not in ("res_id", "payout_date"))
+    updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in row if c not in ("res_id", "payout_date", "breakdown"))
+    # an empty panel never replaces one we already have
+    updates += ", breakdown = CASE WHEN EXCLUDED.breakdown = '[]'::jsonb THEN dining_payout_cycles.breakdown ELSE EXCLUDED.breakdown END"
     cur.execute(f"""INSERT INTO dining_payout_cycles ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))})
                     ON CONFLICT (res_id, payout_date) DO UPDATE SET {updates} RETURNING id""", list(row.values()))
     cycle_id = cur.fetchone()["id"]
@@ -180,12 +220,15 @@ def _get(path: str, cookies: dict, params: dict) -> dict:
 def fetch_cycles(cookies: dict, res_id: str, start: date, end: date) -> list[dict]:
     body = _get("get-payout-cycles", cookies, {"res_id": res_id, "service_type": "dine_out", "payout_cycle_type": "past",
                                                "business_type": BUSINESS_TYPE, "start_date": str(start), "end_date": str(end)})
-    return [c for c in map(parse_cycle, (body.get("payload") or {}).get("pastCycles") or []) if c]
+    return read_cycles(body.get("payload") or {})
 
 
 def fetch_details(cookies: dict, res_id: str, cycle: dict) -> dict:
     body = _get("get-payout-cycle-details", cookies, {"res_id": res_id, "payout_date": str(cycle["payout_date"]), "service_type": "dine_out"})
-    return parse_details(body.get("data") or {}, cycle)
+    data = body.get("data") or {}
+    details = parse_details(data, cycle)
+    check_details(data, details, cycle)
+    return details
 
 
 def fetch_breakdown(cookies: dict, res_id: str, cycle: dict) -> list[dict]:
@@ -196,7 +239,12 @@ def fetch_breakdown(cookies: dict, res_id: str, cycle: dict) -> list[dict]:
     except (BadAnswer, requests.HTTPError) as e:
         log.warning("zomato dining_cycles %s %s: no payout summary (%s)", res_id, cycle["payout_date"], str(e)[:200])
         return []
-    return parse_summary((body.get("payload") or {}).get("sections"))
+    panel = parse_summary((body.get("payload") or {}).get("sections"))
+    if not any(x["value"] is not None for x in panel):
+        alerts.incident("Zomato dining payout summary changed", f"{res_id} {cycle['payout_date']}: no readable sections",
+                        "The Payout Details panel is not being filled. Update collector/zomato/dining_cycles.py to the new format.")
+        return []
+    return panel
 
 
 # ---- the job ----------------------------------------------------------------------------------------------------
@@ -204,6 +252,8 @@ def fetch_breakdown(cookies: dict, res_id: str, cycle: dict) -> list[dict]:
 def _still_works(cookies: dict, res_id: str, start: date, end: date) -> bool:
     try:
         fetch_cycles(cookies, res_id, start, end)
+        return True
+    except FormatChanged:  # it answered, so the login is alive
         return True
     except PermissionError:
         return False
@@ -240,6 +290,9 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     worked = {}  # login -> an outlet it has read in this run
     unproven = {}  # login -> (error, outlets refused before it had read any)
 
+    changed, no_list, mismatched = [], [], []  # reported once, at the end
+    listed = False  # some store's answer had a cycle list
+
     def login_expired(acc_id, e):
         expired.add(acc_id)
         tally["failed"] += 1
@@ -256,13 +309,25 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             tally["skipped"] += 1
             continue
         try:
-            cycles = fetch_cycles(creds[acc_id], res_id, start, end)
+            try:
+                cycles = fetch_cycles(creds[acc_id], res_id, start, end)
+            except NoCycleList as e:
+                worked[acc_id] = res_id
+                no_list.append(f"{name}: {e}")
+                continue
             worked[acc_id] = res_id
+            listed = True
             for cycle in cycles:
                 key = (res_id, cycle["payout_date"])
                 if not force and cycle["status"] == "PAID" and key in done and done[key] == cycle["payout_amount"]:
                     continue
-                details = fetch_details(creds[acc_id], res_id, cycle)
+                try:
+                    details = fetch_details(creds[acc_id], res_id, cycle)
+                except FormatChanged as e:
+                    tally["failed"] += 1
+                    changed.append(f"{name} paid {cycle['payout_date']}: {e}")
+                    log.error("zomato dining_cycles %s: not saved, %s", changed[-1].split(": ")[0], e)
+                    continue
                 details["breakdown"] = fetch_breakdown(creds[acc_id], res_id, cycle)
                 with db.transaction() as cur:
                     save(cur, res_id, s["outlet_id"], cycle, details, datetime.now(timezone.utc))
@@ -271,6 +336,9 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                 tally["lines"] += len(details["lines"])
                 if not details["complete"]:
                     tally["mismatch"] += 1
+                    # a transaction count that is off while the money matches is only logged
+                    if details["difference"] is None or abs(details["difference"]) > TOLERANCE:
+                        mismatched.append(f"{name} paid {cycle['payout_date']}: difference {details['difference']}")
                     log.warning("zomato dining_cycles %s %s: rows do not add up (%d of %d orders, difference %s)",
                                 name, cycle["payout_date"], len(details["orders"]), cycle["order_count"], details["difference"])
                 log.info("zomato dining_cycles %s paid %s: %d orders, %d ad / other lines", name, cycle["payout_date"], len(details["orders"]), len(details["lines"]))
@@ -286,6 +354,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                 log.warning("zomato dining_cycles %s: this login has no access", name)
             else:
                 login_expired(acc_id, e)
+        except FormatChanged as e:
+            tally["failed"] += 1
+            changed.append(f"{name}: {e}")
+            log.error("zomato dining_cycles %s: not saved, %s", name, e)
         except RateLimited as e:
             tally["failed"] += 1
             log.error("zomato dining_cycles: %s; stopping this run, the next one continues", e)
@@ -299,6 +371,18 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             log.warning("zomato dining_cycles: this login has no access to %s", "; ".join(names))
         elif acc_id not in expired:  # it read nothing at all: the login itself is refused
             login_expired(acc_id, e)
+    if no_list and not listed:
+        tally["failed"] += len(no_list)
+        changed += no_list
+        log.error("zomato dining_cycles: no store's answer had a cycle list: %s", no_list[0])
+    elif no_list:
+        log.info("zomato dining_cycles: no cycle list for %d stores", len(no_list))
+    for title, items, action in (
+            ("Zomato dining payout format changed", changed, "These were not saved. Update collector/zomato/dining_cycles.py to the new format, then run dining_cycles again."),
+            ("Zomato dining payout does not add up", mismatched, "Compare these with Payouts on the Zomato partner site.")):
+        if items:
+            more = f" … and {len(items) - 8} more" if len(items) > 8 else ""
+            alerts.incident(title, f"{len(items)}: " + "; ".join(items[:8]) + more, action)
     log.info("zomato dining_cycles: %d cycles saved (%d orders, %d ad / other lines), %d not adding up, %d stores without access, %d skipped, %d failed",
              tally["cycles"], tally["orders"], tally["lines"], tally["mismatch"], tally["no_access"], tally["skipped"], tally["failed"])
     return not tally["failed"]

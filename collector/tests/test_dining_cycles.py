@@ -54,6 +54,27 @@ class DiningCycles(unittest.TestCase):
                             "items": [{"type": "FORFEIT_AMOUNT", "label": "Forfeit Amount", "value": "₹100"}]}])
         self.assertEqual((p[0]["value"], p[0]["tone"], p[0]["items"][0]["value"]), (1100.0, "add", 100.0))
 
+class FormatChanges(unittest.TestCase):
+    def check(self, data):
+        cycle = parse_cycle(CYCLE)
+        job.check_details(data, parse_details(data, cycle), cycle)
+
+    def test_the_known_shape_passes(self):
+        self.check(DATA)
+        self.assertEqual(len(job.read_cycles({"pastCycles": [CYCLE]})), 1)
+        self.assertEqual(job.read_cycles({"pastCycles": None}), [])
+
+    def test_renamed_cycle_list_or_field(self):
+        self.assertRaises(job.NoCycleList, job.read_cycles, {"cycles": [CYCLE]})
+        renamed = {k: v for k, v in CYCLE.items() if k != "payoutAmount"}
+        self.assertRaises(job.FormatChanged, job.read_cycles, {"pastCycles": [renamed]})
+
+    def test_renamed_rows_or_amounts_are_not_saved(self):
+        self.assertRaises(job.FormatChanged, self.check, {**DATA, "orderRows": []})
+        self.assertRaises(job.FormatChanged, self.check, {**DATA, "orderRows": [{**ORDER, "netRevenue": None}]})
+        self.assertRaises(job.FormatChanged, self.check, {**DATA, "adsRows": [{"type": "Deduction", "value": "-₹200"}]})
+
+
 class RefusedOutlets(unittest.TestCase):
     """No database or Zomato: the stores and answers are stand-ins."""
 
