@@ -4,12 +4,15 @@
 
 import sys
 import unittest
+from contextlib import contextmanager
+from unittest import mock
 from datetime import date
 from decimal import Decimal as D
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from zomato import dining_cycles as job  # noqa: E402
 from zomato.dining_cycles import parse_cycle, parse_details, parse_summary  # noqa: E402
 
 CYCLE = {"timePeriod": "28 Nov'26 - 29 Nov'26", "payoutDate": "02 Dec'26", "completePayoutDate": "2026-12-02", "isEstimated": False,
@@ -50,6 +53,49 @@ class DiningCycles(unittest.TestCase):
         p = parse_summary([{"type": "TOTAL_ADDITIONS", "label": "Total Additions [B]", "value": "₹1,100", "valueType": "add",
                             "items": [{"type": "FORFEIT_AMOUNT", "label": "Forfeit Amount", "value": "₹100"}]}])
         self.assertEqual((p[0]["value"], p[0]["tone"], p[0]["items"][0]["value"]), (1100.0, "add", 100.0))
+
+class RefusedOutlets(unittest.TestCase):
+    """No database or Zomato: the stores and answers are stand-ins."""
+
+    def run_job(self, owned):
+        stores = [{"outlet_id": i, "res_id": i, "account_id": 1, "brand": "B", "outlet_name": "O"} for i in (1, 2, 3, 4)]
+        asked = []
+
+        class Cursor:
+            def execute(self, sql, *a):
+                self.rows = stores if "brand_outlets" in sql else []
+
+            def fetchall(self):
+                return self.rows
+
+        @contextmanager
+        def transaction():
+            yield Cursor()
+
+        def fetch(cookies, res_id, start, end):
+            asked.append(res_id)
+            if res_id not in owned:
+                raise PermissionError("refused")
+            return []
+
+        with mock.patch.object(job.db, "transaction", transaction), mock.patch.object(job.db, "get_account", return_value={"id": 1, "label": "main"}), \
+                mock.patch.object(job.db, "load_credentials", return_value={"a": "b"}), mock.patch.object(job, "fetch_cycles", fetch), \
+                mock.patch.object(job, "require_env"), mock.patch.object(job.cfg, "keep_stores", lambda s: s), mock.patch.object(job.alerts, "incident") as alert:
+            ok = job.run_all(["main"])
+        return ok, asked, alert.call_count
+
+    def test_an_outlet_of_another_login_does_not_stop_the_rest(self):
+        ok, asked, alerts = self.run_job(owned={"1", "3", "4"})
+        self.assertEqual((ok, alerts), (True, 0))
+        self.assertTrue({"3", "4"} <= set(asked))
+
+    def test_a_refusal_on_the_first_outlet_is_not_taken_as_expired(self):
+        ok, asked, alerts = self.run_job(owned={"2", "3", "4"})
+        self.assertEqual((ok, alerts, asked), (True, 0, ["1", "2", "3", "4"]))
+
+    def test_a_dead_login_is_reported_once(self):
+        ok, _, alerts = self.run_job(owned=set())
+        self.assertEqual((ok, alerts), (False, 1))
 
 
 if __name__ == "__main__":

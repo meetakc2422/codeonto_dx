@@ -201,6 +201,14 @@ def fetch_breakdown(cookies: dict, res_id: str, cycle: dict) -> list[dict]:
 
 # ---- the job ----------------------------------------------------------------------------------------------------
 
+def _still_works(cookies: dict, res_id: str, start: date, end: date) -> bool:
+    try:
+        fetch_cycles(cookies, res_id, start, end)
+        return True
+    except PermissionError:
+        return False
+
+
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     try:
         config("")
@@ -229,6 +237,16 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     # an outlet found with another login's account is only asked with the logins given in this run
     default = next(iter(by_id))
     expired, tally = set(), Counter()
+    worked = {}  # login -> an outlet it has read in this run
+    unproven = {}  # login -> (error, outlets refused before it had read any)
+
+    def login_expired(acc_id, e):
+        expired.add(acc_id)
+        tally["failed"] += 1
+        label = by_id[acc_id].get("label", acc_id)
+        log.error("zomato dining_cycles (login %s): %s; skipping this login's stores", label, e)
+        alerts.incident(f"Zomato session expired: {label}", str(e), "Run `python run.py zomato session` for this login, then run dining_cycles again.")
+
     log.info("zomato dining_cycles: checking %d stores, %s to %s", len(stores), start, end)
     for s in stores:
         acc_id = s["account_id"] if s["account_id"] in by_id else default
@@ -238,7 +256,9 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             tally["skipped"] += 1
             continue
         try:
-            for cycle in fetch_cycles(creds[acc_id], res_id, start, end):
+            cycles = fetch_cycles(creds[acc_id], res_id, start, end)
+            worked[acc_id] = res_id
+            for cycle in cycles:
                 key = (res_id, cycle["payout_date"])
                 if not force and cycle["status"] == "PAID" and key in done and done[key] == cycle["payout_amount"]:
                     continue
@@ -258,11 +278,14 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             tally["no_access"] += 1
             log.info("zomato dining_cycles %s: this login has no access", name)
         except PermissionError as e:
-            expired.add(acc_id)
-            tally["failed"] += 1
-            label = by_id[acc_id].get("label", acc_id)
-            log.error("zomato dining_cycles (login %s): %s; skipping this login's stores", label, e)
-            alerts.incident(f"Zomato session expired: {label}", str(e), "Run `python run.py zomato session` for this login, then run dining_cycles again.")
+            # Zomato refuses an outlet this login does not own the same way as a dead login, so find out which it is
+            if acc_id not in worked:
+                unproven.setdefault(acc_id, (e, []))[1].append(name)
+            elif _still_works(creds[acc_id], worked[acc_id], start, end):
+                tally["no_access"] += 1
+                log.warning("zomato dining_cycles %s: this login has no access", name)
+            else:
+                login_expired(acc_id, e)
         except RateLimited as e:
             tally["failed"] += 1
             log.error("zomato dining_cycles: %s; stopping this run, the next one continues", e)
@@ -270,6 +293,12 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         except Exception as e:  # one store failing must not stop the rest
             tally["failed"] += 1
             log.error("zomato dining_cycles %s failed: %s: %s", name, type(e).__name__, str(e)[:300])
+    for acc_id, (e, names) in unproven.items():
+        if acc_id in worked:  # the login read another outlet, so these are simply not its outlets
+            tally["no_access"] += len(names)
+            log.warning("zomato dining_cycles: this login has no access to %s", "; ".join(names))
+        elif acc_id not in expired:  # it read nothing at all: the login itself is refused
+            login_expired(acc_id, e)
     log.info("zomato dining_cycles: %d cycles saved (%d orders, %d ad / other lines), %d not adding up, %d stores without access, %d skipped, %d failed",
              tally["cycles"], tally["orders"], tally["lines"], tally["mismatch"], tally["no_access"], tally["skipped"], tally["failed"])
     return not tally["failed"]
