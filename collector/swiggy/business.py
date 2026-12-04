@@ -136,7 +136,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         return False
     days = cfg.integer("SWIGGY_REPORT_DAYS", WINDOW_DAYS)
     end = date.today() - timedelta(days=cfg.integer("SWIGGY_REPORT_LAG_DAYS", 2))  # the newest days are not ready yet
+    ready = end  # the newest day Swiggy has a report for
     start, end = cfg.date_range(end - timedelta(days=days - 1), end)  # BACKFILL_FROM/TO
+    end = min(end, ready)  # a backfill that ends yesterday would ask for days that are not ready: Swiggy answers "try again in 5 minutes" forever
+    start = min(start, end)
     days = (end - start).days + 1
     windows, cursor = [], end
     while cursor > end - timedelta(days=days):
