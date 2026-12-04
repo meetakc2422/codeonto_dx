@@ -18,7 +18,7 @@ from apps.metrics import dining_api, freshness, report, snapshot
 from apps.outlets import api as outlets
 from apps.alerts import push_api, recipients_api
 from apps.integrations import backfill_api, sessions_api
-from apps.outlets import auth_api, mobile_api, ownership_api, staff_api, team_api
+from apps.outlets import auth_api, mobile_api, ownership_api, ownership_payouts, staff_api, team_api
 from apps.reviews import api as reviews
 from apps.reviews import service_api as reply_service
 from apps.stockouts import api as stockouts
@@ -105,6 +105,8 @@ api = [
     path("brands/<int:brand_id>/money-leaked", insights.money_leaked),
     path("brands/<int:brand_id>/items", insights.item_scorecard),
     path("clients/<int:client_id>/ownership-comparison", ownership_api.ownership_comparison),
+    path("clients/<int:client_id>/ownership-comparison/payouts", ownership_payouts.ownership_payouts),
+    path("clients/<int:client_id>/ownership-comparison/payouts/xlsx", ownership_payouts.ownership_payouts_xlsx),
     path("brands/<int:brand_id>/complaints", complaints.brand_complaints),
     path("brands/<int:brand_id>/complaints/summary", complaints.complaints_summary),
     path("complaints/<int:complaint_id>", complaints.update_complaint),

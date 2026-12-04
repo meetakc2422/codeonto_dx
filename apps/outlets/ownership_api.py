@@ -10,6 +10,7 @@ from datetime import date, timedelta
 
 from django.db.models import Count, Sum
 from rest_framework.decorators import api_view
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.billing.access import unlocked
@@ -61,6 +62,17 @@ def _outlet_totals(ids, start, end, platforms, open_modules) -> dict[int, dict]:
     return out
 
 
+def read_query(request):
+    """(start, end, platforms) from ?start= &end= &platform=."""
+    qp = request.query_params
+    try:
+        end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
+        start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)
+    except ValueError:
+        raise ValidationError({"detail": "Dates must be YYYY-MM-DD"})
+    return start, end, [qp["platform"]] if qp.get("platform") in PLATFORMS else PLATFORMS
+
+
 def _ratio(a, b, scale=1, places=2):
     return round(a / b * scale, places) if b else None
 
@@ -105,13 +117,7 @@ def _summary(outlets, totals, open_modules) -> dict:
 def ownership_comparison(request, client_id):
     """?start= &end= &platform=. A login limited to some outlets compares only those."""
     client = access.get_client(request.user, client_id)
-    qp = request.query_params
-    try:
-        end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
-        start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)
-    except ValueError:
-        return Response({"detail": "Dates must be YYYY-MM-DD"}, status=400)
-    platforms = [qp["platform"]] if qp.get("platform") in PLATFORMS else PLATFORMS
+    start, end, platforms = read_query(request)
     outlets = list(access.in_scope(BrandOutlet.objects.filter(brand__client=client, brand__is_active=True, is_active=True),
                                    request.user, "id").select_related("brand"))
     open_modules = {m for m in MODULES if access.is_staff(request.user) or unlocked(client, m)}

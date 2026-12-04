@@ -636,6 +636,24 @@ class OwnershipComparisonTests(Base):
         coco = self.get(self.owner).json()["total"]["coco"]
         self.assertEqual((coco["paid"], coco["to_be_paid"], coco["payout_per_outlet"], coco["service_fee_pct"]), (700, 300, 500, 20))
 
+    def test_payout_breakup(self):
+        def pay(outlet, net, ads):
+            PayoutCycle.objects.create(outlet=outlet, platform=self.platform, start_date=self.today, end_date=self.today, status="PAID",
+                                       net_payout=net, fetched_at=timezone.now(), breakdown=[
+                                           {"id": "net", "label": "Net order value", "value": 1000, "items": []},
+                                           {"id": "ded", "label": "Deductions", "value": -ads, "items": [{"label": "Ads", "value": -ads}]}])
+        pay(self.mine, 900, 100)
+        pay(self.far, 800, 200)
+        url = f"/api/clients/{self.acme.pk}/ownership-comparison/payouts"
+        zomato = self.as_user(self.owner).get(url).json()["platforms"][0]
+        ads = next(r for r in zomato["rows"] if r["label"] == "Ads")
+        self.assertEqual(ads["coco"], {"amount": -300, "per_outlet": -150, "pct": 15})
+        self.assertIsNone(ads["foco"])  # no payouts: unknown, not zero
+        one = self.as_user(self.owner).get(url, {"brand": self.brand_b.pk}).json()["platforms"][0]
+        self.assertEqual(one["sides"]["coco"]["outlets"], 1)
+        self.assertEqual(self.as_user(self.other_owner).get(url).status_code, 404)
+        self.assertEqual(self.as_user(self.owner).get(url + "/xlsx").status_code, 200)
+
     def test_access(self):
         self.assertEqual(self.get(self.other_owner).status_code, 404)
         d = self.get(self.manager).json()

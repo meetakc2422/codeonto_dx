@@ -5949,6 +5949,34 @@ function ownershipGap(a, b) {
   return `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`;
 }
 
+let ownBrand = "";  // the payout breakup can be narrowed to one brand
+
+async function renderOwnershipPayouts(box, clientId, brands) {
+  if (!brands.some((b) => String(b.id) === ownBrand)) ownBrand = "";
+  const params = { ...range(), platform: state.platform, brand: ownBrand };
+  let d;
+  try { d = await api(`/clients/${clientId}/ownership-comparison/payouts`, params); }
+  catch (e) { box.innerHTML = `<p class="muted">${esc(userMessage(e))}</p>`; return; }
+  const xlsx = new URL(`${API}/clients/${clientId}/ownership-comparison/payouts/xlsx`, location.origin);
+  Object.entries(params).forEach(([k, v]) => v && xlsx.searchParams.set(k, v));
+  const money = (v) => `${v < 0 ? "−" : ""}₹${inr.format(Math.round(Math.abs(v)))}`;
+  const cells = (c) => (c ? `<td class="num">${money(c.amount)}</td><td class="num">${money(c.per_outlet)}</td><td class="num">${c.pct == null ? "—" : `${c.pct.toFixed(2)}%`}</td>`
+    : `<td class="num">—</td>`.repeat(3));
+  const about = (s, name) => (s ? `${name}: ${plural(s.outlets, "outlet")}, ${plural(s.payouts, "payout")}` : `${name}: no payouts`);
+  box.innerHTML = `
+    <div class="card-head"><h3>Payout breakup</h3>
+      <div class="btn-row"><select id="ownBrand" aria-label="Brand"><option value="">All brands</option>${brands.map((b) => `<option value="${b.id}" ${String(b.id) === ownBrand ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>
+      ${d.platforms.length ? `<a class="btn light" href="${esc(xlsx.pathname + xlsx.search)}">Download Excel</a>` : ""}</div></div>
+    ${d.platforms.length ? d.platforms.map((p) => `
+      <p style="margin:14px 0 6px">${platformPill(p.platform)} <span class="muted">${about(p.sides.coco, "COCO")} · ${about(p.sides.foco, "FOCO")}</span></p>
+      <div class="table-wrap"><table class="tbl ov-table"><thead>
+        <tr><th>Statement line</th><th class="num">COCO</th><th class="num">per outlet</th><th class="num">%</th><th class="num">FOCO</th><th class="num">per outlet</th><th class="num">%</th></tr></thead>
+        <tbody>${p.rows.map((r) => `<tr><td${r.level ? ' style="padding-left:24px"' : ""}>${r.level ? esc(r.label) : `<strong>${esc(r.label)}</strong>`}</td>${cells(r.coco)}${cells(r.foco)}</tr>`).join("")}</tbody></table></div>`).join("")
+      : '<p class="muted">No payouts end within these dates.</p>'}
+    <p class="muted" style="margin:10px 0 0">The same lines as the combined statement on Reconciliation. % is of each side's net order value; per outlet counts outlets with payouts.</p>`;
+  box.querySelector("#ownBrand").addEventListener("change", (e) => { ownBrand = e.target.value; renderOwnershipPayouts(box, clientId, brands); });
+}
+
 async function renderOwnership(page) {
   const d = await api(`/clients/${state.config.brand.client_id}/ownership-comparison`, { ...range(), platform: state.platform });
   const { coco, foco } = d.total;
@@ -5974,6 +6002,7 @@ async function renderOwnership(page) {
         <td class="num">${dir ? ownershipGap(coco[key], foco[key]) : ""}</td></tr>`).join("")}</tbody></table></div>
       <p class="muted" style="margin:10px 0 0">The better figure is in green. Per-outlet figures count only outlets with sales data. Zomato and Swiggy only. Payouts are those whose period ends within the dates chosen, as on Reconciliation.</p>
     </div>
+    <div class="card" id="ownPayouts" style="margin-bottom:16px" ${d.locked.includes("reconciliation") ? "hidden" : ""}><p class="muted">Loading payout breakup…</p></div>
     <div class="card">
       <div class="card-head"><h3>Brand by brand</h3></div>
       <div class="table-wrap"><table class="tbl ov-table"><thead><tr><th>Brand</th><th>Ownership</th>${brandCols.map((c) => `<th class="num">${c[1]}</th>`).join("")}</tr></thead>
@@ -5982,6 +6011,8 @@ async function renderOwnership(page) {
         ${brandCols.map(([key, , f]) => `<td class="num">${f(b[s][key])}</td>`).join("")}</tr>`).join("")).join("")
         : `<tr><td colspan="${brandCols.length + 2}" class="muted">No outlets are marked yet. Mark them on Brands &amp; Outlets.</td></tr>`}</tbody></table></div>
     </div>`;
+  const box = page.querySelector("#ownPayouts");
+  if (box && !d.locked.includes("reconciliation")) await renderOwnershipPayouts(box, state.config.brand.client_id, d.brands);
 }
 
 // ---------- bulk CSV upload ----------
