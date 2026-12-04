@@ -20,6 +20,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 from core import alerts, config as cfg, db, retry
+from core.refusals import Refusals
 from core.common import ConfigError, log, require_env
 
 from zomato.payouts import ReportFormatChanged, RateLimited, _header, money, save
@@ -293,6 +294,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     start = end - timedelta(days=LOOKBACK_DAYS)
     start, end = cfg.date_range(start, end)  # BACKFILL_FROM/TO
     stop, lock, tally = threading.Event(), threading.Lock(), Counter()
+    labels = {a["id"]: a["label"] for a in accs.values()}
+    refusals = Refusals("swiggy payouts")  # a refused login stops only its own stores; one refused store stops nothing
 
     again = []  # stores that failed on something unexpected: one more go at the end
     suspect = []  # payouts whose annexure had an impossible figure
@@ -301,10 +304,17 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     def work(s, last=False):
         if stop.is_set():
             return
-        res_id, token = int(s["res_id"]), tokens[s["account_id"]]
+        acc_id = s["account_id"]
+        res_id, token = int(s["res_id"]), tokens[acc_id]
+        if refusals.is_dead(acc_id):
+            tally["skipped_expired"] += 1
+            return
         try:
-            for cycle in fetch_cycles(token, res_id, start, end):
-                if stop.is_set():
+            cycles = fetch_cycles(token, res_id, start, end)
+            with lock:
+                refusals.success(acc_id)
+            for cycle in cycles:
+                if stop.is_set() or refusals.is_dead(acc_id):
                     return
                 if (s["outlet_id"], cycle["start_date"], cycle["end_date"]) in finished:
                     continue
@@ -343,10 +353,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                     tally["reconciled"] += 1
                     tally["orders"] += len(orders)
         except PermissionError as e:
-            stop.set()
-            log.error("swiggy payouts: %s", e)
-            alerts.incident("Swiggy session expired", str(e), "Run `python run.py swiggy session`, then run payouts again.")
-            tally["failed"] += 1
+            with lock:
+                refusals.refused(acc_id, f"{labels[acc_id]} · {s['brand']} · {s['outlet_name']} ({res_id})", e)
         except RateLimited as e:
             stop.set()
             log.error("swiggy payouts: %s; stopping this run, the next one continues", e)
@@ -374,6 +382,15 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         time.sleep(retry.ROUND_WAIT)
         for s in again:
             work(s, last=True)
+    refusals.summary()
+    for acc_id, label in labels.items():
+        if refusals.is_dead(acc_id):
+            log.error("swiggy payouts: login '%s' session expired; log it in again (Sessions page, or `run.py swiggy session --account %s`)", label, label)
+            alerts.incident(f"Swiggy session expired: {label}", str(refusals.last_error.get(acc_id, "")),
+                            f"Use Log in again on the Sessions page, or run `python run.py swiggy session --account {label}`, then run payouts again.")
+        # a login that answered nothing all run did not do its job, even with too few stores to call it expired
+        if refusals.total.get(acc_id) and not refusals.answered.get(acc_id):
+            tally["failed"] += 1
     if suspect:  # a warning, not a failure: asking again returns the same figure, and everything else was saved
         log.warning("swiggy payouts: %s payout(s) had an impossible fee percentage; their statements are saved, their orders are not checked:\n  %s", len(suspect), "\n  ".join(suspect[:12]))
         alerts.incident("Swiggy payout has an impossible fee percentage", f"{len(suspect)} payout(s):\n" + "\n".join(suspect[:8]),
@@ -383,6 +400,6 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         alerts.incident("Swiggy payout annexure changed", f"{len(odd)} annexure(s) were not in the expected layout:\n" + "\n".join(odd[:8]) + (f"\n…and {len(odd) - 8} more" if len(odd) > 8 else ""),
                         "Open one of these payouts' annexure in the Swiggy partner dashboard, then update collector/swiggy/payouts.py to match (python inspect_swiggy_annexure.py <login> <swiggy_id> shows a file's layout).")
         tally["failed"] += 1
-    log.info("swiggy payouts: %s cycles saved, %s reconciled (%s orders), %s waiting for the next run, %s not ready, %s failed",
-             tally["cycles"], tally["reconciled"], tally["orders"], tally["deferred"], tally["not_ready"], tally["failed"])
+    log.info("swiggy payouts: %s cycles saved, %s reconciled (%s orders), %s waiting for the next run, %s not ready, %s refused, %s skipped (login expired), %s failed",
+             tally["cycles"], tally["reconciled"], tally["orders"], tally["deferred"], tally["not_ready"], len(refusals.skipped), tally["skipped_expired"], tally["failed"])
     return not tally["failed"]

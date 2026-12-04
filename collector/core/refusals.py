@@ -50,8 +50,8 @@ class Refusals:
         if isinstance(account, int):  # the platform_accounts id: show staff the login has expired
             from .db import mark_session_expired
             mark_session_expired(account, f"{self.job}: {what} ({err})")
-        log.error("%s: %s on this login and none of its stores answered; session probably expired, run `run.py zomato session`. "
-                  "Its other stores are skipped this run.", self.job, what)
+        log.error("%s: %s on this login and none of its stores answered; session probably expired, run `run.py %s session`. "
+                  "Its other stores are skipped this run.", self.job, what, self.job.split()[0])
 
     def summary(self) -> None:
         # a login that was refused at least `limit` times and answered nothing all run is expired: that is only known at the end
