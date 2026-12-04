@@ -65,7 +65,7 @@ export default function Uptime() {
   const trend: number[] = (d?.trend || []).map((t: any) => t.value).filter((v: any) => v != null);
 
   return (
-    <Screen title="Uptime" light onRefresh={() => query.refetch()} refreshing={query.isRefetching} stickyIndices={d ? [1] : undefined}>
+    <Screen title="Offline hours" light onRefresh={() => query.refetch()} refreshing={query.isRefetching} stickyIndices={d ? [1] : undefined}>
       {d ? (
         <View style={s.strip}>
           <Pressable style={s.cell2} onPress={() => setStatus('offline')}><CountUp style={[s.stripV, d.offline_now ? { color: C.bad } : null]} value={d.offline_now} format={(v) => inr.format(Math.round(v))} /><Text style={s.stripL}>offline now</Text></Pressable>

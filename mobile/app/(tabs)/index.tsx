@@ -93,7 +93,7 @@ export default function Insights() {
   const refetch = () => { q.refetch(); uptime.refetch(); stock.refetch(); reviews.refetch(); complaints.refetch(); zomato.refetch(); swiggy.refetch(); };
 
   return (
-    <Screen title="Insights" light onRefresh={refetch} refreshing={uptime.isRefetching || stock.isRefetching}>
+    <Screen title="Overview" light onRefresh={refetch} refreshing={uptime.isRefetching || stock.isRefetching}>
       {dropdowns ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>{dropdowns}</View> : null}
 
       <NowSection uptime={uptime} stock={stock} platform={params.platform} />
