@@ -7,6 +7,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from apps.outlets.access import get_brand, in_scope, outlet_ids
+from apps.outlets.models import BrandOutlet
 from apps.billing.access import require_module
 
 from rest_framework.exceptions import PermissionDenied
@@ -16,7 +17,7 @@ from apps.outlets.access import is_staff
 from .lines import guess_kind, lines, needs_review
 from django.db.models import Sum
 
-from .models import PayoutCycle, PayoutLineType, PayoutOrder
+from .models import PayoutCycle, PayoutLineType, PayoutMonth, PayoutOrder
 
 ISSUE_LABELS = {
     "payout_mismatch": "Payout doesn't match its orders",
@@ -77,6 +78,48 @@ def _cycle_json(c: PayoutCycle) -> dict:
             "commissionable_total": _money(c.commissionable_total) if c.commissionable_total is not None else None}
 
 
+def _zomato_month(request, brand_id) -> dict | None:
+    """Zomato's own figure for the chosen outlets, when the chosen dates are one calendar month (the current month: from
+    the 1st to yesterday or today). Outlets without a saved figure are named, so a partial total never passes as whole."""
+    qp = request.query_params
+    if qp.get("platform") == "swiggy":
+        return None
+    end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
+    start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)
+    month_end = (start.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    today = date.today()
+    whole = start.day == 1 and (end == month_end or (today <= month_end and today - timedelta(days=1) <= end <= month_end))
+    outlets = in_scope(BrandOutlet.objects.filter(brand_id=brand_id, is_active=True, zomato__isnull=False), request.user, "id")
+    if outlet_ids(qp.get("outlet_id")):
+        outlets = outlets.filter(id__in=outlet_ids(qp.get("outlet_id")))
+    outlets = {o.id: o for o in outlets}
+    if not outlets:
+        return None
+    saved = PayoutMonth.objects.filter(outlet_id__in=outlets)
+    if not whole:  # say how to get the figure, but only to a brand that has some
+        return {"full_month": False} if saved.exists() else None
+    rows = [m for m in saved.filter(month=start) if m.res_id == str(outlets[m.outlet_id].zomato_id)]
+    if not rows and not saved.exists():
+        return None
+    sections: dict = {}
+    for m in rows:
+        for s in m.breakdown:
+            got = sections.setdefault(s["id"], {"label": s["label"], "value": 0.0, "items": {}})
+            got["value"] += s["value"] or 0
+            for i in s["items"]:
+                got["items"][i["label"]] = got["items"].get(i["label"], 0.0) + (i["value"] or 0)
+    have = {m.outlet_id for m in rows}
+    return {"full_month": True, "month": start, "outlets": len(outlets), "have": len(have),
+            "missing": sorted(o.area or o.outlet_name for k, o in outlets.items() if k not in have),
+            "net_payout": _money(sum((m.net_payout for m in rows), Decimal(0))) if rows else None,
+            "orders": sum(m.order_count for m in rows), "delivered": sum(m.delivered_orders for m in rows),
+            "rejected": sum(m.rejected_orders for m in rows), "final": bool(rows) and all(m.final for m in rows),
+            # the oldest reading: the total is no fresher than that
+            "as_of": min((m.fetched_at for m in rows), default=None), "through": min((m.end_date for m in rows), default=None),
+            "sections": [{"label": s["label"], "value": round(s["value"], 2), "items": [{"label": k, "value": round(v, 2)} for k, v in s["items"].items()]}
+                         for s in sections.values()]}
+
+
 @api_view(["GET"])
 def payout_summary(request, brand_id):
     qs, _ = _filtered(request, brand_id)
@@ -108,6 +151,7 @@ def payout_summary(request, brand_id):
         "take_rate": round(float(fees) / float(commissionable) * 100, 2) if commissionable else None,
         "issues": [{"code": k, "label": ISSUE_LABELS.get(k, k), "count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])],
         "new_lines": _new_lines(qs),
+        "zomato_month": _zomato_month(request, brand_id),
     })
 
 

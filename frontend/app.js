@@ -2612,6 +2612,20 @@ async function renderDiningPayouts(page) {
   };
 }
 
+// Zomato's own figure for a calendar month (counted by order date, as its Payouts page does), as the collector last read it
+function zomatoMonthHtml(z) {
+  if (!z) return "";
+  if (!z.full_month) return `<p class="muted" style="margin:0 0 10px;font-size:12.5px">Pick one whole month (1st to last day) to see Zomato’s own net payout for it. The totals above count whole payout cycles ending in your dates.</p>`;
+  const month = new Date(`${z.month}T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  if (!z.have) return `<p class="muted" style="margin:0 0 10px;font-size:12.5px">Zomato’s own figure for ${esc(month)} hasn’t been collected yet.</p>`;
+  const asOf = new Date(z.as_of).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const partial = z.missing.length ? `<p style="margin:6px 0 0;color:var(--red);font-size:12.5px">Partial: ${z.have} of ${plural(z.outlets, "outlet")}. No figure for ${esc(z.missing.slice(0, 6).join(", "))}${z.missing.length > 6 ? ` and ${z.missing.length - 6} more` : ""}.</p>` : "";
+  return `<details class="card" style="margin-bottom:10px"><summary style="cursor:pointer"><b>Zomato net payout, ${esc(month)}: ${rupees(z.net_payout)}</b> · ${inr.format(z.orders)} orders
+      <span class="muted">· by order date up to ${shortDate(z.through)}, as of ${esc(asOf)}${z.final ? "" : " · Zomato can still change it"}</span></summary>
+    <table class="payout-statement" style="max-width:520px;margin-top:10px"><tbody>${z.sections.filter((s) => !/total orders|estimated net payout|food delivery earnings/i.test(s.label)).map((s) => `<tr class="section"><td>${esc(s.label)}</td><td>${rupees(s.value)}</td></tr>
+      ${s.items.map((i) => `<tr><td class="muted">${esc(i.label)}</td><td class="muted">${rupees(i.value)}</td></tr>`).join("")}`).join("")}</tbody></table></details>${partial}`;
+}
+
 // the list filters last only while you stay on the page: left on, they hide payouts the next time
 function clearPayoutFilters() { Object.assign(payoutFilters, { status: "", q: "", issue: "", open: null }); }
 
@@ -2640,10 +2654,11 @@ async function renderReconciliation(page) {
     <div class="card rc-strip">
       <div class="rc-stat main ${summary.with_issues ? "bad" : ""}"><small>${summary.with_issues === 1 ? "Payout" : "Payouts"} to check</small><b>${inr.format(summary.with_issues)}</b><span>${inr.format(summary.reconciled)} of ${inr.format(summary.cycles)} checked</span></div>
       <div class="rc-stat"><small>Unexplained difference</small><b>${rupees(summary.discrepancy_total)}</b></div>
-      <div class="rc-stat"><small>Paid</small><b>${rupees(summary.paid_total)}</b>${summary.zero_payouts ? `<span>${inr.format(summary.zero_payouts)} were ₹0 after ads and Hyperpure</span>` : ""}</div>
+      <div class="rc-stat"><small>Paid in cycles</small><b>${rupees(summary.paid_total)}</b>${summary.zero_payouts ? `<span>${inr.format(summary.zero_payouts)} were ₹0 after ads and Hyperpure</span>` : ""}</div>
       <div class="rc-stat"><small>To be paid</small><b>${rupees(summary.to_be_paid_total)}</b><span>${inr.format(summary.to_be_paid_cycles)} payouts${summary.carried_forward_cycles ? ` · ${inr.format(summary.carried_forward_cycles)} carried forward` : ""}</span></div>
       <div class="rc-stat"><small>Commission take rate</small><b>${summary.take_rate == null ? "—" : `${summary.take_rate.toFixed(2)}%`}</b><span>${summary.commissionable_total ? `${rupees(summary.service_fee_total)} fee on ${rupees(summary.commissionable_total)} commissionable${summary.commissionable_gst_total ? ` · ${rupees(summary.commissionable_gst_total)} of it is customer GST` : ""}` : "service fee on checked orders"}</span></div>
     </div>
+    ${zomatoMonthHtml(summary.zomato_month)}
     ${summary.new_lines?.length && state.me.is_staff ? `<details class="card new-lines" style="margin-bottom:12px"><summary><b>${plural(summary.new_lines.length, "new statement line")}</b> to review <span class="muted">· lines we haven't seen on a Zomato or Swiggy statement before, click to open</span></summary>
       <p class="muted" style="margin-top:10px">These appeared on Zomato or Swiggy payout statements for the first time. Until reviewed they count as deductions not tied to orders, and aren't counted as ad spend.</p>
       <table class="ov-table"><thead><tr><th>Platform</th><th>Line</th><th class="num">Payouts</th><th class="num">Total</th><th>Last seen</th><th></th></tr></thead><tbody>

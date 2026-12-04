@@ -49,6 +49,7 @@ class PayoutLogins(unittest.TestCase):
             return []
 
         mock.patch.object(payouts, "fetch_cycles", fetch_cycles).start()
+        mock.patch.object(payouts, "fetch_month", return_value=None).start()  # no network
         self.addCleanup(mock.patch.stopall)
 
     def test_an_expired_login_does_not_stop_the_other_logins_stores(self):

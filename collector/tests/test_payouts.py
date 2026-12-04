@@ -343,5 +343,15 @@ class Saving(unittest.TestCase):
         self.assertEqual([r["order_id"] for r in self.cur.fetchall()], ["2"])
 
 
+class MonthRanges(unittest.TestCase):
+    def test_past_months_are_whole_and_the_current_one_ends_yesterday(self):
+        from datetime import date
+        from zomato import payouts as job
+        self.assertEqual(job.month_ranges(date(2026, 10, 15), date(2026, 12, 3)),
+                         [(date(2026, 10, 1), date(2026, 10, 31)), (date(2026, 11, 1), date(2026, 11, 30)), (date(2026, 12, 1), date(2026, 12, 2))])
+        self.assertEqual(job.month_ranges(date(2026, 11, 1), date(2026, 12, 1)), [(date(2026, 11, 1), date(2026, 11, 30))])
+        self.assertEqual(job.months_back(date(2026, 2, 10), 3), date(2025, 11, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

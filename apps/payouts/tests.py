@@ -11,9 +11,9 @@ from rest_framework.test import APIClient
 
 from apps.assistant.db import scope_value
 from apps.masters.models import Industry
-from apps.outlets.models import Brand, BrandOutlet, Client, ClientUser
+from apps.outlets.models import Brand, BrandOutlet, Client, ClientUser, ZomatoOutlet
 
-from .models import DiningCycleOrder, DiningPayoutCycle, PayoutCycle, PayoutOrder
+from .models import DiningCycleOrder, DiningPayoutCycle, PayoutCycle, PayoutMonth, PayoutOrder
 
 User = get_user_model()
 SECRET = "test-scope-secret"
@@ -149,6 +149,42 @@ class PayoutTests(TestCase):
             cur.execute("SELECT set_config('app.scope', %s, true)", [scope_value(self.client_id, [self.a.pk])])
             cur.execute("SELECT count(*) FROM assistant.payout_orders")
             self.assertEqual(cur.fetchone()[0], 1)
+
+
+class ZomatoMonthTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        client = Client.objects.create(name="Acme")
+        cls.brand = Brand.objects.create(client=client, name="Brand", industry=Industry.objects.first())
+        zomato = [ZomatoOutlet.objects.create(res_id=i, name="Z") for i in ("122", "123")]
+        cls.a = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Brand", area="Rohini", zomato=zomato[0])
+        cls.b = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Brand", area="Saket", zomato=zomato[1])
+        cls.owner = User.objects.create_user("monthowner", password="x")
+        ClientUser.objects.create(user=cls.owner, client=client, role="admin")
+        section = {"id": "service_fee", "label": "Service Fee (C)", "value": -10.0, "items": [{"label": "Base service fee", "value": -10.0}]}
+        for outlet, res_id, net in ((cls.a, "122", D("428270.19")), (cls.b, "123", D("100"))):
+            PayoutMonth.objects.create(outlet=outlet, res_id=res_id, month=date(2026, 9, 1), end_date=date(2026, 9, 30), net_payout=net,
+                                       order_count=430, breakdown=[section], fetched_at=now())
+
+    def month(self, **q):
+        c = APIClient()
+        c.force_login(self.owner)
+        return c.get(f"/api/brands/{self.brand.pk}/payouts/summary", q).json()["zomato_month"]
+
+    def test_a_whole_month_adds_up_the_outlets(self):
+        z = self.month(start="2026-09-01", end="2026-09-30")
+        self.assertEqual((z["net_payout"], z["orders"], z["missing"], z["sections"][0]["value"]), (428370.19, 860, [], -20.0))
+        one = self.month(start="2026-09-01", end="2026-09-30", outlet_id=str(self.a.pk))
+        self.assertEqual((one["net_payout"], one["outlets"]), (428270.19, 1))
+
+    def test_an_outlet_without_a_figure_is_named(self):
+        PayoutMonth.objects.filter(outlet=self.b).update(month=date(2026, 8, 1))
+        z = self.month(start="2026-09-01", end="2026-09-30")
+        self.assertEqual((z["have"], z["outlets"], z["missing"]), (1, 2, ["Saket"]))
+
+    def test_part_of_a_month_and_swiggy_get_no_figure(self):
+        self.assertEqual(self.month(start="2026-09-05", end="2026-09-30"), {"full_month": False})
+        self.assertIsNone(self.month(start="2026-09-01", end="2026-09-30", platform="swiggy"))
 
 
 class AnalyticsLayoutTests(TestCase):

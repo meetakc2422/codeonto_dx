@@ -38,6 +38,27 @@ class PayoutCycle(models.Model):
         return f"{self.outlet} {self.start_date} to {self.end_date}"
 
 
+class PayoutMonth(models.Model):
+    """Zomato's own statement for one outlet over a calendar month, counted by order date as its Payouts page does.
+    Saved as Zomato gives it, never worked out from our cycles. The current month runs to end_date."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="payout_months")
+    res_id = models.CharField(max_length=40)
+    month = models.DateField(help_text="First day of the month")
+    end_date = models.DateField(help_text="Last day the figure covers")
+    net_payout = models.DecimalField(max_digits=14, decimal_places=2)
+    order_count = models.PositiveIntegerField(default=0)
+    delivered_orders = models.PositiveIntegerField(default=0)
+    rejected_orders = models.PositiveIntegerField(default=0)
+    breakdown = models.JSONField(default=list)
+    final = models.BooleanField(default=False, help_text="The month's payouts are all made: not read again")
+    fetched_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "payout_months"
+        constraints = [models.UniqueConstraint(fields=["outlet", "month"], name="uniq_payout_month")]
+
+
 class PayoutOrder(models.Model):
     """One order in a payout cycle, from the platform's order-level report. Customer ids are deliberately not kept."""
 

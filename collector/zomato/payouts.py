@@ -6,6 +6,9 @@ report and checks the sums. A paid cycle that has been checked is not fetched ag
 
 The statement's sum is:  orders' payouts  +  adjustments not tied to an order (ads, Hyperpure)  =  net payout
 
+It also saves Zomato's own statement for each calendar month (payout_months): the same statement request asked with
+the month's dates, which counts by order date and so is the figure Zomato's Payouts page shows.
+
 Bank account numbers and customer ids are in these responses; neither is stored.
 """
 
@@ -28,6 +31,8 @@ from .reviews import ZOMATO_API, _headers
 FINANCE_URL = cfg.text("ZOMATO_FINANCE_URL", f"{ZOMATO_API}/finance")
 IST = timezone(timedelta(minutes=cfg.timezone_offset_minutes()))
 LOOKBACK_DAYS = cfg.integer("PAYOUT_LOOKBACK_DAYS", 14)
+MONTHS_BACK = cfg.integer("PAYOUT_MONTHS_BACK", 3)  # past months kept, besides the current one
+MONTH_SETTLED_DAYS = 45  # this long after a month it is not read again, whatever its cycles say
 MAX_REPORTS = cfg.integer("PAYOUT_MAX_REPORTS_PER_RUN", 300)  # the rest wait for the next run
 WORKERS = cfg.integer("PAYOUT_WORKERS", 3)
 PACE_SEC = cfg.numbers("PAYOUT_PACE_SEC", "0.8,1.8")
@@ -431,6 +436,55 @@ def fetch_cycles(cookies: dict, res_id: str, start: date, end: date) -> list[dic
     return [c for c in map(parse_cycle_row, rows) if c]
 
 
+def month_ranges(first: date, today: date) -> list[tuple[date, date]]:
+    """(first day, last day) of each month from `first` to now; the current one ends yesterday (and is left out on the 1st)."""
+    out, month = [], first.replace(day=1)
+    yesterday = today - timedelta(days=1)
+    while month <= yesterday:
+        following = (month + timedelta(days=32)).replace(day=1)
+        out.append((month, min(following - timedelta(days=1), yesterday)))
+        month = following
+    return out
+
+
+def months_back(today: date, count: int) -> date:
+    n = today.year * 12 + today.month - 1 - count
+    return date(n // 12, n % 12 + 1, 1)
+
+
+def fetch_month(cookies: dict, res_id: str, start: date, end: date) -> dict | None:
+    """Zomato's statement for these order dates; None when it gives no net payout (nothing is saved then)."""
+    postback = {"start_date": str(start), "end_date": str(end), "entity_ids": [int(res_id)], "is_summary": True}
+    body = _post("payouts/get-payout-details", cookies, {"postbackParams": json.dumps(postback, separators=(",", ":")), "itemId": ""})
+    statement = parse_details(body)
+    if statement["net_payout"] is None:
+        if body.get("cardConfig"):
+            alerts.incident("Zomato monthly payout changed", f"{res_id} {start} to {end}: a statement without a net payout",
+                            "The monthly figure is not saved. Check collector/zomato/payouts.py against the new format.")
+        return None
+    return statement
+
+
+def save_month(cur, outlet_id: int, res_id: str, start: date, end: date, statement: dict, now: datetime, today: date) -> None:
+    from psycopg.types.json import Jsonb
+
+    following = (start + timedelta(days=32)).replace(day=1)
+    final = False
+    if end == following - timedelta(days=1):  # the month is over
+        # all paid: a paid cycle reaches its last day, and none touching the month is still waiting
+        cur.execute("""SELECT EXISTS (SELECT 1 FROM payout_cycles WHERE outlet_id = %(o)s AND platform = 'zomato' AND upper(status) = 'PAID' AND end_date >= %(e)s)
+                          AND NOT EXISTS (SELECT 1 FROM payout_cycles WHERE outlet_id = %(o)s AND platform = 'zomato' AND upper(status) NOT IN ('PAID', 'CARRIED FORWARD')
+                                          AND start_date <= %(e)s AND end_date >= %(s)s) AS paid""", {"o": outlet_id, "s": start, "e": end})
+        final = bool(cur.fetchone()["paid"]) or (today - end).days > MONTH_SETTLED_DAYS
+    cur.execute("""INSERT INTO payout_months (outlet_id, res_id, month, end_date, net_payout, order_count, delivered_orders, rejected_orders, breakdown, final, fetched_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (outlet_id, month) DO UPDATE SET res_id = EXCLUDED.res_id, end_date = EXCLUDED.end_date, net_payout = EXCLUDED.net_payout,
+                       order_count = EXCLUDED.order_count, delivered_orders = EXCLUDED.delivered_orders, rejected_orders = EXCLUDED.rejected_orders,
+                       breakdown = EXCLUDED.breakdown, final = EXCLUDED.final, fetched_at = EXCLUDED.fetched_at""",
+                (outlet_id, res_id, start, end, statement["net_payout"], statement["order_count"] or 0, statement["delivered_orders"] or 0,
+                 statement["rejected_orders"] or 0, Jsonb(statement["breakdown"]), final, now))
+
+
 def _request_id(res_id: str, cycle: dict) -> str:
     return json.dumps({"start_date": str(cycle["start_date"]), "end_date": str(cycle["end_date"]), "entity_ids": [int(res_id)],
                        "payout_date": str(cycle["payout_date_raw"])}, separators=(",", ":"))
@@ -486,6 +540,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         cur.execute("""SELECT outlet_id, start_date, end_date FROM payout_cycles
                        WHERE platform = 'zomato' AND reconciled_at IS NOT NULL AND upper(status) = 'PAID'""")
         finished = {(r["outlet_id"], r["start_date"], r["end_date"]) for r in cur.fetchall()}
+        cur.execute("SELECT outlet_id, res_id, month FROM payout_months WHERE final")
+        settled = {(r["outlet_id"], r["res_id"], r["month"]) for r in cur.fetchall()}
     if not stores:
         log.info("zomato payouts: no Zomato ids are mapped to stores yet")
         return True
@@ -496,6 +552,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     end = datetime.now(IST).date()
     start = end - timedelta(days=LOOKBACK_DAYS)
     start, end = cfg.date_range(start, end)  # BACKFILL_FROM/TO
+    today = datetime.now(IST).date()
+    months = month_ranges(min(start, months_back(today, MONTHS_BACK)), today)
 
     stop = threading.Event()  # stops every store: rate limit or a changed report format
     expired = set()  # logins whose session expired: only their own stores stop, the other logins carry on
@@ -547,6 +605,18 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                     tally["reconciled"] += 1
                     tally["orders"] += len(orders)
                     log.info("zomato payouts %s · %s (%s) %s to %s: %s orders", s["brand"], s["outlet_name"], res_id, cycle["start_date"], cycle["end_date"], len(orders))
+            for first, last_day in months:
+                if stop.is_set() or acc_id in expired:
+                    return
+                if not force and (s["outlet_id"], res_id, first) in settled:
+                    continue
+                statement = fetch_month(cookies, res_id, first, last_day)
+                if statement is None:
+                    log.info("zomato payouts %s: no monthly figure for %s", res_id, first.strftime("%b %Y"))
+                    continue
+                with db.transaction() as cur:
+                    save_month(cur, s["outlet_id"], res_id, first, last_day, statement, datetime.now(timezone.utc), today)
+                tally["months"] += 1
         except NoFinanceAccess:
             log.warning("zomato payouts %s · %s (%s): this login has no access to its payouts", s["brand"], s["outlet_name"], res_id)
             tally["no_access"] += 1
@@ -586,6 +656,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         time.sleep(retry.ROUND_WAIT)
         for s in again:
             work(s, last=True)
+    log.info("zomato payouts: %s monthly figures saved", tally["months"])
     log.info("zomato payouts: %s cycles saved, %s reconciled (%s orders), %s waiting for the next run, %s not ready, %s stores without access, %s failed",
              tally["cycles"], tally["reconciled"], tally["orders"], tally["deferred"], tally["not_ready"], tally["no_access"], tally["failed"])
     if tally["skipped_expired"]:
