@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from apps.outlets.access import get_brand, in_scope, outlet_ids
 from apps.outlets.models import BrandOutlet
+from apps.payouts.dining_cycles_api import has_cycles
 
 import re
 from difflib import SequenceMatcher
@@ -53,7 +54,7 @@ def _past(rid, start, end):
 def brand_dining(request, brand_id):
     get_brand(request.user, brand_id)
     if request.query_params.get("summary"):  # the sidebar only needs to know whether to show the link
-        return Response({"has_dining": _dining_outlets(request, brand_id).exists()})
+        return Response({"has_dining": _dining_outlets(request, brand_id).exists(), "has_dining_payouts": has_cycles(request.user, brand_id)})
     return Response(_dining_data(request, brand_id))
 
 

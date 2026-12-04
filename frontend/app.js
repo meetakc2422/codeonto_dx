@@ -368,6 +368,7 @@ async function loadBrand(id) {
   const [config, outlets, dining] = await Promise.all([api(`/brands/${id}/config`), api(`/brands/${id}/outlets`), api(`/brands/${id}/dining`, { summary: 1 }).catch(() => ({}))]);
   state.config = config;
   state.hasDining = Boolean(dining.has_dining);
+  state.hasDiningPayouts = Boolean(dining.has_dining_payouts);
   state.locations = outlets.outlets.map((o) => {
     const name = o.area || o.outlet_name;
     const label = o.area && o.area.toLowerCase() !== o.outlet_name.toLowerCase() ? `${o.outlet_name} · ${o.area}` : name;
@@ -539,7 +540,7 @@ async function render() {
     else if (route === "items") await renderItems(page);
     else if (route === "store_uptime") await renderUptime(page);
     else if (route === "reconciliation") {
-      if (state.hasDining && state.reconView === "dining") await renderDiningPayouts(page);
+      if (state.hasDiningPayouts && state.reconView === "dining") await renderDiningPayouts(page);
       else { await renderReconciliation(page); addReconToggle(page); }
     }
     else if (route === "marketplace_ads") await renderAds(page);
@@ -2545,7 +2546,7 @@ function reconToggleHtml() {
   return `<div class="segmented recon-toggle" style="margin-bottom:16px;width:fit-content"><button data-v="delivery" class="${v === "delivery" ? "active" : ""}">Delivery</button><button data-v="dining" class="${v === "dining" ? "active" : ""}">Dining</button></div>`;
 }
 function addReconToggle(page) {
-  if (!state.hasDining) return;
+  if (!state.hasDiningPayouts) return;
   page.insertAdjacentHTML("afterbegin", reconToggleHtml());
   bindReconToggle(page);
 }
@@ -2556,46 +2557,55 @@ function bindReconToggle(page) {
   });
 }
 
+// Zomato's "Payout Details" panel for one dining payout: sections with their lines, as Zomato names them
+function payoutDetails(sections) {
+  if (!sections?.length) return "";
+  const colour = { add: "color:#12a150", deduct: "color:#e5484d" };
+  const show = (type, v) => (v == null ? "—" : type === "TOTAL_TRANSACTIONS" || /_TRANSACTIONS$/.test(type) ? inr.format(v) : rupees(v));
+  return `<div style="max-width:460px;margin-bottom:14px;border:1px solid #e5e9f0;border-radius:12px;padding:4px 16px"><h4 style="margin:10px 0">Payout details</h4>
+    ${sections.map((s) => `<div style="border-top:1px solid #e5e9f0;padding:8px 0">
+      <div style="display:flex;justify-content:space-between;gap:12px"><b>${esc(s.label)}</b><b style="${colour[s.tone] || ""}">${show(s.type, s.value)}</b></div>
+      ${s.items.map((i) => `<div class="muted" style="display:flex;justify-content:space-between;gap:12px;margin-top:4px"><span>${esc(i.label)}</span><span>${show(i.type, i.value)}</span></div>`).join("")}</div>`).join("")}</div>`;
+}
+
 async function renderDiningPayouts(page) {
-  const d = await api(`/brands/${state.brandId}/dining/payouts`, filterParams());
-  const s = d.summary, st = d.by_status;
-  const label = { PENDING: "Pending settlement", CARRY_FORWARD: "Carried forward", SETTLED: "Settled", PAID: "Paid" };
+  const d = await api(`/brands/${state.brandId}/dining/cycles`, filterParams());
+  const s = d.summary;
+  const label = { PAID: "Paid", "CARRIED FORWARD": "Carried forward" };
+  const day = (v) => (v ? shortDate(v) : "");
+  const red = (v) => (v < 0 ? "color:#e5484d" : "");
+  const tile = (name, value, note) => `<div class="card kpi"><span class="kpi-label">${name}</span><div class="kpi-value" style="${red(value)}">${rupees(value)}</div><span class="muted">${note}</span></div>`;
   page.innerHTML = `${reconToggleHtml()}
     <div class="grid cols-3" style="margin-bottom:20px">
-      <div class="card kpi"><span class="kpi-label">Billed (dining)</span><div class="kpi-value">${rupees(s.bill_amount)}</div><span class="muted">${inr.format(s.bills)} bills${s.first ? ` · ${shortDate(s.first)} to ${shortDate(s.last)}` : ""}</span></div>
-      <div class="card kpi"><span class="kpi-label">Zomato commission</span><div class="kpi-value">${rupees(s.commission)}</div><span class="muted">plus ${rupees(s.tax)} tax on commission</span></div>
-      <div class="card kpi"><span class="kpi-label">Deductions (ads & other)</span><div class="kpi-value">${rupees(d.ads.net)}</div><span class="muted">${rupees(d.ads.deducted)} deducted · ${rupees(d.ads.credited)} credited · ${inr.format(d.ads.lines)} lines</span></div>
-      <div class="card kpi"><span class="kpi-label">Receivable after deductions</span><div class="kpi-value" style="${d.ads.after_ads < 0 ? "color:#e5484d" : ""}">${rupees(d.ads.after_ads)}</div><span class="muted">${d.ads.after_ads < 0 ? "deductions (ads and other charges on Zomato's statement) are larger than earnings: Zomato holds payouts until it clears" : "what is left after ads"}</span></div>
-      <div class="card kpi"><span class="kpi-label">Receivable from Zomato</span><div class="kpi-value">${rupees(s.net_receivable)}</div><span class="muted">${Object.entries(st).map(([k, v]) => `${esc(label[k] || k)} ${rupees(v.net)}`).join(" · ") || "no bills yet"}</span></div>
+      ${tile("Billed (dining)", s.bill, `${inr.format(s.orders)} orders in ${plural(s.cycles, "payout")}`)}
+      ${tile("Zomato commission", s.commission, "including tax")}
+      ${tile("Earned on orders", s.net, "bill less discounts and commission")}
+      ${tile("Ads", s.ads, "added or deducted on payouts")}
+      ${tile("Other additions & deductions", s.other, s.advance_reversed ? `${rupees(s.advance_reversed)} of it is advance reversed` : "as Zomato lists them")}
+      ${tile("Paid out on payouts", s.payout, s.advance_reversed ? "does not include money paid earlier as advance" : "payout amounts")}
     </div>
-    ${Object.keys(st).length ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>By settlement status</h3><small class="muted">click a row to see its bills</small></div><table class="ov-table"><thead><tr><th>Status</th><th class="num">Bills</th><th class="num">Receivable</th></tr></thead><tbody>
-      ${Object.entries(st).map(([k, v]) => `<tr class="dp-row" data-status="${esc(k)}" style="cursor:pointer"><td><b>${esc(label[k] || k)}</b></td><td class="num">${inr.format(v.bills)}</td><td class="num">${rupees(v.net)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-    <div class="card" style="margin-bottom:16px"><div class="card-head"><h3>By outlet</h3><small class="muted">click an outlet to see its bills</small></div>
-      ${d.outlets.length ? `<table class="ov-table"><thead><tr><th>Outlet</th><th class="num">Bills</th><th class="num">Billed</th><th class="num">Commission</th><th class="num">Receivable</th><th class="num">Deductions</th><th class="num">After deductions</th></tr></thead><tbody>
-      ${d.outlets.map((o) => `<tr class="dp-row" data-of="${esc(o.outlet_id)}" style="cursor:pointer" title="Click to see this outlet's bills"><td><b>${esc(o.name)}</b><br><small class="muted">${esc(o.res_id)}</small></td><td class="num">${inr.format(o.bills)}</td><td class="num">${rupees(o.bill_amount)}</td><td class="num">${rupees(o.commission)}</td><td class="num">${rupees(o.net_receivable)}</td><td class="num">${rupees(o.ads_net)}</td><td class="num" style="${o.after_ads < 0 ? "color:#e5484d" : ""}">${rupees(o.after_ads)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No dining outlets here.</p>`}</div>
-    ${d.ads.campaigns.length ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Deductions by campaign <small class="muted">ads and other charges, as Zomato lists them</small></h3><small class="muted">click a campaign to see its lines</small></div><table class="ov-table"><thead><tr><th>Campaign</th><th class="num">Lines</th><th>From</th><th>To</th><th class="num">Amount</th></tr></thead><tbody>
-      ${d.ads.campaigns.map((c) => `<tr class="dp-row" data-campaign="${esc(c.campaign_id)}" style="cursor:pointer"><td><code>${esc(c.campaign_id || "—")}</code></td><td class="num">${inr.format(c.lines)}</td><td class="muted">${c.first ? shortDate(c.first) : ""}</td><td class="muted">${c.last ? shortDate(c.last) : ""}</td><td class="num">${rupees(c.amount)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-    ${d.settlements.length ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Settlements</h3><small class="muted">grouped by bank reference · click a row to see its bills</small></div><table class="ov-table"><thead><tr><th>Reference (UTR)</th><th>Date</th><th class="num">Bills</th><th class="num">Amount</th></tr></thead><tbody>
-      ${d.settlements.map((x) => `<tr class="dp-row" data-utr="${esc(x.utr)}" style="cursor:pointer"><td><code>${esc(x.utr)}</code></td><td>${x.date ? shortDate(x.date) : ""}</td><td class="num">${inr.format(x.bills)}</td><td class="num">${rupees(x.amount)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0 0 16px">No settled bills in this report yet: everything is pending or carried forward.</p>`}
-    <div class="card"><div class="card-head"><h3>Latest bills</h3><small class="muted">newest 100</small></div><table class="ov-table"><thead><tr><th>When</th><th>Outlet</th><th>Type</th><th class="num">Bill</th><th class="num">Commission</th><th class="num">Receivable</th><th>Status</th></tr></thead><tbody>
-      ${d.recent.map((t) => `<tr><td class="muted">${t.at ? shortDate(t.at) : ""}</td><td>${esc(t.outlet)}</td><td><small>${esc(t.discount_type || t.type || "")}</small></td><td class="num">${rupees(t.bill)}</td><td class="num">${rupees(t.commission)}</td><td class="num">${rupees(t.net)}</td><td><small>${esc(label[t.status] || t.status || "")}</small></td></tr>`).join("")}</tbody></table></div>`;
+    ${s.incomplete ? `<p class="muted" style="margin:0 0 16px">${plural(s.incomplete, "payout")} did not add up exactly; marked “check” below.</p>` : ""}
+    <div class="card" style="margin-bottom:16px"><div class="card-head"><h3>By outlet</h3><small class="muted">by payout date</small></div>
+      <div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th class="num">Payouts</th><th class="num">Orders</th><th class="num">Billed</th><th class="num">Commission</th><th class="num">Earned</th><th class="num">Ads</th><th class="num">Other</th><th class="num">Paid out</th></tr></thead><tbody>
+      ${d.outlets.map((o) => `<tr><td><b>${esc(o.name)}</b></td><td class="num">${inr.format(o.cycles)}</td><td class="num">${inr.format(o.orders)}</td><td class="num">${rupees(o.bill)}</td><td class="num">${rupees(o.commission)}</td><td class="num">${rupees(o.net)}</td><td class="num">${rupees(o.ads)}</td><td class="num">${rupees(o.other)}</td><td class="num">${rupees(o.payout)}</td></tr>`).join("") || '<tr><td colspan="9" class="muted">No dining payouts in these dates.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><div class="card-head"><h3>Payouts</h3><small class="muted">click a payout to see its orders and lines${s.cycles > d.cycles.length ? ` · newest ${d.cycles.length} of ${inr.format(s.cycles)}` : ""}</small></div>
+      <div class="table-wrap"><table class="ov-table"><thead><tr><th>Paid on</th><th>Outlet</th><th>For</th><th>Status</th><th class="num">Orders</th><th class="num">Gross</th><th class="num">Ads</th><th class="num">Other</th><th class="num">Payout</th><th>Reference (UTR)</th></tr></thead><tbody>
+      ${d.cycles.map((c) => `<tr class="dp-row" data-cycle="${esc(c.id)}" style="cursor:pointer"><td><b>${day(c.payout_date)}</b></td><td>${esc(c.outlet)}</td><td class="muted">${day(c.start)}${c.end && c.end !== c.start ? ` – ${day(c.end)}` : ""}</td>
+        <td><small>${esc(label[c.status] || c.status)}${c.complete ? "" : ' · <span style="color:#e5484d">check</span>'}</small></td><td class="num">${inr.format(c.orders)}</td><td class="num">${rupees(c.gross)}</td><td class="num">${rupees(c.ads)}</td><td class="num">${rupees(c.other)}</td><td class="num">${rupees(c.payout)}</td><td><code>${esc(c.utr || "—")}</code></td></tr>`).join("")}</tbody></table></div></div>`;
   bindReconToggle(page);
-  page.onclick = async (e) => {  // click a settlement or a status to open the bills behind it (assigned, so renders never stack handlers)
+  page.onclick = async (e) => {  // click a payout to open what is in it (assigned, so renders never stack handlers)
     const row = e.target.closest(".dp-row"); if (!row) return;
     const open = row.nextElementSibling;
     if (open?.classList.contains("dp-open")) { open.remove(); return; }
     const cell = document.createElement("tr"); cell.className = "dp-open";
-    cell.innerHTML = `<td colspan="9"><small class="muted">Loading bills…</small></td>`; row.after(cell);
+    cell.innerHTML = `<td colspan="10"><small class="muted">Loading…</small></td>`; row.after(cell);
     try {
-      if (row.dataset.campaign != null) {
-        const a = await api(`/brands/${state.brandId}/dining/payouts`, { ...filterParams(), campaign: row.dataset.campaign });
-        cell.firstElementChild.innerHTML = `<div style="overflow:auto;max-height:420px"><table class="ov-table"><thead><tr><th>Order</th><th>Date</th><th>Outlet</th><th>Type</th><th>Status</th><th class="num">Amount</th></tr></thead><tbody>
-          ${a.ad_lines.map((l) => `<tr><td><code>${esc(l.order)}</code></td><td class="muted">${l.date ? shortDate(l.date) : ""}</td><td>${esc(l.outlet)}</td><td><small>${l.kind === "ADDITION" ? "Credit" : "Deduction"}</small></td><td><small>${esc(label[l.status] || l.status || "")}</small></td><td class="num">${rupees(l.amount)}</td></tr>`).join("")}</tbody></table></div>${a.count > a.ad_lines.length ? `<small class="muted">showing ${a.ad_lines.length} of ${inr.format(a.count)}</small>` : ""}`;
-        return;
-      }
-      const r = await api(`/brands/${state.brandId}/dining/payouts`, { ...filterParams(), ...(row.dataset.utr ? { utr: row.dataset.utr } : row.dataset.of ? { of: row.dataset.of } : { status: row.dataset.status }) });
-      cell.firstElementChild.innerHTML = `<div style="overflow:auto;max-height:420px"><table class="ov-table"><thead><tr><th>Bill</th><th>When</th><th>Outlet</th><th>Offer</th><th class="num">Bill</th><th class="num">Commission</th><th class="num">Tax</th><th class="num">Adj.</th><th class="num">Receivable</th></tr></thead><tbody>
-        ${r.bills.map((t) => `<tr><td><code>${esc(t.id)}</code></td><td class="muted">${t.at ? shortDate(t.at) : ""}</td><td>${esc(t.outlet)}</td><td><small>${esc(t.discount_type || t.type || "")}</small></td><td class="num">${rupees(t.bill)}</td><td class="num">${rupees(t.commission)}</td><td class="num">${rupees(t.tax)}</td><td class="num">${t.adjustment ? rupees(t.adjustment) : "—"}</td><td class="num">${rupees(t.net)}</td></tr>`).join("")}</tbody></table></div>${r.count > r.bills.length ? `<small class="muted">showing ${r.bills.length} of ${inr.format(r.count)}</small>` : ""}`;
+      const r = await api(`/brands/${state.brandId}/dining/cycles`, { ...filterParams(), cycle: row.dataset.cycle });
+      const shown = (list, total) => (total > list.length ? `<small class="muted">showing ${list.length} of ${inr.format(total)}</small>` : "");
+      const lines = r.lines.length ? `<div style="overflow:auto;max-height:300px;margin-bottom:10px"><table class="ov-table"><thead><tr><th>Line</th><th>Date</th><th>Order</th><th>Campaign / detail</th><th class="num">Amount</th></tr></thead><tbody>
+        ${r.lines.map((l) => `<tr><td><small>${l.section === "ads" ? "Ads" : "Other"} · ${l.kind === "ADDITION" ? "credit" : "deduction"}</small></td><td class="muted">${day(l.date)}</td><td><code>${esc(l.order)}</code></td><td><small>${esc(l.details || l.campaign || "—")}</small></td><td class="num">${rupees(l.amount)}</td></tr>`).join("")}</tbody></table></div>${shown(r.lines, r.line_count)}` : "";
+      cell.firstElementChild.innerHTML = `${payoutDetails(r.breakdown)}${lines}<div style="overflow:auto;max-height:420px"><table class="ov-table"><thead><tr><th>Transaction</th><th>Date</th><th>Type</th><th class="num">Bill</th><th class="num">Commissionable</th><th class="num">Commission</th><th class="num">Earned</th></tr></thead><tbody>
+        ${r.orders.map((t) => `<tr><td><code>${esc(t.id)}</code></td><td class="muted">${day(t.date)}</td><td><small>${esc(t.type)}</small></td><td class="num">${rupees(t.bill)}</td><td class="num">${rupees(t.commissionable)}</td><td class="num">${rupees(t.commission)}</td><td class="num">${rupees(t.net)}</td></tr>`).join("")}</tbody></table></div>${shown(r.orders, r.order_count)}`;
     } catch (err) { cell.firstElementChild.innerHTML = `<small class="muted">${esc(userMessage(err))}</small>`; }
   };
 }

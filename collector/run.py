@@ -39,7 +39,7 @@ from core.common import ConfigError, log, session_path, setup_logging  # noqa: E
 # per-account jobs or run_all(accounts, headless, force) for jobs that need every account
 # at once (e.g. outlets, to know what disappeared). Add a job: one module + one line here.
 TASKS = {
-    "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu"},
+    "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu", "dining_cycles": "zomato.dining_cycles"},
     "swiggy": {"session": "swiggy.session", "outlets": "swiggy.outlets", "reviews": "swiggy.reviews", "stockouts": "swiggy.stockouts", "orders": "swiggy.orders", "business": "swiggy.business", "business_yesterday": "swiggy.business_yesterday", "payouts": "swiggy.payouts", "complaints": "swiggy.complaints", "ratings": "swiggy.ratings"},
     "alerts": {"send": "core.notify", "health": "core.health"},
     "google": {"session": "google_business.session", "outlets": "google_business.outlets", "reviews": "google_business.reviews", "performance": "google_business.performance", "profile": "google_business.profile"},
@@ -188,7 +188,7 @@ def main() -> int:
     parser.add_argument("--force", action="store_true",
                         help="outlets: allow deactivating more than 20%% of a catalog in one run. zomato payouts: read paid, already checked payouts again")
     parser.add_argument("--start", "--from", dest="start", metavar="YYYY-MM-DD",
-                        help="business, item_sales, complaints, payouts, swiggy reviews: start of the dates to fetch")
+                        help="business, item_sales, complaints, payouts, dining_cycles, swiggy reviews: start of the dates to fetch")
     parser.add_argument("--end", "--to", dest="end", metavar="YYYY-MM-DD", help="end of the dates to fetch (default: the job's usual end)")
     parser.add_argument("--dry-run", action="store_true", help="swiggy business_yesterday: ask for a few outlets and print what came back; save nothing")
     parser.add_argument("--res-id", action="append", help="only these outlets (repeatable or comma separated)")

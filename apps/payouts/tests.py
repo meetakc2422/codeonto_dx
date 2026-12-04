@@ -13,7 +13,7 @@ from apps.assistant.db import scope_value
 from apps.masters.models import Industry
 from apps.outlets.models import Brand, BrandOutlet, Client, ClientUser
 
-from .models import PayoutCycle, PayoutOrder
+from .models import DiningCycleOrder, DiningPayoutCycle, PayoutCycle, PayoutOrder
 
 User = get_user_model()
 SECRET = "test-scope-secret"
@@ -204,3 +204,36 @@ class AnalyticsLayoutTests(TestCase):
         ws = load_workbook(io.BytesIO(res.content)).active
         self.assertIn("Net order value format", ws["B2"].value)
         self.assertEqual(ws["C4"].value, 12)  # number of orders in that layout
+
+
+class DiningCycleApiTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        client = Client.objects.create(name="Dine")
+        cls.brand = Brand.objects.create(client=client, name="Brand", industry=Industry.objects.first())
+        cls.a = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Brand", area="Rohini")
+        cls.b = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Brand", area="Saket")
+        cls.owner, cls.manager = User.objects.create_user("d-owner"), User.objects.create_user("d-manager")
+        ClientUser.objects.create(user=cls.owner, client=client, role="admin")
+        ClientUser.objects.create(user=cls.manager, client=client, role="manager").outlets.set([cls.a])
+        def cycle(outlet, res_id, payout):
+            c = DiningPayoutCycle.objects.create(res_id=res_id, outlet=outlet, payout_date=date(2026, 12, 2), status="PAID", order_count=1,
+                                                 payout_amount=payout, ads_net=D("-10"), other_net=D("0"), complete=True, fetched_at=now())
+            DiningCycleOrder.objects.create(cycle=c, transaction_id=res_id, bill_amount=D("120"), commission_amount=D("5"), net_revenue=payout + 10)
+            return c
+        cls.mine, cls.theirs = cycle(cls.a, "1", D("100")), cycle(cls.b, "2", D("200"))
+
+    def get(self, user, **q):
+        c = APIClient()
+        c.force_login(user)
+        return c.get(f"/api/brands/{self.brand.pk}/dining/cycles", q)
+
+    def test_totals_and_one_payout(self):
+        d = self.get(self.owner).json()
+        self.assertEqual((d["summary"]["cycles"], d["summary"]["orders"], d["summary"]["payout"], d["summary"]["ads"]), (2, 2, 300.0, -20.0))
+        self.assertEqual(self.get(self.owner, cycle=self.mine.pk).json()["order_count"], 1)
+        self.assertEqual(self.get(self.owner, start="2026-12-03").json()["summary"]["cycles"], 0)
+
+    def test_a_manager_sees_only_their_outlet(self):
+        self.assertEqual([c["id"] for c in self.get(self.manager).json()["cycles"]], [self.mine.pk])
+        self.assertEqual(self.get(self.manager, cycle=self.theirs.pk).status_code, 404)

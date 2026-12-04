@@ -156,3 +156,74 @@ class DiningAdLine(models.Model):
         db_table = "dining_ad_lines"
         constraints = [models.UniqueConstraint(fields=["res_id", "kind", "campaign_id", "order_id", "line_date", "amount"], name="uniq_dining_ad_line")]
         indexes = [models.Index(fields=["res_id", "line_date"]), models.Index(fields=["campaign_id"])]
+
+
+class DiningPayoutCycle(models.Model):
+    """One dining payout of one Zomato id, from the partner site's payout APIs (collector zomato.dining_cycles).
+    Kept apart from DiningPayoutTransaction, which comes from the emailed Excel report."""
+
+    res_id = models.CharField(max_length=32)
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    payout_date = models.DateField()
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=40, blank=True)
+    is_estimated = models.BooleanField(default=False)
+    payout_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    gross_total = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    utr_number = models.CharField(max_length=100, blank=True)
+    order_count = models.IntegerField(default=0)
+    ads_net = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    other_net = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    difference = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True,
+                                     help_text="Payout minus (orders' net revenue + ads + other lines); near 0 when everything was read")
+    complete = models.BooleanField(default=False, help_text="All orders were returned and the sums match")
+    raw = models.JSONField(default=dict, blank=True, help_text="The cycle row and statement summary as Zomato sent them")
+    breakdown = models.JSONField(default=list, db_default=[], blank=True,
+                                 help_text="Zomato's Payout Details panel: [{type, label, value, tone, items: [{type, label, value}]}]")
+    fetched_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "dining_payout_cycles"
+        constraints = [models.UniqueConstraint(fields=["res_id", "payout_date"], name="uniq_dining_cycle")]
+        indexes = [models.Index(fields=["outlet", "payout_date"])]
+
+    def __str__(self):
+        return f"{self.res_id} {self.payout_date}"
+
+
+class DiningCycleOrder(models.Model):
+    """One transaction of a dining payout cycle."""
+
+    cycle = models.ForeignKey(DiningPayoutCycle, on_delete=models.CASCADE, related_name="orders")
+    transaction_id = models.CharField(max_length=100)
+    order_date = models.DateField(null=True, blank=True)
+    transaction_type = models.CharField(max_length=100, blank=True)
+    bill_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    commissionable_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    commission_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    net_revenue = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    raw = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "dining_cycle_orders"
+        indexes = [models.Index(fields=["transaction_id"])]
+
+
+class DiningCycleAdjustment(models.Model):
+    """One ad or other addition / deduction line of a dining payout cycle."""
+
+    cycle = models.ForeignKey(DiningPayoutCycle, on_delete=models.CASCADE, related_name="adjustments")
+    section = models.CharField(max_length=10)  # ads | other
+    kind = models.CharField(max_length=40, blank=True)  # ADDITION | DEDUCTION
+    details = models.CharField(max_length=200, blank=True)  # on other lines, e.g. ADVANCE_REVERSE
+    campaign_id = models.CharField(max_length=40, blank=True)
+    order_id = models.CharField(max_length=60, blank=True)
+    line_date = models.DateField(null=True, blank=True)
+    utr_number = models.CharField(max_length=100, blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    raw = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "dining_cycle_adjustments"
+
