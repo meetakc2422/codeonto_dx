@@ -601,3 +601,34 @@ class LinkByResIdTests(Base):
         self.assertEqual(res["summary"]["errors"], 2)
         self.upload("zomato_res_id,swiggy_id\n111,S1\n")
         self.assertIn("already has", self.upload("zomato_res_id,swiggy_id\n111,S2\n")["rows"][0]["errors"][0])
+
+
+class OwnershipComparisonTests(Base):
+    """COCO against FOCO across a client's brands: totals first, then rates."""
+
+    def setUp(self):
+        cache.clear()
+        BrandOutlet.objects.filter(pk__in=[self.mine.pk, self.far.pk]).update(ownership="coco")
+        BrandOutlet.objects.filter(pk__in=[self.sibling.pk, self.foreign.pk]).update(ownership="foco")
+        MetricDaily.objects.all().delete()
+        Review.objects.all().delete()
+        kpi = {k.code: k for k in Kpi.objects.filter(code__in=["gross_revenue", "delivered_orders"])}
+        for outlet, sales, orders in ((self.mine, 1000, 10), (self.far, 5000, 10), (self.sibling, 900, 3), (self.foreign, 99999, 9)):
+            for code, value in (("gross_revenue", sales), ("delivered_orders", orders)):
+                MetricDaily.objects.create(outlet=outlet, platform=self.platform, kpi=kpi[code], metric_date=self.today, value=value)
+
+    def get(self, user, client=None):
+        return self.as_user(user).get(f"/api/clients/{(client or self.acme).pk}/ownership-comparison")
+
+    def test_totals_across_brands_and_rates_from_totals(self):
+        d = self.get(self.owner).json()
+        coco, foco = d["total"]["coco"], d["total"]["foco"]
+        self.assertEqual((coco["outlets"], coco["sales"], coco["sales_per_outlet"], coco["avg_order_value"]), (2, 6000, 3000, 300))
+        self.assertEqual((foco["outlets"], foco["sales"], foco["avg_order_value"]), (1, 900, 300))
+        self.assertIsNone(foco["avg_rating"])  # no reviews: not zero
+        self.assertEqual([b["name"] for b in d["brands"]], ["Brand A", "Brand B"])
+
+    def test_access(self):
+        self.assertEqual(self.get(self.other_owner).status_code, 404)
+        d = self.get(self.manager).json()
+        self.assertEqual((d["total"]["coco"]["sales"], d["total"]["foco"]["outlets"]), (1000, 0))

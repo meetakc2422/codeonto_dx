@@ -4,6 +4,7 @@
 const API = "/api";
 
 const ICONS = {
+  ownership: '<path d="M3 21V9l6-4v16M9 21h12V7l-6-3v17M13 10h4M13 14h4"/>',
   overview: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
   reviews: '<path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8 5.8 21l1.2-6.9-5-4.9 6.9-1z"/>',
   ai_replies: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
@@ -262,7 +263,7 @@ function renderSidebar() {
     const perf = industry.filter((m) => PERF_CODES.includes(m.code));
     const perfLink = perf.length ? `<a class="nav-item ${PERF_CODES.includes(route) ? "active" : ""}" href="#/${perf[0].code}" title="Performance">
       ${icon("marketplace_sales")}<span>Performance</span>${perf.every((m) => m.locked) ? `<em class="soon locked-badge">${icon("lock")}Upgrade</em>` : ""}</a>` : "";
-    const diningLink = (state.hasDining ? navLink("dining", "Slots & offers") : "") + navLink("report", "Export reports");
+    const diningLink = (state.hasDining ? navLink("dining", "Slots & offers") : "") + (state.locations.some((l) => l.ownership) ? navLink("ownership", "COCO vs FOCO") : "") + navLink("report", "Export reports");
     const aggregator = [...industry.filter((m) => m.code === "reconciliation").map(link), perfLink, diningLink,
       ...industry.filter((m) => m.code !== "reconciliation" && !PERF_CODES.includes(m.code)).map(link)].join("");
     html += `<div class="nav-group">Reputation</div>${common.map(link).join("")}` +
@@ -388,7 +389,7 @@ async function loadBrand(id) {
   $("#brandIndustry").textContent = config.brand.industry_name + (config.brand.is_demo ? " · SAMPLE DATA" : "");
   renderFilters();
   const route = currentRoute();
-  if (!["setup", "clients", "profile", "team", "billing", "dining", "report"].includes(route) && !config.modules.some((m) => m.code === route)) location.hash = "#/overview";
+  if (!["setup", "clients", "profile", "team", "billing", "dining", "report", "ownership"].includes(route) && !config.modules.some((m) => m.code === route)) location.hash = "#/overview";
   else render();
 }
 
@@ -532,9 +533,11 @@ async function render() {
 
   const isSetup = route === "setup";
   $("#filters").style.display = isSetup ? "none" : "";
-  $("#pageTitle").textContent = isSetup ? "Brands & Outlets" : PERF_CODES.includes(route) ? "Performance" : route === "dining" ? "Slots & offers" : route === "report" ? "Export reports" : moduleName(route);
+  $("#outletFilter").style.display = route === "ownership" ? "none" : "";  // the comparison covers every outlet of the client
+  $("#pageTitle").textContent = isSetup ? "Brands & Outlets" : PERF_CODES.includes(route) ? "Performance" : route === "dining" ? "Slots & offers" : route === "report" ? "Export reports" : route === "ownership" ? "COCO vs FOCO" : moduleName(route);
   $("#pageSub").textContent = isSetup
     ? "Name your brand and map each outlet to its Google, Zomato and Swiggy listing"
+    : route === "ownership" ? `${state.config.brand.client} · all brands · ${periodLabel()}`
     : `${state.config.brand.name} · ${outletsLabel().replace(/ \(\d+\)$/, "")} · ${periodLabel()}`;
   const lockedModule = state.config.modules.find((m) => m.code === route && m.locked);
   if (lockedModule) return renderLocked(page, lockedModule);
@@ -559,6 +562,7 @@ async function render() {
     else if (route === "competitors") await renderCompetition(page);
     else if (route === "dining") await renderDiningPage(page);
     else if (route === "report") await renderReport(page);
+    else if (route === "ownership") await renderOwnership(page);
     else if (state.config.kpis.some((k) => k.module === route)) await renderModule(page, route);
     else renderComingSoon(page, route);
     if (PERF_CODES.includes(route)) addPerfTabs(page, route);
@@ -5920,6 +5924,60 @@ function lockIfViewer(root) {
   root.querySelectorAll("button, input, select").forEach((el) => {
     if (!["outletSearch"].includes(el.id)) el.disabled = true;
   });
+}
+
+// ---------- company owned against franchise owned, across all of the client's brands ----------
+const ownMoney = (v) => (v == null ? "—" : `₹${inr.format(v)}`);
+const ownNum = (v) => (v == null ? "—" : inr.format(v));
+// [field, label, format, which way is better (1 higher, -1 lower, 0 neither: group totals follow the group's size)]
+const OWN_ROWS = [
+  ["outlets", "Outlets", ownNum, 0], ["outlets_with_sales", "Outlets with sales data", ownNum, 0],
+  ["sales_per_outlet", "Sales per outlet", ownMoney, 1], ["orders_per_outlet", "Orders per outlet", ownNum, 1], ["avg_order_value", "Average order value", ownMoney, 1],
+  ["avg_rating", "Average rating", (v) => (v == null ? "—" : `${v.toFixed(2)} ★`), 1],
+  ["complaints_per_100_orders", "Complaints per 100 orders", (v) => (v == null ? "—" : v.toFixed(2)), -1],
+  ["uptime_pct", "Store uptime", (v) => (v == null ? "—" : `${v}%`), 1],
+  ["sales", "Total sales", ownMoney, 0], ["net_sales", "Net sales", ownMoney, 0], ["orders", "Total orders", ownNum, 0],
+  ["reviews", "Reviews", ownNum, 0], ["complaints", "Complaints", ownNum, 0], ["refunds", "Complaint refunds", ownMoney, 0],
+];
+
+function ownershipGap(a, b) {
+  if (a == null || b == null || !b) return "—";
+  const pct = ((a - b) / Math.abs(b)) * 100;
+  return `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`;
+}
+
+async function renderOwnership(page) {
+  const d = await api(`/clients/${state.config.brand.client_id}/ownership-comparison`, { ...range(), platform: state.platform });
+  const { coco, foco } = d.total;
+  const better = (key, dir, side) => {
+    const [a, b] = side === "coco" ? [coco[key], foco[key]] : [foco[key], coco[key]];
+    return dir && a != null && b != null && (a - b) * dir > 0;
+  };
+  const cell = (key, fmtValue, dir, side) => `<td class="num">${better(key, dir, side) ? `<strong class="own-best">${fmtValue(d.total[side][key])}</strong>` : fmtValue(d.total[side][key])}</td>`;
+  const brandCols = [["outlets", "Outlets", ownNum], ["sales_per_outlet", "Sales per outlet", ownMoney], ["avg_order_value", "Order value", ownMoney],
+    ["avg_rating", "Rating", OWN_ROWS[5][2]], ["complaints_per_100_orders", "Complaints / 100", OWN_ROWS[6][2]]];
+  const missing = (g, name) => g.outlets > g.outlets_with_sales && !d.locked.includes("marketplace_sales")
+    ? `${g.outlets - g.outlets_with_sales} of ${g.outlets} ${name} outlets have no sales data for this period.` : "";
+  const notes = [missing(coco, "COCO"), missing(foco, "FOCO"),
+    d.not_set ? `${plural(d.not_set, "outlet")} not marked COCO or FOCO ${d.not_set === 1 ? "is" : "are"} left out.` : "",
+    d.locked.length ? "Figures your plan doesn't include show as —." : ""].filter(Boolean);
+  page.innerHTML = `
+    ${notes.length ? `<div class="card" style="margin-bottom:16px"><p class="muted" style="margin:0">${notes.map(esc).join(" ")}</p></div>` : ""}
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3>All brands together</h3></div>
+      <div class="table-wrap"><table class="tbl ov-table"><thead><tr><th>Measure</th><th class="num">Company owned (COCO)</th><th class="num">Franchise owned (FOCO)</th><th class="num">COCO vs FOCO</th></tr></thead>
+      <tbody>${OWN_ROWS.map(([key, label, f, dir]) => `<tr><td>${label}</td>${cell(key, f, dir, "coco")}${cell(key, f, dir, "foco")}
+        <td class="num">${dir ? ownershipGap(coco[key], foco[key]) : ""}</td></tr>`).join("")}</tbody></table></div>
+      <p class="muted" style="margin:10px 0 0">The better figure is in green. Per-outlet figures count only outlets with sales data. Zomato and Swiggy only.</p>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Brand by brand</h3></div>
+      <div class="table-wrap"><table class="tbl ov-table"><thead><tr><th>Brand</th><th>Ownership</th>${brandCols.map((c) => `<th class="num">${c[1]}</th>`).join("")}</tr></thead>
+      <tbody>${d.brands.length ? d.brands.map((b) => ["coco", "foco"].filter((s) => b[s].outlets).map((s, i, all) => `<tr>
+        ${i === 0 ? `<td rowspan="${all.length}"><strong>${esc(b.name)}</strong></td>` : ""}<td>${s.toUpperCase()}</td>
+        ${brandCols.map(([key, , f]) => `<td class="num">${f(b[s][key])}</td>`).join("")}</tr>`).join("")).join("")
+        : `<tr><td colspan="${brandCols.length + 2}" class="muted">No outlets are marked yet. Mark them on Brands &amp; Outlets.</td></tr>`}</tbody></table></div>
+    </div>`;
 }
 
 // ---------- bulk CSV upload ----------

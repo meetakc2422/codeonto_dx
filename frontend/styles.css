@@ -542,6 +542,7 @@ a.ov-fix-row:hover { background: #faf6f2; }
 .ov-table td strong { display: block; }
 .ov-table td small { display: block; font-size: 12px; }
 .ov-table td.ov-bad { color: var(--red); font-weight: 600; }
+.ov-table td .own-best { display: inline; color: var(--green, #15803d); }
 @media (max-width: 600px) { .ov-fix-row { grid-template-columns: minmax(0, 1fr) auto; } .ov-fix-tag { grid-column: 1 / -1; } .ov-tile-value { font-size: 30px; } }
 .spark { width: 100%; height: 28px; display: block; }
 .card { transition: box-shadow .15s; }
