@@ -509,3 +509,46 @@ class OtpLoginTests(TestCase):
         for _ in range(5):
             self.c.post("/api/auth/otp/verify", {"identifier": "otp@example.com", "code": wrong}, format="json")
         self.assertEqual(self.c.post("/api/auth/otp/verify", {"identifier": "otp@example.com", "code": code}, format="json").status_code, 400)
+
+
+class OwnershipTests(Base):
+    """COCO / FOCO marks: saved from the outlets screen, and in bulk by res id across the client's brands."""
+
+    def setUp(self):
+        for outlet, res_id in ((self.mine, "111"), (self.far, "222"), (self.foreign, "999")):
+            outlet.zomato = ZomatoOutlet.objects.create(res_id=res_id, name=res_id, client=outlet.brand.client)
+            outlet.save()
+
+    def upload(self, user, csv, commit=True):
+        return self.as_user(user).post(f"/api/brands/{self.brand_a.pk}/outlets/import", {"csv": csv, "commit": commit}, format="json")
+
+    def marks(self):
+        return [BrandOutlet.objects.get(pk=o.pk).ownership for o in (self.mine, self.sibling, self.far, self.foreign)]
+
+    def test_bulk_marks_by_res_id_across_the_clients_brands_only(self):
+        res = self.upload(self.owner, "reference_name,zomato_res_id,ownership\nx,111,COCO\ny,222,Franchise owned\n").json()
+        self.assertTrue(res["committed"], res)
+        self.assertEqual(self.marks(), ["coco", "", "foco", ""])
+        self.assertEqual(BrandOutlet.objects.get(pk=self.mine.pk).zomato_id, "111")
+        self.upload(self.owner, "zomato_res_id,ownership\n111,\n222,not set\n")  # blank keeps, "not set" clears
+        self.assertEqual(self.marks(), ["coco", "", "", ""])
+
+    def test_a_bad_row_saves_nothing(self):
+        for bad in ("999,coco", "111,rented"):
+            res = self.upload(self.owner, f"zomato_res_id,ownership\n222,foco\n{bad}\n").json()
+            self.assertFalse(res["committed"])
+            self.assertEqual(res["summary"]["errors"], 1)
+        self.assertEqual(self.marks(), ["", "", "", ""])
+
+    def test_full_upload_and_save_keep_the_mark_when_not_given(self):
+        self.upload(self.owner, "store_name,ownership\nSibling,foco\n")
+        self.upload(self.owner, "store_name,city\nSibling,Delhi\n")
+        url = f"/api/brands/{self.brand_a.pk}/outlets"
+        self.as_user(self.owner).put(url, {"outlets": [{"id": self.sibling.pk, "outlet_name": "Sibling"}]}, format="json")
+        self.assertEqual(self.marks()[1], "foco")
+        bad = self.as_user(self.owner).put(url, {"outlets": [{"id": self.sibling.pk, "outlet_name": "Sibling", "ownership": "x"}]}, format="json")
+        self.assertEqual(bad.status_code, 400)
+
+    def test_only_owners_may_change_it(self):
+        for user in (self.manager, self.viewer):
+            self.assertEqual(self.upload(user, "zomato_res_id,ownership\n111,coco\n").status_code, 403)

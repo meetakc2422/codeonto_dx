@@ -284,11 +284,16 @@ const PLATFORM_ID = { zomato: "zomato", swiggy: "swiggy", google: "google" };
 const platformLocations = () => (state.platform && PLATFORM_ID[state.platform] ? state.locations.filter((l) => l[state.platform]) : state.locations);
 const platformName = () => state.config?.connected_platforms.find((p) => p.code === state.platform)?.name || "";
 const pickSel = new Set();
+const OWNERSHIP = [["coco", "COCO", "Company owned (COCO)"], ["foco", "FOCO", "Franchise owned (FOCO)"]];
 
 function outletsLabel() {
   const ids = selIds();
   if (!ids.length) return `All ${platformName() ? platformName() + " " : ""}outlets (${platformLocations().length})`;
   if (ids.length === 1) return state.locations.find((l) => String(l.id) === ids[0])?.label || "1 outlet";
+  for (const [code, short] of OWNERSHIP) {  // exactly all of one kind: say so
+    const kind = platformLocations().filter((l) => l.ownership === code);
+    if (kind.length === ids.length && kind.every((l) => ids.includes(String(l.id)))) return `${short} outlets (${ids.length})`;
+  }
   return `${ids.length} outlets`;
 }
 
@@ -303,8 +308,8 @@ function locationSub(l) {
 }
 
 // City, then its subzones: each narrows the list under it (and what "Select all" ticks); the search box works within them
-const pickGeo = { city: "", area: "" };
-const inGeo = (l) => (!pickGeo.city || l.city === pickGeo.city) && (!pickGeo.area || l.area === pickGeo.area);
+const pickGeo = { city: "", area: "", own: "" };
+const inGeo = (l) => (!pickGeo.city || l.city === pickGeo.city) && (!pickGeo.area || l.area === pickGeo.area) && (!pickGeo.own || l.ownership === pickGeo.own);
 function matchingOutlets() {
   const words = $("#locationSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return platformLocations().filter((l) => inGeo(l) && words.every((w) => l.search.includes(w)));
@@ -320,13 +325,16 @@ function renderOutletGeo() {
   $("#locationArea").innerHTML = options("All subzones", areas, pickGeo.area);
   $("#locationCity").hidden = cities.size < 2;
   $("#locationArea").hidden = areas.size < 2 && !pickGeo.area;
-  $("#locationGeo").hidden = $("#locationCity").hidden && $("#locationArea").hidden;
+  $("#locationOwn").innerHTML = `<option value="">COCO and FOCO</option>` + OWNERSHIP.map(([code, , name]) =>
+    `<option value="${code}" ${code === pickGeo.own ? "selected" : ""}>${name} (${pool.filter((l) => l.ownership === code).length})</option>`).join("");
+  $("#locationOwn").hidden = !pool.some((l) => l.ownership);
+  $("#locationGeo").hidden = $("#locationCity").hidden && $("#locationArea").hidden && $("#locationOwn").hidden;
 }
 
 function renderOutletList() {
   const pool = platformLocations();
   const matches = matchingOutlets();
-  const narrowed = pickGeo.city || pickGeo.area || $("#locationSearch").value.trim();
+  const narrowed = pickGeo.city || pickGeo.area || pickGeo.own || $("#locationSearch").value.trim();
   $("#locationList").innerHTML = (!matches.length ? "" : `<label class="outlet-filter-item outlet-filter-all"><input type="checkbox" id="locationAll" ${matches.every((l) => pickSel.has(String(l.id))) ? "checked" : ""}>
       <span><b>Select all${narrowed ? " matching" : ""}</b><small>${plural(matches.length, "outlet")}</small></span></label>`) +
     (matches.map((l) => `<label class="outlet-filter-item ${pickSel.has(String(l.id)) ? "on" : ""}" role="option" aria-selected="${pickSel.has(String(l.id))}">
@@ -342,7 +350,7 @@ function setOutletPicker(open) {
   if (!open) return;
   pickSel.clear(); selIds().forEach((id) => pickSel.add(id));
   $("#locationSearch").value = "";
-  pickGeo.city = ""; pickGeo.area = "";
+  pickGeo.city = ""; pickGeo.area = ""; pickGeo.own = "";
   renderOutletGeo();
   renderOutletList();
   $("#locationSearch").focus();
@@ -374,7 +382,7 @@ async function loadBrand(id) {
     const name = o.area || o.outlet_name;
     const label = o.area && o.area.toLowerCase() !== o.outlet_name.toLowerCase() ? `${o.outlet_name} · ${o.area}` : name;
     const resId = [o.zomato && `Zomato ${o.zomato}`, o.swiggy && `Swiggy ${o.swiggy}`].filter(Boolean).join(" · ");
-    return { id: o.id, name, label, city: o.city, area: o.area || "", resId, zomato: o.zomato || "", swiggy: o.swiggy || "", google: o.google || "",
+    return { id: o.id, name, label, ownership: o.ownership || "", city: o.city, area: o.area || "", resId, zomato: o.zomato || "", swiggy: o.swiggy || "", google: o.google || "",
              search: [name, o.outlet_name, o.city, o.zomato, o.swiggy].filter(Boolean).join(" ").toLowerCase() };
   }).sort((a, b) => a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
   $("#brandIndustry").textContent = config.brand.industry_name + (config.brand.is_demo ? " · SAMPLE DATA" : "");
@@ -3949,14 +3957,16 @@ async function renderSetup(page, { creating = false } = {}) {
         <div class="btn-row">
           <input type="file" id="csvFile" accept=".csv,text/csv">
           <button class="btn light" id="csvTemplate">Download template</button>
+          <button class="btn light" id="csvOwnership">Download COCO / FOCO list</button>
           <button class="btn blue" id="csvSave" disabled>Save</button>
         </div>
-        <p class="muted" style="margin:0">Columns: <b>store_name, area, city, zomato_res_id, swiggy_id, google_location_id</b>.
-          A store_name that already exists updates that store. Every row is checked first; nothing is saved unless all rows are valid.</p>
+        <p class="muted" style="margin:0">Columns: <b>store_name, area, city, ownership, zomato_res_id, swiggy_id, google_location_id</b>.
+          A store_name that already exists updates that store. Every row is checked first; nothing is saved unless all rows are valid.
+          To only mark COCO / FOCO, upload <b>zomato_res_id, swiggy_id, ownership</b> (coco or foco; blank leaves a store as it is). It covers all of this client's brands.</p>
         <div id="csvResult"></div>
       </div>
       <div class="table-wrap"><table class="setup-table">
-        <thead><tr><th>Outlet name</th><th>Area</th><th>City</th>${PICK_PLATFORMS.map((p) => `<th>${platformPill(p.code)}</th>`).join("")}<th></th></tr></thead>
+        <thead><tr><th>Outlet name</th><th>Area</th><th>City</th><th>Ownership</th>${PICK_PLATFORMS.map((p) => `<th>${platformPill(p.code)}</th>`).join("")}<th></th></tr></thead>
         <tbody id="outletRows"></tbody>
       </table></div>
     </div>`}`;
@@ -3980,6 +3990,7 @@ async function renderSetup(page, { creating = false } = {}) {
   if (staff) setupBackfill(state.brandId, brand?.name || "this brand");
   $("#toggleCsv").addEventListener("click", () => { $("#csvPanel").hidden = !$("#csvPanel").hidden; });
   $("#csvTemplate").addEventListener("click", downloadTemplate);
+  $("#csvOwnership").addEventListener("click", downloadOwnership);
   $("#csvFile").addEventListener("change", (e) => e.target.files[0] && previewCsv(e.target.files[0]));
   $("#csvSave").addEventListener("click", saveCsv);
   $("#newBrand").addEventListener("click", () => renderSetup(page, { creating: true }));
@@ -3991,7 +4002,7 @@ async function renderSetup(page, { creating = false } = {}) {
   });
   $("#saveOutlets").addEventListener("click", () => saveOutlets(false));
   $("#outletRows").addEventListener("input", (e) => {
-    const input = e.target.closest("input[data-field]"); if (!input) return;
+    const input = e.target.closest("[data-field]"); if (!input) return;
     setup.rows[Number(input.dataset.idx)][input.dataset.field] = input.value; setup.dirty = true;
   });
   $("#outletRows").addEventListener("click", (e) => {
@@ -4232,7 +4243,7 @@ async function showLinkSuggestions() {
       const p = d.pairs[Number(c.dataset.pair)];
       const keep = setup.rows.find((r) => r.id === p.zomato.id), drop = setup.rows.find((r) => r.id === p.swiggy.id);
       if (!keep || !drop || keep.swiggy) return;
-      keep.swiggy = drop.swiggy; keep.labels.swiggy = drop.labels.swiggy;
+      keep.swiggy = drop.swiggy; keep.labels.swiggy = drop.labels.swiggy; keep.ownership ||= drop.ownership;
       setup.rows.splice(setup.rows.indexOf(drop), 1);
       setup.deleted.push(drop.id);
       linked++;
@@ -4253,6 +4264,7 @@ function mergeSameArea() {
       const clash = PICK_PLATFORMS.some((p) => base[p.code] && r[p.code]);
       if (clash) { unsure++; continue; }
       PICK_PLATFORMS.forEach((p) => { if (r[p.code]) { base[p.code] = r[p.code]; base.labels[p.code] = r.labels[p.code]; } });
+      base.ownership ||= r.ownership;
       setup.rows.splice(setup.rows.indexOf(r), 1);
       if (r.id) setup.deleted.push(r.id);
       merged++;
@@ -4332,7 +4344,7 @@ function linkPair(idx) {
   const p = setup.pairs[idx];
   const keep = setup.rows.find((r) => r.id === p.zomato.id), drop = setup.rows.find((r) => r.id === p.swiggy.id);
   if (!keep || !drop || keep.swiggy) return;
-  keep.swiggy = drop.swiggy; keep.labels.swiggy = drop.labels.swiggy;
+  keep.swiggy = drop.swiggy; keep.labels.swiggy = drop.labels.swiggy; keep.ownership ||= drop.ownership;
   setup.rows.splice(setup.rows.indexOf(drop), 1);
   setup.deleted.push(drop.id);
   setup.pairs.splice(idx, 1);
@@ -4353,10 +4365,11 @@ function renderOutletRows() {
       <td><input data-idx="${i}" data-field="outlet_name" value="${esc(r.outlet_name)}" placeholder="e.g. Sector 29"></td>
       <td><input data-idx="${i}" data-field="area" value="${esc(r.area)}" placeholder="Area"></td>
       <td><input data-idx="${i}" data-field="city" value="${esc(r.city)}" placeholder="City"></td>
+      <td><select data-idx="${i}" data-field="ownership" aria-label="Ownership"><option value="">Not set</option>${OWNERSHIP.map(([code, short]) => `<option value="${code}" ${r.ownership === code ? "selected" : ""}>${short}</option>`).join("")}</select></td>
       ${PICK_PLATFORMS.map((p) => `<td>${cell(r, i, p.code)}</td>`).join("")}
       <td><button class="icon-del" data-remove="${i}" title="Remove outlet">${icon("trash")}</button></td>
     </tr>`).join("")
-    : `<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">${setup.rows.length ? "No outlets match your search" : "No outlets yet. Use Add from catalog."}</td></tr>`;
+    : `<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">${setup.rows.length ? "No outlets match your search" : "No outlets yet. Use Add from catalog."}</td></tr>`;
 }
 
 // One floating picker for all platform cells
@@ -4445,7 +4458,7 @@ async function saveOutlets(moveConflicts) {
   const btn = $("#saveOutlets"); btn.disabled = true;
   const payload = {
     outlets: setup.rows.map((r) => ({
-      id: r.id, outlet_name: r.outlet_name, area: r.area, city: r.city,
+      id: r.id, outlet_name: r.outlet_name, area: r.area, city: r.city, ownership: r.ownership || "",
       ...Object.fromEntries(PICK_PLATFORMS.map((p) => [p.code, r[p.code] || ""])),
     })),
     delete_ids: setup.deleted,
@@ -5911,10 +5924,20 @@ function lockIfViewer(root) {
 const csvState = { text: "" };
 
 function downloadTemplate() {
-  const csv = "store_name,area,city,zomato_res_id,swiggy_id,google_location_id\nSector 29,Sector 29,Gurugram,,,\n";
+  saveFile("store_name,area,city,ownership,zomato_res_id,swiggy_id,google_location_id\nSector 29,Sector 29,Gurugram,coco,,,\n", "stores");
+}
+
+// the brand's saved stores with their current mark, ready to fill in and upload back
+function downloadOwnership() {
+  const q = (v) => `"${String(v || "").replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = state.locations.filter((l) => l.zomato || l.swiggy).map((l) => [q(l.label), q(l.zomato), q(l.swiggy), q(l.ownership)].join(","));
+  saveFile(["reference_name,zomato_res_id,swiggy_id,ownership", ...rows, ""].join("\n"), "ownership");
+}
+
+function saveFile(csv, kind) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  a.download = `${state.config.brand.name.replace(/[^a-z0-9]+/gi, "_")}_stores.csv`;
+  a.download = `${state.config.brand.name.replace(/[^a-z0-9]+/gi, "_")}_${kind}.csv`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
@@ -5932,17 +5955,18 @@ async function previewCsv(file) {
 function renderCsvResult(res) {
   const s = res.summary;
   const blocking = res.file_errors.filter((e) => !e.startsWith("Ignored"));
-  const ok = res.rows.length && !s.errors && !blocking.length;
+  const count = res.ownership_only ? s.update : s.rows;
+  const ok = count && !s.errors && !blocking.length;
   $("#csvSave").disabled = !ok || !state.me.can_edit;
-  $("#csvSave").textContent = ok ? `Save ${s.rows} store${s.rows === 1 ? "" : "s"}` : "Save";
+  $("#csvSave").textContent = ok ? `Save ${count} store${count === 1 ? "" : "s"}` : "Save";
   const cell = (v) => v ? `<code>${esc(v)}</code>` : `<span class="muted">—</span>`;
   $("#csvResult").innerHTML = `
     ${res.file_errors.map((e) => `<p class="${e.startsWith("Ignored") ? "muted" : "login-error"}">${esc(e)}</p>`).join("")}
     ${res.rows.length ? `<p><b>${s.rows}</b> rows · ${s.create} new · ${s.update} updates · <b class="${s.errors ? "warn" : ""}">${s.errors} with errors</b></p>
     <div class="table-wrap" style="max-height:340px"><table class="setup-table">
-      <thead><tr><th>Line</th><th>Store</th><th>City</th><th>Zomato</th><th>Swiggy</th><th>Google</th><th>Action</th><th>Problems</th></tr></thead>
+      <thead><tr><th>Line</th><th>Store</th><th>City</th><th>Ownership</th><th>Zomato</th><th>Swiggy</th><th>Google</th><th>Action</th><th>Problems</th></tr></thead>
       <tbody>${res.rows.map((r) => `<tr class="${r.errors.length ? "row-error" : ""}">
-        <td>${r.line}</td><td>${esc(r.outlet_name)}</td><td>${esc(r.city || "")}</td>
+        <td>${r.line}</td><td>${esc(r.outlet_name)}</td><td>${esc(r.city || "")}</td><td>${esc(r.ownership === "" ? "Not set" : (r.ownership || "—").toUpperCase())}</td>
         <td>${cell(r.zomato)}</td><td>${cell(r.swiggy)}</td><td>${cell(r.google)}</td>
         <td>${r.action}</td><td>${r.errors.length ? r.errors.map(esc).join("<br>") : "✓"}</td></tr>`).join("")}</tbody>
     </table></div>` : ""}`;
@@ -5953,7 +5977,7 @@ async function saveCsv() {
   try {
     const res = await apiJSON(`/brands/${state.brandId}/outlets/import`, "POST", { csv: csvState.text, commit: true });
     if (!res.committed) return renderCsvResult(res);
-    toast(`Saved ${res.summary.rows} stores (${res.summary.create} new, ${res.summary.update} updated)`);
+    toast(res.ownership_only ? `Updated ownership of ${plural(res.summary.update, "store")}` : `Saved ${res.summary.rows} stores (${res.summary.create} new, ${res.summary.update} updated)`);
     await loadBrand(state.brandId);
   } catch (e) { toast(userMessage(e)); $("#csvSave").disabled = false; }
 }
@@ -6053,6 +6077,12 @@ $("#locationBtn").addEventListener("click", () => setOutletPicker($("#locationPo
 $("#locationSearch").addEventListener("input", renderOutletList);
 $("#locationCity").addEventListener("change", (e) => { pickGeo.city = e.target.value; pickGeo.area = ""; renderOutletGeo(); renderOutletList(); });
 $("#locationArea").addEventListener("change", (e) => { pickGeo.area = e.target.value; renderOutletList(); });
+// picking COCO or FOCO ticks all of them, so Apply is the only other click
+$("#locationOwn").addEventListener("change", (e) => {
+  pickGeo.own = e.target.value; pickSel.clear();
+  if (pickGeo.own) matchingOutlets().forEach((l) => pickSel.add(String(l.id)));
+  renderOutletList();
+});
 $("#locationList").addEventListener("change", (e) => {
   const box = e.target;
   if (box.id === "locationAll") {

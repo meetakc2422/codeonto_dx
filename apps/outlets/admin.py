@@ -6,6 +6,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
+from django.utils import timezone
 from django.utils.html import format_html
 
 from .models import (Brand, BrandOutlet, Client, ClientUser, GoogleLocation, PlatformAccount, SwiggyOutlet,
@@ -131,7 +132,7 @@ class PlatformAccountAdmin(admin.ModelAdmin):
 class BrandOutletInline(admin.TabularInline):
     model = BrandOutlet
     extra = 1
-    fields = ["outlet_name", "area", "city", "zomato", "swiggy", "google", "is_active"]
+    fields = ["outlet_name", "area", "city", "ownership", "zomato", "swiggy", "google", "is_active"]
     autocomplete_fields = ["zomato", "swiggy", "google"]
 
 
@@ -294,8 +295,26 @@ class ClientUserAdmin(admin.ModelAdmin):
 class BrandOutletAdmin(admin.ModelAdmin):
     """Flat view of the whole mapping: every store with its three ids."""
 
-    list_display = ["outlet_name", "brand", "city", "zomato_id", "swiggy_id", "google_id", "is_active"]
-    list_filter = ["brand__client", "brand__industry", "is_active", "city"]
+    list_display = ["outlet_name", "brand", "city", "ownership", "zomato_id", "swiggy_id", "google_id", "is_active"]
+    list_editable = ["ownership"]
+    list_filter = ["brand__client", "ownership", "brand__industry", "is_active", "city"]
+    actions = ["mark_coco", "mark_foco", "clear_ownership"]
     search_fields = ["outlet_name", "brand__name", "city", "zomato__res_id", "swiggy__swiggy_id", "google__location_id"]
     autocomplete_fields = ["brand", "zomato", "swiggy", "google"]
     list_select_related = ["brand"]
+
+    def _set_ownership(self, request, queryset, value, label):
+        n = queryset.update(ownership=value, updated_at=timezone.now())
+        self.message_user(request, f"{n} stores marked {label}.", messages.SUCCESS)
+
+    @admin.action(description="Mark as company owned (COCO)")
+    def mark_coco(self, request, queryset):
+        self._set_ownership(request, queryset, BrandOutlet.COCO, "company owned")
+
+    @admin.action(description="Mark as franchise owned (FOCO)")
+    def mark_foco(self, request, queryset):
+        self._set_ownership(request, queryset, BrandOutlet.FOCO, "franchise owned")
+
+    @admin.action(description="Clear ownership")
+    def clear_ownership(self, request, queryset):
+        self._set_ownership(request, queryset, "", "not set")

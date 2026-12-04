@@ -25,7 +25,7 @@ def _brand_json(b: Brand) -> dict:
 
 def _outlet_json(o: BrandOutlet) -> dict:
     return {"id": o.id, "outlet_name": o.outlet_name, "area": o.area, "city": o.city, "address": o.address,
-            "is_active": o.is_active, **o.platform_ids(),
+            "is_active": o.is_active, "ownership": o.ownership, **o.platform_ids(),
             "labels": {code: str(getattr(o, f)) for code, f in BrandOutlet.PLATFORM_FIELDS.items() if getattr(o, f)}}
 
 

@@ -1,26 +1,53 @@
 """Bulk CSV upload of a brand's stores and their Zomato / Swiggy / Google ids.
 
 Columns (header row required, any order, case-insensitive):
-    store_name, area, city, zomato_res_id, swiggy_id, google_location_id
+    store_name, area, city, ownership, zomato_res_id, swiggy_id, google_location_id
 
 A row whose store_name matches an existing store of the brand updates it; otherwise a new
 store is created. Every row is checked first (preview); saving is all-or-nothing and only
 happens when no row has an error.
+
+ownership is coco or foco ("not set" clears it; blank leaves it as it is). A file with only
+zomato_res_id / swiggy_id and ownership just marks the stores holding those ids, in any of
+the client's brands, and touches nothing else.
 """
 
 import csv
 import io
+
+from django.db import transaction
+from django.utils import timezone
 
 from .catalog import CATALOGS
 from .mapping import MappingConflict, MappingError, save_brand_outlets
 from .models import Brand, BrandOutlet
 
 COLUMNS = {"store_name": "outlet_name", "area": "area", "city": "city",
-           "zomato_res_id": "zomato", "swiggy_id": "swiggy", "google_location_id": "google"}
+           "ownership": "ownership", "zomato_res_id": "zomato", "swiggy_id": "swiggy", "google_location_id": "google"}
 ALIASES = {"outlet_name": "store_name", "store": "store_name", "outlet": "store_name", "zomato": "zomato_res_id",
            "zomato_id": "zomato_res_id", "res_id": "zomato_res_id", "swiggy": "swiggy_id", "google": "google_location_id",
            "google_id": "google_location_id", "location_id": "google_location_id"}
 MAX_ROWS = 2000
+REFERENCE = "reference_name"  # only there so a person can tell the rows apart
+OWNERSHIP = {"coco": "coco", "company_owned": "coco", "company": "coco", "foco": "foco", "franchise_owned": "foco",
+             "franchise": "foco", "not_set": "", "none": ""}
+
+
+def ownership_only(rows: list[dict]) -> bool:
+    keys = set().union(*rows) - {"line"} if rows else set()
+    return "ownership" in keys and keys <= {"ownership", "zomato", "swiggy"}
+
+
+def _read_ownership(row: dict, errors: list[str]) -> None:
+    """Turn the cell into the stored value; a blank cell is dropped, so the store keeps what it has."""
+    raw = row.pop("ownership", "")
+    if not raw:
+        return
+    key = raw.strip().lower().replace(" ", "_")
+    if key in OWNERSHIP:
+        row["ownership"] = OWNERSHIP[key]
+    else:
+        errors.append(f"ownership '{raw}' must be coco, foco or not set")
 
 
 def _header(name: str) -> str:
@@ -35,9 +62,10 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
     if not rows:
         return [], ["The file is empty"]
     header = [_header(h) for h in rows[0]]
-    if "store_name" not in header:
-        return [], ["Header row must include store_name (columns: " + ", ".join(COLUMNS) + ")"]
-    unknown = [h for h in header if h and h not in COLUMNS]
+    if "store_name" not in header and not ("ownership" in header and {"zomato_res_id", "swiggy_id"} & set(header)):
+        return [], ["Header row must include store_name, or ownership with zomato_res_id / swiggy_id (columns: "
+                    + ", ".join(COLUMNS) + ")"]
+    unknown = [h for h in header if h and h not in COLUMNS and h != REFERENCE]
     if len(rows) - 1 > MAX_ROWS:
         return [], [f"At most {MAX_ROWS} rows per upload"]
     parsed = []
@@ -54,6 +82,7 @@ def check(brand: Brand, rows: list[dict], assign_unowned: bool = False) -> list[
     seen_names: dict[str, int] = {}
     for row in rows:
         errors = []
+        _read_ownership(row, errors)
         name = row.get("outlet_name", "")
         store = existing.get(name.lower()) if name else None
         row["action"] = "update" if store else "create"
@@ -88,17 +117,59 @@ def check(brand: Brand, rows: list[dict], assign_unowned: bool = False) -> list[
     return rows
 
 
+def check_ownership(brand: Brand, rows: list[dict]) -> list[dict]:
+    """Find each row's store by its ids across the client's brands. No writes."""
+    stores = list(BrandOutlet.objects.filter(brand__client_id=brand.client_id).select_related("brand"))
+    by_id = {(code, getattr(s, f"{code}_id")): s for s in stores for code in ("zomato", "swiggy") if getattr(s, f"{code}_id")}
+    seen: dict[int, int] = {}
+    for row in rows:
+        errors: list[str] = []
+        _read_ownership(row, errors)
+        found = {}
+        ids = [(code, row[code]) for code in ("zomato", "swiggy") if row.get(code)]
+        for code, ext in ids:
+            store = by_id.get((code, ext))
+            if store:
+                found[store.pk] = store
+            else:
+                errors.append(f"{code} {ext} is not mapped to any of {brand.client}'s stores")
+        if not ids:
+            errors.append("give a zomato_res_id or a swiggy_id")
+        if len(found) > 1:
+            errors.append("the two ids belong to different stores")
+        store = next(iter(found.values())) if len(found) == 1 else None
+        if store and store.pk in seen:
+            errors.append(f"same store as line {seen[store.pk]}")
+        elif store:
+            seen[store.pk] = row["line"]
+        row["id"] = store.pk if store else None
+        row["outlet_name"] = f"{store.brand.name} · {store.outlet_name}" if store else ""
+        row["city"] = store.city if store else ""
+        row["action"] = "update" if store and "ownership" in row and row["ownership"] != store.ownership else "unchanged"
+        row["errors"] = errors
+    return rows
+
+
 def import_csv(brand: Brand, text: str, commit: bool, assign_unowned: bool = False) -> dict:
     rows, file_errors = parse(text)
-    rows = check(brand, rows, assign_unowned) if rows else []
+    only = ownership_only(rows)
+    if rows:
+        rows = check_ownership(brand, rows) if only else check(brand, rows, assign_unowned)
     bad = [r for r in rows if r["errors"]]
-    result = {"rows": rows, "file_errors": file_errors, "committed": False,
+    result = {"rows": rows, "file_errors": file_errors, "committed": False, "ownership_only": only,
               "summary": {"rows": len(rows), "create": sum(r["action"] == "create" for r in rows),
                           "update": sum(r["action"] == "update" for r in rows), "errors": len(bad)}}
     blocking = [e for e in file_errors if not e.startswith("Ignored")]
     if not commit or bad or blocking or not rows:
         return result
-    payload = [{"id": r["id"], **{k: r[k] for k in ("outlet_name", "area", "city", "zomato", "swiggy", "google") if k in r}}
+    if only:
+        with transaction.atomic():
+            for value in {r["ownership"] for r in rows if r["action"] == "update"}:
+                BrandOutlet.objects.filter(pk__in=[r["id"] for r in rows if r["action"] == "update" and r["ownership"] == value]) \
+                    .update(ownership=value, updated_at=timezone.now())
+        result["committed"] = True
+        return result
+    payload = [{"id": r["id"], **{k: r[k] for k in ("outlet_name", "area", "city", "ownership", "zomato", "swiggy", "google") if k in r}}
                for r in rows]
     try:
         save_brand_outlets(brand, payload, [], move_conflicts=False, assign_unowned=assign_unowned)

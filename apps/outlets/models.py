@@ -198,6 +198,9 @@ class BrandOutlet(TimeStamped):
     google = models.OneToOneField(GoogleLocation, on_delete=models.SET_NULL, null=True, blank=True,
                                   related_name="brand_outlet", db_column="google_location_id", verbose_name="Google location")
     is_active = models.BooleanField(default=True)
+    COCO, FOCO = "coco", "foco"
+    OWNERSHIP_CHOICES = [(COCO, "Company owned (COCO)"), (FOCO, "Franchise owned (FOCO)")]
+    ownership = models.CharField(max_length=4, choices=OWNERSHIP_CHOICES, blank=True, default="", db_default="")
 
     # platform code -> field name; the single place that knows which platforms map per outlet
     PLATFORM_FIELDS = {"zomato": "zomato", "swiggy": "swiggy", "google": "google"}

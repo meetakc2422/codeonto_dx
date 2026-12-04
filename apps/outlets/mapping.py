@@ -25,7 +25,7 @@ def _clean(v) -> str:
 @transaction.atomic
 def save_brand_outlets(brand: Brand, outlets: list[dict], delete_ids: list[int], move_conflicts: bool,
                        assign_unowned: bool = False) -> dict:
-    """outlets: [{id?, outlet_name, area, city, address, zomato, swiggy, google}] where the platform
+    """outlets: [{id?, outlet_name, area, city, address, ownership, zomato, swiggy, google}] where the platform
     values are catalog ids ('' = unmapped; key absent = leave as is).
 
     Raises MappingError for invalid input and MappingConflict (nothing saved) when an id
@@ -37,6 +37,8 @@ def save_brand_outlets(brand: Brand, outlets: list[dict], delete_ids: list[int],
     for o in outlets:
         if not _clean(o.get("outlet_name")):
             raise MappingError("Every outlet needs a name")
+        if _clean(o.get("ownership")) not in ("", *dict(BrandOutlet.OWNERSHIP_CHOICES)):
+            raise MappingError(f"Ownership of '{o['outlet_name']}' must be coco, foco or blank")
         for code in platforms:
             ext = _clean(o.get(code))
             if ext and (code, ext) in seen:
@@ -52,7 +54,7 @@ def save_brand_outlets(brand: Brand, outlets: list[dict], delete_ids: list[int],
                 raise MappingError(f"Outlet {o['id']} does not belong to {brand}")
         else:
             bo = BrandOutlet(brand=brand)
-        for f in ("outlet_name", "area", "city", "address"):
+        for f in ("outlet_name", "area", "city", "address", "ownership"):
             if f in o:
                 setattr(bo, f, _clean(o[f]))
         bo.save()

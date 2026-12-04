@@ -259,6 +259,7 @@ small.warn { color: #b26a00; }
 .table-wrap { overflow: auto; max-height: 65vh; border: 1px solid var(--border); border-radius: 10px; }
 .setup-table th { position: sticky; top: 0; background: #faf6f2; z-index: 1; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: 12px; }
 .setup-table td { padding: 6px; }
+.setup-table select { height: 34px; border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; background: #fff; color: var(--text); }
 .setup-table input { width: 100%; min-width: 120px; height: 34px; border: 1px solid transparent; border-radius: 8px; padding: 0 8px; background: transparent; }
 .setup-table input:hover { border-color: var(--border); background: #fff; }
 .setup-table input.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; min-width: 150px; }
@@ -429,7 +430,8 @@ a.btn { text-decoration: none; }
 .outlet-filter-pop { position: absolute; left: 0; top: calc(100% + 8px); z-index: 30; width: 340px; max-width: calc(100vw - 32px); display: grid; gap: 8px; padding: 10px; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgba(11, 18, 41, .18); }
 .outlet-filter-pop[hidden] { display: none; }
 .outlet-filter-pop { grid-template-columns: minmax(0, 1fr); }  /* long city / subzone names must not widen the popup */
-.outlet-filter-geo { display: flex; gap: 8px; min-width: 0; }
+.outlet-filter-geo { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+#locationOwn { flex-basis: 100%; }
 .outlet-filter-geo[hidden], .outlet-filter-geo select[hidden] { display: none; }
 .outlet-filter-geo select { flex: 1; min-width: 0; height: 36px; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; background: #fff; color: var(--text); font-size: 13px; }
 .outlet-filter-pop input { height: 38px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; background: #fff; color: var(--text); }
