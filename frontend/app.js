@@ -3806,7 +3806,7 @@ const PICK_PLATFORMS = [
 ];
 const setup = { rows: [], deleted: [], filter: "", dirty: false, bulkPlatform: "zomato", bulkSelected: new Map(), pairs: [] };
 
-// Staff: load a brand's past reviews, business reports and payouts. The site queues it; the Windows collector runs it in the background.
+// Staff: load a brand's past reviews, business reports, payouts and orders. The site queues it; the Windows collector runs it in the background.
 function setupBackfill(brandId, brandName) {
   const box = $("#bfStatus"), btn = $("#bfRun"), pick = $("#bfDays");
   if (!box || !btn) return;
@@ -3837,7 +3837,7 @@ function setupBackfill(brandId, brandName) {
   };
   btn.addEventListener("click", async () => {
     const days = Number(pick.value), n = setup.rows.filter((r) => r.zomato_res_id || r.swiggy_id || r.zomato || r.swiggy).length || setup.rows.length;
-    if (!confirm(`Load the last ${period(days)} of reviews, business reports and payouts for ${brandName} (${n} outlet${n === 1 ? "" : "s"})?\n\nIt runs in the background on the collector and can take a while for a big brand. Anything already loaded is kept.`)) return;
+    if (!confirm(`Load the last ${period(days)} of reviews, business reports, payouts and order history for ${brandName} (${n} outlet${n === 1 ? "" : "s"})?\n\nIt runs in the background on the collector and can take a while for a big brand. Anything already loaded is kept.`)) return;
     btn.disabled = true;
     try {
       paint((await apiJSON(`/brands/${brandId}/backfill`, "POST", { days })).backfill);

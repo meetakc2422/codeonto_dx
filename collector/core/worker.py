@@ -1,6 +1,6 @@
 """Login refresh worker: does what staff ask for on the site's Sessions page: log an account in again, or sync the outlets
 that account can see (adds new ones to the catalog; it never deactivates any). It also runs "Sync past data" for a brand
-(Brands & Outlets page): run_backfill.py for that brand's outlets, reviews + business reports + payouts, one backfill at a
+(Brands & Outlets page): run_backfill.py for that brand's outlets, reviews + business reports + payouts + order history, one backfill at a
 time across all workers, in the background so a login request is never kept waiting behind it.
 
     python run.py worker              # keep running, check for requests every 30 seconds
@@ -28,7 +28,7 @@ from . import db
 from .common import log
 
 BACKFILL_LOCK = 770125  # one backfill at a time across every worker: Zomato and Swiggy throttle bulk reading
-BACKFILL_JOBS = "business,payouts,reviews"  # what a brand's "Sync past data" loads: history-capable jobs only
+BACKFILL_JOBS = "business,payouts,reviews,orders"  # what a brand's "Sync past data" loads: history-capable jobs only
 BACKFILL_STALE_MINUTES = 45  # same as BackfillRequest.STALE_RUNNING_MINUTES on the site
 HERE = Path(__file__).resolve().parent.parent
 POLL_SECONDS = 30
@@ -132,7 +132,7 @@ def release_own() -> int:
         return cur.rowcount
 
 
-# ---------- backfill: load a brand's past reviews, business reports and payouts (queued on the site's Brands & Outlets page) ----------
+# ---------- backfill: load a brand's past reviews, business reports, payouts and orders (queued on the site's Brands & Outlets page) ----------
 
 def claim_backfill() -> dict | None:
     """Take the oldest queued backfill, but only when none is running anywhere (an advisory lock keeps two workers from both deciding that)."""

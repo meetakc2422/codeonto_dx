@@ -151,7 +151,7 @@ class InstagramPost(models.Model):
 
 
 class BackfillRequest(models.Model):
-    """A staff request to load a brand's past reviews, business reports and payouts (for example right after a new client's outlets are mapped).
+    """A staff request to load a brand's past reviews, business reports, payouts and orders (for example right after a new client's outlets are mapped).
     The site only queues it; a collector worker claims it and runs run_backfill.py for the brand's outlets, one backfill at a time across all
     workers, and writes its progress back here. Re-running is safe: every figure is saved per outlet and day."""
 
@@ -159,7 +159,7 @@ class BackfillRequest(models.Model):
     STATUSES = [(QUEUED, "Queued"), (RUNNING, "Running"), (DONE, "Done"), (FAILED, "Failed")]
     ACTIVE = (QUEUED, RUNNING)
     DAYS = (30, 90, 180)
-    JOBS = "business,payouts,reviews"
+    JOBS = "business,payouts,reviews,orders"
     STALE_RUNNING_MINUTES = 45  # the worker reports in about every minute while it runs
     STALE_QUEUED_HOURS = 6
 

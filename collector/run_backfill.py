@@ -37,8 +37,8 @@ LOG = LOGS / "backfill.log"
 
 # jobs with history, per platform. Zomato reviews only goes by pages (newest first), so it gets more pages instead.
 JOBS = {
-    "zomato": ["business", "item_sales", "complaints", "payouts", "reviews"],
-    "swiggy": ["business", "complaints", "payouts", "reviews"],
+    "zomato": ["business", "item_sales", "complaints", "payouts", "reviews", "orders"],  # orders last: the slowest, so the rest lands first
+    "swiggy": ["business", "complaints", "payouts", "reviews", "orders"],
 }
 NO_DATES = {("zomato", "reviews")}
 RATE_LIMIT = re.compile(r"\b429\b|rate.?limit|too many requests|throttl|refus|akamai|access denied", re.I)

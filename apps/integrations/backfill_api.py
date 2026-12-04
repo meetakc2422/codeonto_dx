@@ -1,4 +1,4 @@
-"""Staff: load a brand's past reviews, business reports and payouts. The site only queues the request; a collector worker runs it
+"""Staff: load a brand's past reviews, business reports, payouts and orders. The site only queues the request; a collector worker runs it
 (collector/core/worker.py -> run_backfill.py), one backfill at a time, and reports progress back."""
 
 from django.db import IntegrityError, transaction
