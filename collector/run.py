@@ -1,6 +1,6 @@
 """Codeonto collector: every job that talks to an external platform.
 
-    python run.py zomato session --account main
+    python run.py zomato session --account codeonto
     python run.py swiggy session --account mn --account ggn
     python run.py swiggy outlets --account mn --account ggn   # accessible outlets -> swiggy_outlets
     python run.py all session                      # every account in ACCOUNTS

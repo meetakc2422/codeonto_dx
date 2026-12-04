@@ -12,7 +12,7 @@ from openpyxl.worksheet.properties import PageSetupProperties
 
 from .swiggy import _count
 
-NAVY, BLUE, GREEN, RED, AMBER, GREY = "0B1229", "408FCA", "D7F2E3", "FBDADB", "FDF3E1", "F4F6FA"
+NAVY, BLUE, GREEN, RED, AMBER, GREY = "0B1229", "D9480F", "D7F2E3", "FBDADB", "FDF3E1", "F4F6FA"
 THIN = Side(style="thin", color="E6EAF0")
 
 # (label, how to read it from (restaurant, insights), better: "high" / "low" / None for no colouring, number format)
