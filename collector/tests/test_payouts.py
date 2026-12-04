@@ -259,6 +259,14 @@ class Checks(unittest.TestCase):
         reconcile(self.statement(order_count=2), [order(), c])
         self.assertEqual(c["issues"], ["order_payout_math"])
 
+    def test_timed_out_order_is_only_charged_its_penalty(self):
+        t = order(order_id="3", status="TIMEDOUT", net_order_value=D("710"), net_deductions=D("177.5"), net_additions=D(0), payout=D("-177.5"), commissionable_value=D(0), base_fee_pct=D(0), service_fee_pct=D(0), service_fee=D(0))
+        reconcile(self.statement(order_count=2), [order(), t])
+        self.assertEqual(t["issues"], [])
+        t["payout"] = D("-200")
+        reconcile(self.statement(order_count=2), [order(), t])
+        self.assertEqual(t["issues"], ["order_payout_math"])
+
     def test_carried_forward_total_line_is_not_counted(self):
         s = self.statement()
         s["breakdown"] = [*s["breakdown"], {"id": "estimated_net_payout_with_non_zero_md", "label": "Est.", "value": -404.28, "items": []}, {"id": "miscellaneous_deductions", "label": "Misc", "value": -10.0, "items": []}]

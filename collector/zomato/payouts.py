@@ -316,8 +316,8 @@ def reconcile(statement: dict, orders: list[dict]) -> dict:
     found = set()
     for o in orders:
         o["issues"] = []
-        # a cancelled order pays only its additions (the refund): its order value never reached the restaurant
-        value = Decimal(0) if o["status"].upper() in ("CANCELLED", "REJECTED") else o["net_order_value"]
+        # a cancelled or timed out order pays only its additions less deductions: its order value never reached the restaurant
+        value = Decimal(0) if o["status"].upper() in ("CANCELLED", "REJECTED", "TIMEDOUT") else o["net_order_value"]
         if abs(value - o["net_deductions"] + o["net_additions"] - o["payout"]) > ORDER_TOLERANCE:
             o["issues"].append("order_payout_math")
         if abs(o["commissionable_value"] * o["service_fee_pct"] / 100 - o["service_fee"]) > ORDER_TOLERANCE:
