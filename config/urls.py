@@ -29,6 +29,7 @@ from apps.payouts import ads as payout_ads
 from apps.payouts import api as payouts
 from apps.payouts import dining_api as payout_dining
 from apps.payouts import dining_cycles_api as payout_dining_cycles
+from apps.payouts import share as payout_share
 from apps.billing import api as billing
 from apps.listings import api as listings
 from apps.alerts import api as alerts
@@ -136,6 +137,7 @@ api = [
     path("brands/<int:brand_id>/payouts/combined", payouts.payout_combined),
     path("brands/<int:brand_id>/payouts/combined/xlsx", payouts.payout_combined_xlsx),
     path("brands/<int:brand_id>/payouts/export", payouts.payout_export),
+    path("brands/<int:brand_id>/payouts/share", payout_share.payout_share),
     path("brands/<int:brand_id>/payouts/statements", payouts.payout_statements),
     path("brands/<int:brand_id>/payouts/book", payouts.payout_book),
     path("brands/<int:brand_id>/payouts/analytics", payouts.payout_analytics),

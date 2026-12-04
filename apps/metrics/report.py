@@ -529,6 +529,15 @@ def brand_report_share(request, brand_id):
     """Build the same PDF as /report/pdf, keep it under a long random address and return that address, so the report can be sent
     as a link (a browser on a computer cannot attach a file to WhatsApp). The link is short (`/r/<code>`), needs no login and stops
     working after SHARE_DAYS. The readable file name (?name=) is kept beside the file and used when the PDF is opened or saved."""
+    try:
+        pdf, start, end = _pdf_bytes(request, brand_id)
+    except ValueError:
+        return Response({"detail": "Dates must look like 2026-11-20"}, status=400)
+    return Response(keep_shared_pdf(pdf, request.query_params.get("name") or f"report_{start}_to_{end}.pdf"))
+
+
+def keep_shared_pdf(pdf: bytes, name: str) -> dict:
+    """Keep a PDF under a long random address for SHARE_DAYS and return what the page needs to send it."""
     import os
     import secrets
     import time
@@ -536,10 +545,6 @@ def brand_report_share(request, brand_id):
 
     from django.conf import settings
 
-    try:
-        pdf, start, end = _pdf_bytes(request, brand_id)
-    except ValueError:
-        return Response({"detail": "Dates must look like 2026-11-20"}, status=400)
     root = Path(settings.SHARED_REPORTS_DIR)
     root.mkdir(parents=True, exist_ok=True)
     cutoff = time.time() - SHARE_DAYS * 86400
@@ -552,8 +557,8 @@ def brand_report_share(request, brand_id):
             pass
     token = secrets.token_urlsafe(16)  # 22 characters, 128 bits: short and still not guessable
     (root / f"{token}.pdf").write_bytes(pdf)
-    (root / f"{token}.name").write_text(_pdf_name(request.query_params.get("name") or f"report_{start}_to_{end}.pdf"), encoding="utf-8")
-    return Response({"path": f"/r/{token}", "expires_days": SHARE_DAYS})
+    (root / f"{token}.name").write_text(_pdf_name(name), encoding="utf-8")
+    return {"path": f"/r/{token}", "expires_days": SHARE_DAYS}
 
 
 def shared_report(request, token, name=None):

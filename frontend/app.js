@@ -2698,7 +2698,7 @@ async function renderReconciliation(page) {
         <label class="payout-date">To <input id="payoutTo" type="date" value="${range().end}" max="${isoDate(new Date())}"></label>
         <input id="payoutSearch" type="search" placeholder="Search outlet or UTR…" value="${esc(payoutFilters.q)}">
         <div class="segmented" id="payoutView">${[["list", "List"], ["statements", "Statement view"], ["analytics", "Analytics"]].map(([v, l]) => `<button data-view="${v}" class="${payoutFilters.view === v ? "active" : ""}">${l}</button>`).join("")}</div>
-        ${payoutFilters.view === "statements" ? '<button class="btn blue" id="exportBook">Export Book</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a>`}
+        ${payoutFilters.view === "statements" ? '<button class="btn blue" id="exportBook">Export Book</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>`}
         <div class="segmented" id="payoutStatus">${[["", "All"], ["issues", "To check"], ["paid", "Paid"], ["to_be_paid", "To be paid"]]
           .map(([v, l]) => `<button data-v="${v}" class="${payoutFilters.status === v ? "active" : ""}">${l}</button>`).join("")}</div>
       </div>
@@ -2748,6 +2748,9 @@ async function renderReconciliation(page) {
   page.querySelectorAll("[data-aplat]").forEach((b) => b.addEventListener("click", () => { payoutFilters.aPlatform = b.dataset.aplat; payoutFilters.aLayout = ""; analyticsOpen.clear(); renderReconciliation(page); }));
   page.querySelectorAll("[data-asec]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.asec; analyticsOpen.has(k) ? analyticsOpen.delete(k) : analyticsOpen.add(k); renderReconciliation(page); }));
   $("#aDetail")?.addEventListener("click", () => { payoutFilters.detail = !payoutFilters.detail; analyticsOpen.clear(); renderReconciliation(page); });
+  $("#payoutShare")?.addEventListener("click", () => sharePayouts(payoutFilters.view === "analytics"
+    ? { ...listParams, view: "analytics", aplatform: analytics?.platform, alayout: analytics?.layout, basis: payoutFilters.basis, detail: payoutFilters.detail ? 1 : "" }
+    : listParams));
   $("#exportBook")?.addEventListener("click", () => {
     const url = new URL(`${API}/brands/${state.brandId}/payouts/book`, location.origin);
     Object.entries(listParams).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
@@ -2762,6 +2765,38 @@ async function renderReconciliation(page) {
   }));
   $("#payoutFilterClear")?.addEventListener("click", () => { clearPayoutFilters(); renderReconciliation(page); });
   page.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => togglePayoutDetail(b.closest("tr"), Number(b.dataset.open))));
+}
+
+// The listed payouts as a PDF behind a 7-day link. The send buttons are real links shown once the PDF is ready, so no browser blocks them as pop-ups.
+async function sharePayouts(params) {
+  document.querySelector(".link-modal")?.remove();
+  const m = document.createElement("div");
+  m.className = "link-modal";
+  m.innerHTML = `<div class="card link-box" style="width:min(520px,100%)"><div class="card-head"><h3>Share these payouts</h3><button class="btn light" data-close>Close</button></div><div id="shareBody"><p class="muted">Making the PDF…</p></div></div>`;
+  document.body.appendChild(m);
+  m.addEventListener("click", (e) => { if (e.target === m || e.target.closest("[data-close]")) m.remove(); });
+  const body = m.querySelector("#shareBody");
+  try {
+    const url = new URL(`${API}/brands/${state.brandId}/payouts/share`, location.origin);
+    Object.entries(params).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
+    const res = await apiFetch(url, { method: "POST" });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw userError(d.detail || "The PDF couldn't be made right now. Please try again in a moment.");
+    const link = location.origin + d.path, msg = `${d.title}\n${link}`;
+    const file = new File([await (await fetch(d.path)).blob()], d.name, { type: "application/pdf" });
+    const canAttach = navigator.canShare?.({ files: [file] });
+    body.innerHTML = `<p style="margin-top:0"><b>${esc(d.title)}</b><br><span class="muted">${plural(d.payouts, "payout")} · no UTR numbers or checks included</span></p>
+      <div class="btn-row" style="flex-wrap:wrap">
+        <a class="btn blue" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">${EX_ICON.wa} WhatsApp</a>
+        <a class="btn light" href="mailto:?subject=${encodeURIComponent(d.title)}&body=${encodeURIComponent(msg)}">${EX_ICON.mail} Email</a>
+        <button type="button" class="btn light" id="shareCopy">Copy link</button>
+        <a class="btn light" target="_blank" rel="noopener" href="${esc(d.path)}">Open PDF</a>
+        ${canAttach ? `<button type="button" class="btn light" id="shareFile">${EX_ICON.more} Send the file</button>` : ""}
+      </div>
+      <p class="muted" style="margin-bottom:0">The link works for ${d.expires_days} days and needs no login, so anyone it is forwarded to can open it.</p>`;
+    body.querySelector("#shareCopy").addEventListener("click", () => navigator.clipboard.writeText(link).then(() => toast("Link copied"), () => toast("Couldn't copy: use Open PDF and copy the address")));
+    body.querySelector("#shareFile")?.addEventListener("click", () => navigator.share({ files: [file], title: d.title, text: d.title }).catch((err) => { if (err.name !== "AbortError") toast("Couldn't open the share sheet"); }));
+  } catch (err) { body.innerHTML = `<p class="login-error">${esc(userMessage(err))}</p>`; }
 }
 
 // each statement line as a share of the net order value, like Zomato's own payout analytics (deductions shown as positive shares)
