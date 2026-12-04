@@ -119,8 +119,12 @@ def _settled_on(text):
         return None
 
 
+class ImpossibleValue(Exception):
+    """A figure in one annexure that cannot be true: that payout's orders are left unchecked rather than saved wrong."""
+
+
 def parse_annexure(content: bytes) -> list[dict]:
-    """The 'Order Level' sheet. Raises ReportFormatChanged rather than guess."""
+    """The 'Order Level' sheet. Raises ReportFormatChanged rather than guess, and ImpossibleValue for a fee percentage over 100."""
     from openpyxl import load_workbook
 
     book = load_workbook(io.BytesIO(content), data_only=True, read_only=True)
@@ -146,6 +150,8 @@ def parse_annexure(content: bytes) -> list[dict]:
         o = {f: (r[where[f]] if where[f] is not None else None) for f in TEXT_COLUMNS}
         o |= {f: (_number(r[where[f]]) if where[f] is not None else Decimal(0)) for f in NUMBER_COLUMNS}
         pct = money(o["service_fee_pct"]) or Decimal(0)
+        if abs(pct) > 100:
+            raise ImpossibleValue(f"order {order_id}: service fees % reads {str(o['service_fee_pct'])[:40]!r} (commission {o['service_fee']} charged on {o['commissionable_value']})")
         settled = _settled_on(o["settlement_date"])
         fees, other, taxes = o["fees_total"], o["other_deductions"], o["government_charges"]
         o |= {"order_id": order_id, "order_date": _order_time(o["order_date"]), "settlement_date": settled, "service_fee_pct": pct, "base_fee_pct": pct,
@@ -289,6 +295,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     stop, lock, tally = threading.Event(), threading.Lock(), Counter()
 
     again = []  # stores that failed on something unexpected: one more go at the end
+    suspect = []  # payouts whose annexure had an impossible figure
     odd = []  # annexures that were not in the expected layout: reported once at the end, with the store and dates
 
     def work(s, last=False):
@@ -322,6 +329,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                                     odd.append(f"store {res_id}, payout {cycle['start_date']} to {cycle['end_date']}: {e}")
                                 log.warning("swiggy payouts: store %s, payout %s to %s: annexure not in the expected layout (%s); its orders are skipped for now", res_id, cycle["start_date"], cycle["end_date"], e)
                                 orders = None
+                            except ImpossibleValue as e:
+                                with lock:
+                                    suspect.append(f"store {res_id}, payout {cycle['start_date']} to {cycle['end_date']}: {e}")
+                                log.warning("swiggy payouts: store %s, payout %s to %s: %s; its statement is saved, its orders are skipped", res_id, cycle["start_date"], cycle["end_date"], e)
                     else:
                         tally["deferred"] += 1
                 result = reconcile(statement, orders) if orders is not None else None
@@ -363,6 +374,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         time.sleep(retry.ROUND_WAIT)
         for s in again:
             work(s, last=True)
+    if suspect:  # a warning, not a failure: asking again returns the same figure, and everything else was saved
+        log.warning("swiggy payouts: %s payout(s) had an impossible fee percentage; their statements are saved, their orders are not checked:\n  %s", len(suspect), "\n  ".join(suspect[:12]))
+        alerts.incident("Swiggy payout has an impossible fee percentage", f"{len(suspect)} payout(s):\n" + "\n".join(suspect[:8]),
+                        "Open one of these payouts' annexure in the Swiggy partner dashboard and check its 'Service fees %' column.")
     if odd:
         log.error("swiggy payouts: %s annexure(s) were not in the expected layout; their statements are saved, their orders are not checked yet:\n  %s", len(odd), "\n  ".join(odd[:12]))
         alerts.incident("Swiggy payout annexure changed", f"{len(odd)} annexure(s) were not in the expected layout:\n" + "\n".join(odd[:8]) + (f"\n…and {len(odd) - 8} more" if len(odd) > 8 else ""),

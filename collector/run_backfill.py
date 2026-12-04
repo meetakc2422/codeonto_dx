@@ -132,7 +132,11 @@ def do_task(task: dict, args, done: set[str]) -> str:
             say(f"⏳ {what}: rate limited; waiting {args.rate_wait}s, then trying again")
             time.sleep(args.rate_wait)
             continue
-        say(f"❌ {what}: exit {code}. Last: {(errors or out.strip().splitlines()[-1:] or [''])[-1][-300:]}")
+        last = (errors or out.strip().splitlines()[-1:] or [''])[-1]
+        if "Traceback" in last:  # the header says nothing: show the exception that ends the traceback, and the file it came from
+            tail = [ln.strip() for ln in out.splitlines() if ln.strip()]
+            last = f"{tail[-1]}" + (f" ({next((ln for ln in reversed(tail) if ln.startswith('File ')), '')[:120]})" if tail else "")
+        say(f"❌ {what}: exit {code}. Last: {last[-300:]}")
         return "failed"
     say(f"❌ {what}: still rate limited after {args.max_retries} waits; run again later (finished chunks are kept)")
     return "failed"

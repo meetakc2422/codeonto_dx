@@ -17,7 +17,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from openpyxl import Workbook  # noqa: E402
 
-from swiggy.payouts import ReportFormatChanged, parse_annexure, parse_cycle, parse_details, reconcile  # noqa: E402
+from swiggy.payouts import ImpossibleValue, ReportFormatChanged, parse_annexure, parse_cycle, parse_details, reconcile  # noqa: E402
 
 HEADERS = ["Order ID", "Parent Order ID", "Order Date", "Order Settlement Date", "Order Status", "Order Category", "Order Payment Type", "Coupon type applied by customer",
            "Item Total", "Packaging Charges", "Restaurant Discount Share [3a+3b]", "GST Collected", "Total Customer Paid [4+5]", "Commission charged on", "Service Fees %",
@@ -67,6 +67,13 @@ class SwiggyPayouts(unittest.TestCase):
             parse_annexure(annexure(sheet="Orders"))
         with self.assertRaises(ReportFormatChanged):
             parse_annexure(annexure(headers=["Order ID", "Commission"], rows=()))
+
+    def test_an_impossible_fee_percentage_is_refused(self):
+        column = next(i for i, h in enumerate(HEADERS) if str(h).strip().lower().startswith("service fees %"))
+        bad = list(ROW)
+        bad[column] = 1500
+        with self.assertRaisesRegex(ImpossibleValue, "reads '1500'"):
+            parse_annexure(annexure(rows=(ROW, [*bad])))
 
     def test_sums(self):
         r = reconcile(parse_details(DETAIL), parse_annexure(annexure()))
