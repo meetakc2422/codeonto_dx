@@ -23,7 +23,7 @@ MAX_TRIES = 3
 KIND_FIELD = {"offline": "offline_alerts", "online": "online_alerts", "oos": "stock_out_alerts", "oos_back": "stock_out_alerts",
               "review": "review_alerts", "payout": "payout_alerts", "ads": "ad_alerts"}
 LABEL = {"offline": "Outlet offline", "online": "Back online", "oos": "Items out of stock", "oos_back": "Items back in stock",
-         "review": "New low-star review", "payout": "Payout problem", "ads": "Ad spend spike"}
+         "review": "New low-star review", "payout": "Payout problem", "ads": "Ad spend alert"}
 PLATFORM = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 OUTLET_SQL = """SELECT bo.id, bo.area, bo.outlet_name, bo.city, b.name AS brand, b.client_id FROM brand_outlets bo JOIN brands b ON b.id = bo.brand_id"""
 
@@ -85,6 +85,7 @@ def _events(cur, kinds, now: datetime) -> list[dict]:
         rows += _payout_events(cur, now)
     if "ads" in kinds:
         rows += _ad_events(cur, now)
+        rows += _budget_events(cur, now)
     return rows
 
 
@@ -141,6 +142,34 @@ def _ad_events(cur, now: datetime) -> list[dict]:
         if per_day >= times * max(usual, 1) and per_day - usual >= extra:
             out.append({"kind": "ads", "ref": f"ads:{c['id']}", "outlet_id": c["outlet_id"], "platform": c["platform"],
                         "text": lambda o, c=c, per_day=per_day, usual=usual: f"{_name(o)} · {PLATFORM.get(c['platform'])} ads ₹{per_day:,.0f}/day on {c['end_date']:%d %b}, usually ₹{usual:,.0f}/day"})
+    return out
+
+
+BUDGET_NEAR = 0.8
+
+
+def _budget_events(cur, now: datetime) -> list[dict]:
+    """A store's weekly ad budget (set on the Ads page) 80% or fully spent: actual spend only, never a forecast.
+    Each level is told once a week; "used" has its own ref, so it still goes out after the 80% warning."""
+    today = now.astimezone(IST).date()
+    monday = today - timedelta(days=today.weekday())
+    cur.execute("""SELECT b.outlet_id, b.platform, b.weekly_amount, sum(m.value) AS spent, max(m.metric_date) AS upto
+                   FROM ad_budgets b
+                   JOIN kpis k ON k.code = 'ad_spend'
+                   JOIN metric_daily m ON m.outlet_id = b.outlet_id AND m.platform = b.platform AND m.kpi_id = k.id
+                                      AND m.metric_date >= %s AND m.metric_date < %s
+                   GROUP BY b.outlet_id, b.platform, b.weekly_amount""", (monday, today))
+    out = []
+    for r in cur.fetchall():
+        spent, budget = float(r["spent"] or 0), float(r["weekly_amount"])
+        if spent < budget * BUDGET_NEAR:
+            continue
+        used = spent >= budget
+        what = "weekly budget used" if used else "80% of weekly budget used"
+        out.append({"kind": "ads", "ref": f"budget:{r['outlet_id']}:{r['platform']}:{monday}:{'used' if used else 'near'}",
+                    "outlet_id": r["outlet_id"], "platform": r["platform"], "no_push": True,  # push goes to logins who may not see budgets
+                    "text": lambda o, r=r, spent=spent, budget=budget, what=what:
+                        f"{_name(o)} · {PLATFORM.get(r['platform'], r['platform'])} ads: {what}, ₹{spent:,.0f} of ₹{budget:,.0f} as of {r['upto']:%d %b}"})
     return out
 
 
@@ -393,7 +422,7 @@ def send(kinds=tuple(KIND_FIELD), dry_run: bool = False) -> dict:
                     stats["failed" if err else "sent"] += 1
                     log.info("alerts %s to %s %s: %s%s", kind, r["channel"], r["address"], msg["subject"], f" FAILED {err}" if err else "")
             # the same events, to phones that opted in to push (best sellers only for stock-outs)
-            stats.update(push.deliver(cur, evs, outlets, now, _push_text, dry_run=dry_run))
+            stats.update(push.deliver(cur, [e for e in evs if not e.get("no_push")], outlets, now, _push_text, dry_run=dry_run))
     except Exception as e:  # an alert problem must never stop the job that called it
         log.exception("alerts: %s", e)
     return stats
