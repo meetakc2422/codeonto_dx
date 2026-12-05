@@ -1,4 +1,4 @@
-"""Weekly ad budgets: how much is used, and (for SocialSpork staff only) whether this week is on course to exceed one.
+"""Weekly ad budgets: how much is used, and (for Compass staff only) whether this week is on course to exceed one.
 It only warns: nothing is changed on any platform.
 
 "Budget used" and "80% used" are actual spend. The forecast is spend so far plus the last 7 days' average for each day left:
@@ -72,7 +72,7 @@ def facts_only(row: dict) -> dict:
 def _outlets(request, brand_id):
     brand = get_brand(request.user, brand_id)
     require_module(request.user, brand, "marketplace_ads")
-    require_manage(request.user)  # budgets are for SocialSpork staff and the client's admins only
+    require_manage(request.user)  # budgets are for Compass staff and the client's admins only
     return in_scope(BrandOutlet.objects.filter(brand=brand, is_active=True), request.user, "pk")
 
 
