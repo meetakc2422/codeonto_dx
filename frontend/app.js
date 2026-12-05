@@ -2471,6 +2471,57 @@ const AD_VERDICT = {
   works: ["Paying off", "good"], ok: ["Break-even", "warn"], costly: ["Costly", "bad"], no_lift: ["No clear lift", "warn"],
   unclear: ["Unclear", "muted"], always_on: ["Same spend daily", "muted"], too_little: ["Not enough data", "muted"], no_ads: ["No ads", "muted"],
 };
+// Weekly ad budgets: set an amount per outlet and platform, and see which are on course to exceed it. Warns only.
+const BUDGET_STATUS = { over: ["Budget used", "bad"], at_risk: ["At risk", "bad"], early: ["Too early to say", "warn"], on_track: ["On track", "good"], no_data: ["No recent data", "muted"] };
+async function renderAdBudgets(page) {
+  const card = document.createElement("div");
+  card.className = "card ad-budgets";
+  card.style.marginBottom = "20px";
+  page.prepend(card);
+  let d;
+  const load = async () => {
+    try { d = await api(`/brands/${state.brandId}/ads/budgets`, filterParams()); draw(); }
+    catch (e) { card.innerHTML = `<p class="muted">${esc(userMessage(e))}</p>`; }
+  };
+  const draw = () => {
+    if (!d.rows.length) { card.remove(); return; }
+    const hot = d.rows.filter((r) => r.status === "over" || r.status === "at_risk");
+    const editable = d.rows.some((r) => r.can_edit);
+    const set = d.rows.filter((r) => r.budget != null).length;
+    card.innerHTML = `
+      <div class="card-head"><h3>Weekly ad budgets</h3><small class="muted">${shortDate(d.week_start)} – ${shortDate(d.week_end)} · projection, not final figures</small></div>
+      ${hot.length ? `<div class="ad-insight bad" style="margin-bottom:12px"><b>${plural(hot.length, "budget")} over or on course to be exceeded this week</b><p>Ad figures arrive a day or two late, so check the platform before changing a campaign.</p></div>`
+        : set ? `<p class="muted">No budget is on course to be exceeded.</p>` : `<p class="muted">Set a weekly budget to be warned before it runs out.</p>`}
+      ${editable ? `<div class="btn-row" style="flex-wrap:wrap;margin-bottom:10px"><input type="number" min="1" id="budgetAll" placeholder="Same amount for all shown" style="width:220px">
+        <button type="button" class="btn light" id="budgetFill">Fill all shown</button><button type="button" class="btn blue" id="budgetSave">Save budgets</button></div>` : ""}
+      <div class="table-wrap" style="max-height:420px;overflow:auto"><table class="ov-table ad-table"><thead><tr><th>Outlet</th><th>Weekly budget (₹)</th><th class="num">Spent</th>
+        <th class="num">Projected week</th><th>Data up to</th><th>Status</th></tr></thead><tbody>
+      ${d.rows.map((r, i) => { const [label, tone] = BUDGET_STATUS[r.status] || ["No budget", "muted"];
+        return `<tr><td><b>${esc(r.outlet)}</b><br><span class="muted">${esc([r.city, r.platform === "swiggy" ? "Swiggy" : "Zomato"].filter(Boolean).join(" · "))}</span></td>
+          <td><input type="number" min="1" data-budget="${i}" value="${r.budget ?? ""}" style="width:110px" ${r.can_edit ? "" : "disabled"} aria-label="Weekly budget"></td>
+          <td class="num">${rupees(r.spent)}</td>
+          <td class="num">${r.projected == null ? "—" : rupees(r.projected)}</td>
+          <td>${r.data_up_to ? shortDate(r.data_up_to) : "—"}</td>
+          <td><span class="ad-pill ${tone}">${label}</span>${r.runs_out && r.status !== "over" ? `<br><span class="muted">may run out ${shortDate(r.runs_out)}</span>` : ""}</td></tr>`; }).join("")}
+      </tbody></table></div>`;
+    card.querySelector("#budgetFill")?.addEventListener("click", () => {
+      const v = card.querySelector("#budgetAll").value;
+      if (v) card.querySelectorAll("[data-budget]:not([disabled])").forEach((x) => { x.value = v; });
+    });
+    card.querySelector("#budgetSave")?.addEventListener("click", async (e) => {
+      const items = [...card.querySelectorAll("[data-budget]:not([disabled])")]
+        .map((x) => ({ r: d.rows[x.dataset.budget], amount: x.value.trim() }))
+        .filter(({ r, amount }) => (amount === "" ? r.budget != null : Number(amount) !== r.budget))
+        .map(({ r, amount }) => ({ outlet_id: r.outlet_id, platform: r.platform, amount }));
+      if (!items.length) { toast("Nothing has changed"); return; }
+      const b = e.currentTarget; b.disabled = true;
+      try { await apiJSON(`/brands/${state.brandId}/ads/budgets`, "POST", { items }); toast("Budgets saved"); await load(); }
+      catch (x) { toast(userMessage(x)); b.disabled = false; }
+    });
+  };
+  await load();
+}
+
 async function renderAds(page) {
   const d = await api(`/brands/${state.brandId}/ads/performance`, filterParams());
   const t = d.totals, p = d.previous;
@@ -2484,6 +2535,7 @@ async function renderAds(page) {
   const tile = (label, value, sub, delta = "") => `<div class="card kpi"><span class="kpi-label">${label}</span><div class="kpi-value">${value}</div><span class="muted">${sub}</span>${delta}</div>`;
   if (!t.ads && !t.discounts) {
     page.innerHTML = '<div class="card empty-state"><h3>No ad spend found in this period</h3><p>Ad spend comes from Zomato and Swiggy payout statements. Pick a longer date range, or check that payouts are being collected.</p></div>';
+    await renderAdBudgets(page);
     return;
   }
   page.innerHTML = `
@@ -2552,6 +2604,7 @@ async function renderAds(page) {
       },
     },
   });
+  await renderAdBudgets(page);
 }
 
 // Delivery | Dining switch on Reconciliation, for brands with a dining outlet. Each side is its own page render.

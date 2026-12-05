@@ -26,6 +26,7 @@ from apps.complaints import api as complaints
 from apps.insights import api as insights
 from apps.uptime import api as uptime, loss as uptime_loss
 from apps.payouts import ads as payout_ads
+from apps.payouts import ad_budget
 from apps.payouts import api as payouts
 from apps.payouts import dining_api as payout_dining
 from apps.payouts import dining_cycles_api as payout_dining_cycles
@@ -122,6 +123,7 @@ api = [
     path("clients/<int:client_id>/billing", billing.client_billing),
     path("clients/<int:client_id>/billing/requests", billing.request_plan),
     path("brands/<int:brand_id>/ads/performance", payout_ads.ads_performance),
+    path("brands/<int:brand_id>/ads/budgets", ad_budget.ad_budgets),
     path("brands/<int:brand_id>/dining", dining_api.brand_dining),
     path("brands/<int:brand_id>/dining/export", dining_api.brand_dining_export),
     path("brands/<int:brand_id>/dining/menu", dining_api.brand_dining_menu),

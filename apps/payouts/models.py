@@ -248,3 +248,17 @@ class DiningCycleAdjustment(models.Model):
     class Meta:
         db_table = "dining_cycle_adjustments"
 
+
+
+class AdBudget(models.Model):
+    """What a store means to spend on ads in a Monday-to-Sunday week, per platform. It stays until changed; no row, no alert."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="ad_budgets")
+    platform = models.ForeignKey("masters.Platform", on_delete=models.PROTECT, related_name="+", db_column="platform")
+    weekly_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    updated_by = models.ForeignKey("auth.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "ad_budgets"
+        constraints = [models.UniqueConstraint(fields=["outlet", "platform"], name="uniq_ad_budget")]
