@@ -127,7 +127,8 @@ class Zomato:
 
     @staticmethod
     def menu(spot, res_id):
-        return {**zomato.menu(spot, res_id), "info": {}}
+        got = zomato.menu(spot, res_id)
+        return {**got, "info": {"orders_12m": got.get("orders_12m", "")}}
 
     @staticmethod
     def profile(spot, res_id):

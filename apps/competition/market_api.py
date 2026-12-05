@@ -92,7 +92,7 @@ def our_res_id(outlet, m, find: bool = False) -> tuple[str | None, str]:
     return (hit[0], "found") if hit else (None, "")
 
 
-def _summary(r: MarketRestaurant, comp: MarketCompetitor | None = None, tracked: bool = False) -> dict:
+def _summary(r: MarketRestaurant, comp: MarketCompetitor | None = None, tracked: bool = False, staff: bool = False) -> dict:
     ins = _insights(r)
     info = r.info or {}
     return {"res_id": r.res_id, "name": r.name, "rating": r.rating, "votes": r.votes, "offers": r.offers,
@@ -101,6 +101,7 @@ def _summary(r: MarketRestaurant, comp: MarketCompetitor | None = None, tracked:
             "no_photo": len(ins.get("no_photo") or []), "no_desc": len(ins.get("no_desc") or []), "desc_pct": ins.get("desc_pct"),
             "cost_for_two": info.get("cost_for_two", ""), "cuisines": info.get("cuisines") or [],
             "menu_refreshed_at": r.menu_refreshed_at, "tracked": tracked,
+            "orders_12m": info.get("orders_12m", "") if staff else "",  # staff only
             "distance_km": comp.distance_km if comp and comp.distance_km is not None else info.get("distance_km"),
             "delivery_time": (comp.delivery_time if comp and comp.delivery_time else "") or info.get("delivery_time", "")}
 
@@ -167,8 +168,8 @@ def overview(request, brand_id, outlet_id, platform):
     return Response({"platform": m.code, "platform_name": m.name, "configured": m.configured(), "max_tracked": MAX_TRACKED,
                      "our_res_id": ours, "our_how": how, "our_name": us.name if us else ((a.details or {}).get("our_name") if a else ""),
                      "area": {"title": a.title, "address": a.address} if a else None,
-                     "us": _summary(us) if us else None,
-                     "competitors": [_summary(c.restaurant, c, True) for c in comps]})
+                     "us": _summary(us, staff=is_staff(request.user)) if us else None,
+                     "competitors": [_summary(c.restaurant, c, True, staff=is_staff(request.user)) for c in comps]})
 
 
 def _fresh(stamp) -> bool:
@@ -611,7 +612,7 @@ def restaurant(request, brand_id, outlet_id, platform, res_id):
         return _error(e, request)
     comp = MarketCompetitor.objects.filter(outlet=outlet, restaurant=r).first()
     ours = our_res_id(outlet, m, find=True)[0]
-    return Response({**_summary(r, comp, bool(comp)), "combos": r.combos, "insights": _insights(r), "is_us": res_id == ours, "has_us": bool(ours),
+    return Response({**_summary(r, comp, bool(comp), staff=is_staff(request.user)), "combos": r.combos, "insights": _insights(r), "is_us": res_id == ours, "has_us": bool(ours),
                      "items": sorted(r.items, key=lambda i: (i["category"], -(i.get("popularity") or i.get("reorder_score") or 0)))})
 
 

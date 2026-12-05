@@ -425,11 +425,23 @@ def _offer_price(it: dict):
     return d if d and p and d < p else None
 
 
+ORDERS_12M = re.compile(r"^\s*([\d.,]+\s*(?:K|L|M|lakh|Cr)?\+?)\s*orders in 12 months\s*$", re.I)
+
+
+def orders_12m(snippets) -> str:
+    """"43K+" from the "43K+ orders in 12 months" line in a restaurant page's header, or "" when Zomato doesn't show one."""
+    if isinstance(snippets, str):
+        hit = ORDERS_12M.match(snippets)
+        return hit.group(1) if hit else ""
+    values = snippets.values() if isinstance(snippets, dict) else snippets if isinstance(snippets, list) else ()
+    return next((found for found in map(orders_12m, values) if found), "")
+
+
 def menu_once(place: dict, res_id: str) -> dict:
     """A restaurant's page as plain data: {res_id, name, rating, votes, offers, combos, items}. Each item:
     {id, name, category, section, price, min_price, max_price, veg, tags, reorder_score, popularity, in_stock, has_photo, desc}.
     reorder_score is Zomato's 'highly reordered' bar (0-1); popularity is its in-menu search score: the two best
-    public proxies for what sells, since order counts aren't shown."""
+    public proxies for what sells, since order counts per dish aren't shown. orders_12m is the restaurant's rounded total."""
     r = menu_raw(place, res_id)
     m = r.get("menu") or {}
     tag_names = {t["slug"]: (t.get("title") or (t.get("pill_object") or {}).get("title") or {}).get("text") for t in m.get("tags", [])}
@@ -464,6 +476,7 @@ def menu_once(place: dict, res_id: str) -> dict:
     for i in items.values():
         i.pop("_personal")
     return {"res_id": res_id, "name": (r.get("meta_data") or {}).get("name", ""), "rating": rating, "votes": votes,
+            "orders_12m": orders_12m(r.get("top_snippets")),
             "offers": _menu_offers(r.get("promo")), "combos": combos, "items": list(items.values())}
 
 

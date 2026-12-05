@@ -4624,6 +4624,8 @@ async function renderCompetition(page) {
   return renderMarketComp(body, singleId());
 }
 
+// staff see the Zomato res id beside a restaurant's name; clients don't need it
+const zIdTag = (id) => (state.me?.is_staff && state.compTab === "zomato" && id ? ` <small class="muted">(${esc(id)})</small>` : "");
 const zBase = (outletId) => `/brands/${state.brandId}/competition/${outletId}/${state.compTab}`;
 // a spot picked with "Look from another area": used by searches and menus until switched back, never saved
 const zPeekKey = (outletId) => `${state.compTab}:${outletId}`;
@@ -4678,7 +4680,7 @@ async function loadSuggestedCompetitors(outletId, box, spot) {
     if (!slot.isConnected) return;
     if (!p.suggestions?.length && !p.advertisers?.length) { slot.innerHTML = p.detail ? `<small class="muted">${esc(p.detail)}</small>` : ""; return; }
     const card = (r, i) => `<div class="sg-card" style="--i:${i}">
-        <div class="sg-top"><b class="sg-name" title="${esc(r.name)}"><span class="sg-nm">${esc(r.name)}</span>${r.is_ad ? '<em class="comp-ad">Ad</em>' : ""}</b>${r.rating != null ? `<span class="sg-rate">${Number(r.rating).toFixed(1)} ★</span>` : ""}</div>
+        <div class="sg-top"><b class="sg-name" title="${esc(r.name)}"><span class="sg-nm">${esc(r.name)}</span>${zIdTag(r.res_id)}${r.is_ad ? '<em class="comp-ad">Ad</em>' : ""}</b>${r.rating != null ? `<span class="sg-rate">${Number(r.rating).toFixed(1)} ★</span>` : ""}</div>
         <div class="sg-meta">${[r.distance_km != null ? `${r.distance_km} km away` : "", r.delivery_time, r.cost_text].filter(Boolean).map(esc).join(" · ")}</div>
         <div class="sg-tags">${r.cuisines.map((c) => `<span>${esc(c)}</span>`).join("")}</div>
         ${r.offer ? `<div class="sg-offer">${esc(r.offer)}</div>` : ""}
@@ -4731,7 +4733,7 @@ async function renderMarketComp(page, outletId) {
         ${rows.map((r) => `<tr class="cp-click ${r.is_us ? "comp-me" : ""}" data-zview="${esc(r.res_id)}">
           <td class="comp-sel">${r.is_us ? `<input type="checkbox" id="zSelUs" checked title="Include your own outlet in the analysis">`
             : `<input type="checkbox" data-zsel="${esc(r.res_id)}" checked title="Include in the analysis">`}</td>
-          <td><strong>${esc(r.name)}${r.is_us ? ' <em class="comp-you">You</em>' : ""}</strong><small class="muted">${[r.distance_km != null ? `${r.distance_km} km` : "", r.delivery_time].filter(Boolean).join(" · ")}</small></td>
+          <td><strong>${esc(r.name)}${zIdTag(r.res_id)}${r.is_us ? ' <em class="comp-you">You</em>' : ""}</strong><small class="muted">${[r.distance_km != null ? `${r.distance_km} km` : "", r.delivery_time, r.orders_12m ? `${esc(r.orders_12m)} orders in 12 months` : ""].filter(Boolean).join(" · ")}</small></td>
           <td class="num">${zRating(r)}</td><td class="comp-offer">${zOffer(r)}</td>
           <td class="num">${r.items ?? "—"}</td><td class="num">${r.avg_price ? `₹${inr.format(r.avg_price)}` : "—"}</td>
           <td class="num ${r.out_of_stock ? "ov-bad" : ""}">${r.out_of_stock ?? "—"}</td>
@@ -4829,7 +4831,7 @@ async function renderMarketComp(page, outletId) {
     dlg.set(`Results for "${entry.query || entry.asked}"`, entry.total ? `${inr.format(entry.total)} restaurants on ${zName()} · showing the first ${results.length}` : "",
       results.length ? results.map((x, i) => `<div class="cs-row">
         <span class="cs-thumb">${x.image ? `<img src="${esc(x.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}<b>${esc((x.name || "?").trim().charAt(0).toUpperCase())}</b></span>
-        <span class="cs-main"><strong>${esc(x.name)}${x.is_ad ? ' <em class="comp-ad">Ad</em>' : ""}${x.suggested ? ' <em class="comp-ad">Name match</em>' : ""}${x.is_us ? ' <em class="comp-you">You</em>' : ""}</strong>
+        <span class="cs-main"><strong>${esc(x.name)}${zIdTag(x.res_id)}${x.is_ad ? ' <em class="comp-ad">Ad</em>' : ""}${x.suggested ? ' <em class="comp-ad">Name match</em>' : ""}${x.is_us ? ' <em class="comp-you">You</em>' : ""}</strong>
           <span class="cs-meta">${x.rating ? `<span class="cs-rate">${x.rating.toFixed(1)} ★</span>` : ""}${[x.distance_km != null ? `${x.distance_km} km` : "", x.delivery_time, x.area].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join("")}</span>
           ${x.suggested ? '<small class="cs-dishes">Zomato suggests this name. Open it to see its menu; delivery to this area isn\'t checked.</small>' : ""}
           ${x.offers?.[0]?.text ? `<span class="cs-offer">${esc(x.offers[0].text)}</span>` : ""}
@@ -5123,7 +5125,7 @@ async function showMarketRestaurant(outletId, resId, track, refresh = false, tar
   const ins = r.insights || {};
   const cats = Object.entries(ins.by_category || {});
   box.innerHTML = `<div class="card" style="margin-top:16px">
-    <div class="card-head"><h3>${esc(r.name)} ${r.is_us ? '<em class="comp-you">You</em>' : ""}</h3>
+    <div class="card-head"><h3>${esc(r.name)}${zIdTag(r.res_id)} ${r.is_us ? '<em class="comp-you">You</em>' : ""}${r.orders_12m ? ` <small class="muted">${esc(r.orders_12m)} orders in 12 months</small>` : ""}</h3>
       <span class="btn-row"><small class="muted">menu read ${r.menu_refreshed_at ? timeAgo(r.menu_refreshed_at) : ""}</small>
         <button class="btn light" id="zRefresh">Refresh</button>
         ${r.is_us ? "" : `<a class="btn light" href="${API}${zBase(outletId)}/export?res_ids=${encodeURIComponent(r.res_id)}" download>${r.has_us ? "Export vs us" : "Export"}</a>`}
