@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -7,9 +8,9 @@ from rest_framework.test import APIClient
 
 from apps.masters.models import Industry, Kpi
 from apps.metrics.models import MetricDaily
-from apps.outlets.models import Brand, BrandOutlet, Client, ZomatoOutlet
+from apps.outlets.models import Brand, BrandOutlet, Client, ClientUser, ZomatoOutlet
 
-from .ad_budget import project
+from .ad_budget import facts_only, project
 from .models import AdBudget
 
 THU = date(2026, 12, 10)  # that week starts Monday the 7th
@@ -20,20 +21,25 @@ def history(until: date, weekday=1000, weekend=3000):
 
 
 class Projection(TestCase):
-    def test_weekends_are_estimated_from_past_weekends(self):
-        got = project(10000, history(THU - timedelta(days=1)), THU)
-        self.assertEqual((got["spent"], got["projected"], got["status"]), (3000, 13000, "at_risk"))
-        self.assertEqual(got["runs_out"], "2026-12-12")  # Saturday takes the total to 10,000
+    def test_the_rest_of_the_week_uses_the_last_seven_days_average(self):
+        got = project(10000, history(THU - timedelta(days=1)), THU)  # last 7 days: 13,000, so 1,857 a day for 4 days
+        self.assertEqual((got["spent"], got["projected"], got["status"]), (3000, 10429, "at_risk"))
+        self.assertEqual(got["runs_out"], "2026-12-13")
 
-    def test_within_budget_and_already_over(self):
+    def test_actual_spend_comes_before_any_forecast(self):
         daily = history(THU - timedelta(days=1))
         self.assertEqual(project(20000, daily, THU)["status"], "on_track")
+        self.assertEqual(project(3500, daily, THU)["status"], "near")  # 3,000 of 3,500 is over 80%
         self.assertEqual(project(2500, daily, THU)["status"], "over")
 
-    def test_one_real_day_only_warns_when_far_over(self):
-        daily = history(date(2026, 12, 7))
-        self.assertEqual(project(12000, daily, date(2026, 12, 8))["status"], "early")
-        self.assertEqual(project(9000, daily, date(2026, 12, 8))["status"], "at_risk")
+    def test_before_wednesdays_figures_only_a_big_overshoot_warns(self):
+        daily = history(date(2026, 12, 8))  # Monday and Tuesday in; forecast 11,286
+        self.assertEqual(project(11000, daily, date(2026, 12, 9))["status"], "early")
+        self.assertEqual(project(9000, daily, date(2026, 12, 9))["status"], "at_risk")
+
+    def test_client_logins_get_no_forecast(self):
+        got = facts_only(project(10000, history(THU - timedelta(days=1)), THU))
+        self.assertEqual((got["spent"], got["projected"], got["runs_out"], got["status"]), (3000, None, None, "within"))
 
     def test_old_figures_are_not_guessed_from(self):
         got = project(5000, history(THU - timedelta(days=9)), THU)
@@ -60,6 +66,15 @@ class Api(TestCase):
         self.assertEqual((row["platform"], row["budget"], row["projected"]), ("zomato", 100.0, 3500))
         self.api.post(self.url, {"items": [{**item, "amount": ""}]}, format="json")
         self.assertFalse(AdBudget.objects.exists())
+
+    def test_only_staff_and_client_admins_get_budgets(self):
+        for role, code in (("admin", 200), ("manager", 403), ("viewer", 403)):  # a manager with no outlets does not even see the brand
+            user = get_user_model().objects.create_user(role, password="x")
+            ClientUser.objects.create(user=user, client=self.brand.client, role=role)
+            self.api.force_authenticate(user)
+            with mock.patch("apps.payouts.ad_budget.require_module"):
+                got = self.api.get(self.url).status_code
+                self.assertTrue(got == code or (role == "manager" and got == 404), (role, got))
 
     def test_bad_amounts_and_strangers_are_refused(self):
         item = {"outlet_id": self.outlet.pk, "platform": "zomato", "amount": -5}

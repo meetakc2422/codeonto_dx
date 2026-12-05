@@ -1,7 +1,9 @@
-"""Weekly ad budgets and whether this week is on course to exceed them. It only warns: nothing is changed on any platform.
+"""Weekly ad budgets: how much is used, and (for SocialSpork staff only) whether this week is on course to exceed one.
+It only warns: nothing is changed on any platform.
 
-Ad figures arrive late (Zomato about a day, Swiggy about two), so the days not in yet, and the rest of the week, are estimated
-from what the same weekday cost in the last four weeks. Every answer says up to which day the figures are real."""
+"Budget used" and "80% used" are actual spend. The forecast is spend so far plus the last 7 days' average for each day left:
+a guess, so client logins never get it. Ad figures arrive late (Zomato about a day, Swiggy about two), so every answer says
+up to which day the figures are real."""
 
 from collections import defaultdict
 from datetime import date, timedelta
@@ -13,19 +15,21 @@ from rest_framework.response import Response
 
 from apps.billing.access import require_module
 from apps.metrics.models import MetricDaily
-from apps.outlets.access import get_brand, in_scope, outlet_ids, require_outlet_edit
+from apps.outlets.access import get_brand, in_scope, is_staff, outlet_ids, require_manage, require_outlet_edit
 from apps.outlets.models import BrandOutlet
 
 from .models import AdBudget
 
 PLATFORMS = ("zomato", "swiggy")
 STALE_DAYS = 4      # older than this and we do not guess
-EARLY_MARGIN = 1.2  # with under two real days, warn only if the projection is this far over
-ORDER = {"over": 0, "at_risk": 1, "early": 2, "no_data": 3, "on_track": 4, None: 5}
+EARLY_MARGIN = 1.2  # before Wednesday's figures are in, warn only if the forecast is this far over
+NEAR = 0.8          # share of the budget actually spent that is worth a warning
+FIRM_DAYS = 3       # Monday to Wednesday
+ORDER = {"over": 0, "near": 1, "at_risk": 2, "early": 3, "no_data": 4, "on_track": 5, "within": 5, None: 6}
 
 
 def project(budget: float | None, daily: dict, today: date) -> dict:
-    """`daily` is {date: spend} for one store and platform, over the last five weeks or so."""
+    """`daily` is {date: spend} for one store and platform, over the last two weeks or so."""
     monday = today - timedelta(days=today.weekday())
     week = [monday + timedelta(days=i) for i in range(7)]
     latest = max((d for d in daily if d < today), default=None)
@@ -35,15 +39,11 @@ def project(budget: float | None, daily: dict, today: date) -> dict:
     if not latest or (today - latest).days > STALE_DAYS:
         return {**out, "status": "no_data" if budget is not None else None}
     recent = [daily[latest - timedelta(days=i)] for i in range(7) if latest - timedelta(days=i) in daily]
-
-    def expected(day: date) -> float:
-        same = [daily[day - timedelta(weeks=w)] for w in range(1, 5) if day - timedelta(weeks=w) in daily]
-        values = same or recent
-        return sum(values) / len(values)
+    rate = sum(recent) / len(recent)
 
     total, runs_out = 0.0, None
     for day in week:
-        total += daily.get(day, 0) if day in real else expected(day)
+        total += daily.get(day, 0) if day in real else rate
         if budget is not None and runs_out is None and total >= budget:
             runs_out = day
     out["projected"] = round(total)
@@ -51,18 +51,27 @@ def project(budget: float | None, daily: dict, today: date) -> dict:
         return out
     if spent >= budget:
         status = "over"
+    elif spent >= budget * NEAR:
+        status = "near"
     elif total <= budget:
         status = "on_track"
     else:
-        status = "at_risk" if len(real) >= 2 or total > budget * EARLY_MARGIN else "early"
+        status = "at_risk" if len(real) >= FIRM_DAYS or total > budget * EARLY_MARGIN else "early"
     out["status"] = status
     out["runs_out"] = runs_out.isoformat() if runs_out and status != "on_track" else None
     return out
 
 
+def facts_only(row: dict) -> dict:
+    """The same row without anything forecast: what a client login sees."""
+    status = "within" if row["status"] in ("on_track", "early", "at_risk") else row["status"]
+    return {**row, "projected": None, "runs_out": None, "status": status}
+
+
 def _outlets(request, brand_id):
     brand = get_brand(request.user, brand_id)
     require_module(request.user, brand, "marketplace_ads")
+    require_manage(request.user)  # budgets are for SocialSpork staff and the client's admins only
     return in_scope(BrandOutlet.objects.filter(brand=brand, is_active=True), request.user, "pk")
 
 
@@ -91,17 +100,19 @@ def ad_budgets(request, brand_id):
         daily[o, p][d] = float(v)
     budgets = {(b.outlet_id, b.platform_id): float(b.weekly_amount) for b in AdBudget.objects.filter(outlet__in=outlets)}
     rows = []
+    staff = is_staff(request.user)
     for o in outlets:
         edit = _may_edit(request.user, o.pk)
         for p in platforms:
             if not getattr(o, f"{p}_id"):
                 continue
             budget = budgets.get((o.pk, p))
+            figures = project(budget, daily.get((o.pk, p), {}), today)
             rows.append({"outlet_id": o.pk, "outlet": o.area or o.outlet_name, "city": o.city, "platform": p, "budget": budget,
-                         "can_edit": edit, **project(budget, daily.get((o.pk, p), {}), today)})
-    rows.sort(key=lambda r: (ORDER[r["status"]], -((r["projected"] or 0) - (r["budget"] or 0))))
+                         "can_edit": edit, **(figures if staff else facts_only(figures))})
+    rows.sort(key=lambda r: (ORDER[r["status"]], -(r["spent"] / r["budget"] if r["budget"] else 0)))
     monday = today - timedelta(days=today.weekday())
-    return Response({"week_start": monday.isoformat(), "week_end": (monday + timedelta(days=6)).isoformat(), "rows": rows})
+    return Response({"week_start": monday.isoformat(), "week_end": (monday + timedelta(days=6)).isoformat(), "forecast": staff, "rows": rows})
 
 
 def _save(request, outlets):
