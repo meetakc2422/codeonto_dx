@@ -27,6 +27,7 @@ from apps.insights import api as insights
 from apps.uptime import api as uptime, loss as uptime_loss
 from apps.payouts import ads as payout_ads
 from apps.payouts import ad_budget
+from apps.payouts import kept as payout_kept
 from apps.payouts import api as payouts
 from apps.payouts import dining_api as payout_dining
 from apps.payouts import dining_cycles_api as payout_dining_cycles
@@ -135,6 +136,7 @@ api = [
     path("brands/<int:brand_id>/report/share", report.brand_report_share),
     path("brands/<int:brand_id>/dining/payouts", payout_dining.brand_dining_payouts),
     path("brands/<int:brand_id>/dining/cycles", payout_dining_cycles.brand_dining_cycles),
+    path("brands/<int:brand_id>/payouts/kept", payout_kept.kept_per_order),
     path("brands/<int:brand_id>/payouts/summary", payouts.payout_summary),
     path("brands/<int:brand_id>/payouts/line-types/<int:line_id>", payouts.review_line),
     path("brands/<int:brand_id>/payouts/cycles", payouts.payout_cycles),

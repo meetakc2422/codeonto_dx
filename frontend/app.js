@@ -2756,6 +2756,20 @@ function zomatoMonthHtml(z) {
 // the list filters last only while you stay on the page: left on, they hide payouts the next time
 function clearPayoutFilters() { Object.assign(payoutFilters, { status: "", q: "", issue: "", open: null }); }
 
+// What each outlet kept of an order after the platform took its share, least first.
+function renderKept(rows) {
+  if (!rows.length) return '<div class="empty-state"><h3>No payouts with orders for these dates</h3><p>Pick other dates above.</p></div>';
+  const per = (r, v) => rupees(Math.round(Math.abs(v) / r.orders * 100) / 100);
+  const cut = (r, v) => `<td class="num">${v > 0 ? "+" : v < 0 ? "−" : ""}${per(r, v)}</td>`;
+  return `<p class="muted" style="margin:0 0 10px">Average per delivered order, from payout statements. Your food and packaging cost is not taken off, so this is not profit.
+      GST passed on to the government, Hyperpure purchases, dining advances and earlier weeks' dues are left out.</p>
+    <div class="table-wrap"><table class="ov-table ad-table"><thead><tr><th>Outlet</th><th class="num">Orders</th><th class="num">Food + packaging</th><th class="num">Discounts</th>
+      <th class="num">Platform fees</th><th class="num">Ads</th><th class="num">Taxes</th><th class="num">Other</th><th class="num">Kept per order</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td><b>${esc(r.outlet)}</b><br><span class="muted">${esc([r.city, r.platform === "swiggy" ? "Swiggy" : "Zomato"].filter(Boolean).join(" · "))}</span></td>
+      <td class="num">${inr.format(r.orders)}</td><td class="num">${per(r, r.sales)}</td>${[r.discounts, r.fees, r.ads, r.taxes, r.other].map((v) => cut(r, v)).join("")}
+      <td class="num"><b>${rupees(r.kept_per_order)}</b><br><span class="muted">${r.kept_pct}% kept</span></td></tr>`).join("")}</tbody></table></div>`;
+}
+
 async function renderReconciliation(page) {
   const listParams = filterParams({ status: payoutFilters.status, q: payoutFilters.q, issue: payoutFilters.issue });
   const [summary, cycles, combined] = await Promise.all([
@@ -2765,6 +2779,7 @@ async function renderReconciliation(page) {
   ]);
   const statements = payoutFilters.view === "statements" ? await api(`/brands/${state.brandId}/payouts/statements`, listParams) : null;
   const analytics = payoutFilters.view === "analytics" ? await api(`/brands/${state.brandId}/payouts/analytics`, { ...listParams, aplatform: payoutFilters.aPlatform, alayout: payoutFilters.aLayout }) : null;
+  const kept = payoutFilters.view === "kept" ? await api(`/brands/${state.brandId}/payouts/kept`, filterParams()) : null;
   const analyticsXlsx = new URL(`${API}/brands/${state.brandId}/payouts/analytics/xlsx`, location.origin);
   Object.entries({ ...listParams, aplatform: analytics?.platform || "", alayout: analytics?.layout || "", basis: payoutFilters.basis }).forEach(([k, v]) => { if (v !== "" && v != null) analyticsXlsx.searchParams.set(k, v); });
   const exportUrl = new URL(`${API}/brands/${state.brandId}/payouts/export`, location.origin);
@@ -2811,14 +2826,14 @@ async function renderReconciliation(page) {
       <div class="toolbar">
         <label class="payout-date">From <input id="payoutFrom" type="date" value="${range().start}" max="${isoDate(new Date())}"></label>
         <label class="payout-date">To <input id="payoutTo" type="date" value="${range().end}" max="${isoDate(new Date())}"></label>
-        <input id="payoutSearch" type="search" placeholder="Search outlet or UTR…" value="${esc(payoutFilters.q)}">
-        <div class="segmented" id="payoutView">${[["list", "List"], ["statements", "Statement view"], ["analytics", "Analytics"]].map(([v, l]) => `<button data-view="${v}" class="${payoutFilters.view === v ? "active" : ""}">${l}</button>`).join("")}</div>
-        ${payoutFilters.view === "statements" ? '<button class="btn blue" id="exportBook">Export Book</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>`}
-        <div class="segmented" id="payoutStatus">${[["", "All"], ["issues", "To check"], ["paid", "Paid"], ["to_be_paid", "To be paid"]]
+        <input id="payoutSearch" ${kept ? "hidden" : ""} type="search" placeholder="Search outlet or UTR…" value="${esc(payoutFilters.q)}">
+        <div class="segmented" id="payoutView">${[["list", "List"], ["statements", "Statement view"], ["analytics", "Analytics"], ["kept", "Kept per order"]].map(([v, l]) => `<button data-view="${v}" class="${payoutFilters.view === v ? "active" : ""}">${l}</button>`).join("")}</div>
+        ${payoutFilters.view === "kept" ? "" : payoutFilters.view === "statements" ? '<button class="btn blue" id="exportBook">Export Book</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>`}
+        <div class="segmented" id="payoutStatus" ${kept ? 'style="display:none"' : ""}>${[["", "All"], ["issues", "To check"], ["paid", "Paid"], ["to_be_paid", "To be paid"]]
           .map(([v, l]) => `<button data-v="${v}" class="${payoutFilters.status === v ? "active" : ""}">${l}</button>`).join("")}</div>
       </div>
       ${filtered.length ? `<div class="rc-filtered"><span>Showing only ${filtered.join(" · ")}</span><button type="button" class="btn light" id="payoutFilterClear">Show all payouts</button></div>` : ""}
-      ${analytics ? renderAnalytics(analytics) : statements ? renderStatementBlocks(statements.groups) : cycles.results.length ? `<div class="table-wrap payout-table"><table>
+      ${kept ? renderKept(kept.rows) : analytics ? renderAnalytics(analytics) : statements ? renderStatementBlocks(statements.groups) : cycles.results.length ? `<div class="table-wrap payout-table"><table>
         <thead><tr><th>Outlet</th><th>Cycle</th><th>Payout date</th><th>Status</th><th>UTR</th><th class="num">Orders</th><th class="num">Net payout</th><th>Check</th></tr></thead>
         <tbody>${cycles.results.map((c) => `<tr data-cycle="${c.id}" class="${String(payoutFilters.open) === String(c.id) ? "open" : ""} ${c.issues.some((i) => i !== "overdue") ? "rc-bad" : c.issues.includes("overdue") ? "rc-late" : ""}">
           <td><b>${esc(c.outlet)}</b><br><span class="rc-plat ${c.platform === "swiggy" ? "swiggy" : "zomato"}">${c.platform === "swiggy" ? "Swiggy" : "Zomato"}</span><span class="muted">${esc([c.city, c.res_id].filter(Boolean).join(" · "))}</span></td>

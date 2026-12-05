@@ -28,7 +28,9 @@ from .lines import norm
 from .models import PayoutCycle, PayoutLineType
 
 AD_SECTIONS = {"investments_in_growth", "investments_in_growth_v2", "growth_investments_in_ads"}
-ORDER_VALUE_SECTIONS = {"total_order_value", "total_customer_paid"}
+ORDER_VALUE_SECTIONS = {"total_order_value", "total_customer_paid", "gross_order_value"}  # the last is Zomato's newer layout
+DISCOUNT_SECTIONS = ORDER_VALUE_SECTIONS | {"discounts_and_promotions"}  # the newer layout lists discounts apart
+ITEM_TOTALS = ("item total", "item subtotal")  # the food's price, whatever the layout calls it
 LIFT_DAYS = 365  # history the per-outlet model learns from, whatever range is on screen
 MIN_CONTROL_DAYS = 90  # uptime / stock-outs join the model once an outlet has about this many days of them
 
@@ -54,8 +56,9 @@ def cycle_numbers(c: PayoutCycle, ad_lines: set = frozenset()) -> dict:
         if sid in AD_SECTIONS:
             ads += _num(s.get("value")) or sum(_num(i.get("value")) for i in items)
         if sid in ORDER_VALUE_SECTIONS:
-            item_total = next((_num(i.get("value")) for i in items if (i.get("label") or "").lower() == "item total"), None)
+            item_total = next((_num(i.get("value")) for i in items if (i.get("label") or "").lower() in ITEM_TOTALS), None)
             order_value += item_total if item_total is not None else _num(s.get("value"))
+        if sid in DISCOUNT_SECTIONS:
             discounts += sum(_num(i.get("value")) for i in items if "discount" in (i.get("label") or "").lower())
         if sid not in AD_SECTIONS:
             ads += sum(_num(i.get("value")) for i in items if (c.platform_id, sid, norm(i.get("label"))) in ad_lines
