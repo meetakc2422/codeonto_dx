@@ -262,3 +262,19 @@ class AdBudget(models.Model):
     class Meta:
         db_table = "ad_budgets"
         constraints = [models.UniqueConstraint(fields=["outlet", "platform"], name="uniq_ad_budget")]
+
+
+class AdBudgetHistory(models.Model):
+    """The budget that applied from a week (its Monday) onwards, so past weeks are judged against what was set then.
+    One row per week it changed; an empty amount means the budget was removed."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    platform = models.ForeignKey("masters.Platform", on_delete=models.PROTECT, related_name="+", db_column="platform")
+    week_start = models.DateField()
+    weekly_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    updated_by = models.ForeignKey("auth.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "ad_budget_history"
+        constraints = [models.UniqueConstraint(fields=["outlet", "platform", "week_start"], name="uniq_ad_budget_week")]

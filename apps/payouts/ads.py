@@ -14,10 +14,12 @@ It is still statistics on past weeks, not an experiment, so each result carries 
 from collections import defaultdict
 from datetime import date, timedelta
 
+from django.db.models import Count, Sum
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from apps.billing.access import require_module
+from apps.metrics.models import MetricDaily
 from apps.outlets.access import get_brand, in_scope, outlet_ids
 from apps.stockouts.models import StockOut
 from apps.uptime.models import UptimeDaily
@@ -348,3 +350,24 @@ def _insights(outlets: list[dict]) -> list[dict]:
         out.append({"tone": "warn", "title": f"{len(always)} outlets spend the same on ads every week",
                     "text": "With no change in spend there is nothing to measure against. Pausing ads at 2–3 similar outlets for two weeks would show what they really bring."})
     return out[:6]
+
+
+@api_view(["GET"])
+def ads_daily(request, brand_id):
+    """Ad spend for each day and platform, from the business reports (payout statements bunch Swiggy into weekly lumps).
+    `outlets` is how many stores had a figure that day: the newest day is often still short of some."""
+    brand = get_brand(request.user, brand_id)
+    require_module(request.user, brand, "marketplace_ads")
+    qp = request.query_params
+    end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
+    start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)
+    qs = in_scope(MetricDaily.objects.filter(outlet__brand_id=brand_id, outlet__is_active=True, kpi__code="ad_spend",
+                                             platform_id__in=("zomato", "swiggy"), metric_date__range=(start, end)), request.user)
+    if outlet_ids(qp.get("outlet_id")):
+        qs = qs.filter(outlet_id__in=outlet_ids(qp.get("outlet_id")))
+    if qp.get("platform"):
+        qs = qs.filter(platform_id=qp["platform"])
+    days = defaultdict(dict)
+    for r in qs.values("metric_date", "platform_id").annotate(spend=Sum("value"), outlets=Count("outlet_id", distinct=True)):
+        days[r["metric_date"]][r["platform_id"]] = {"spend": round(float(r["spend"])), "outlets": r["outlets"]}
+    return Response({"days": [{"day": d, **days[d]} for d in sorted(days)]})

@@ -18,13 +18,14 @@ from apps.metrics.models import MetricDaily
 from apps.outlets.access import get_brand, in_scope, is_staff, outlet_ids, require_manage, require_outlet_edit
 from apps.outlets.models import BrandOutlet
 
-from .models import AdBudget
+from .models import AdBudget, AdBudgetHistory
 
 PLATFORMS = ("zomato", "swiggy")
 STALE_DAYS = 4      # older than this and we do not guess
 EARLY_MARGIN = 1.2  # before Wednesday's figures are in, warn only if the forecast is this far over
 NEAR = 0.8          # share of the budget actually spent that is worth a warning
 FIRM_DAYS = 3       # Monday to Wednesday
+PAST_WEEKS = 8
 ORDER = {"over": 0, "near": 1, "at_risk": 2, "early": 3, "no_data": 4, "on_track": 5, "within": 5, None: 6}
 
 
@@ -75,6 +76,10 @@ def _outlets(request, brand_id):
     return in_scope(BrandOutlet.objects.filter(brand=brand, is_active=True), request.user, "pk")
 
 
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
 def _may_edit(user, outlet_id: int) -> bool:
     try:
         require_outlet_edit(user, outlet_id)
@@ -115,6 +120,53 @@ def ad_budgets(request, brand_id):
     return Response({"week_start": monday.isoformat(), "week_end": (monday + timedelta(days=6)).isoformat(), "forecast": staff, "rows": rows})
 
 
+def past_week(budget: float | None, daily: dict, monday: date) -> dict:
+    """One finished week. Going over is certain even with days missing; staying within is not."""
+    have = [daily[monday + timedelta(days=i)] for i in range(7) if monday + timedelta(days=i) in daily]
+    spent = round(sum(have))
+    if not have:
+        status = "no_data"
+    elif budget is None:
+        status = "none"
+    elif spent > budget:
+        status = "over"
+    else:
+        status = "within" if len(have) == 7 else "incomplete"
+    return {"week_start": monday.isoformat(), "week_end": (monday + timedelta(days=6)).isoformat(), "budget": budget,
+            "spent": spent if have else None, "days": len(have), "status": status}
+
+
+@api_view(["GET"])
+def ad_budget_history(request, brand_id):
+    """The last finished weeks for each store and platform: spend against the budget that applied then."""
+    outlets = _outlets(request, brand_id)
+    qp = request.query_params
+    if outlet_ids(qp.get("outlet_id")):
+        outlets = outlets.filter(pk__in=outlet_ids(qp.get("outlet_id")))
+    platforms = [qp["platform"]] if qp.get("platform") in PLATFORMS else list(PLATFORMS)
+    outlets = list(outlets.order_by("city", "area", "outlet_name"))
+    this_week = _monday(timezone.localdate())
+    weeks = [this_week - timedelta(days=7 * i) for i in range(1, PAST_WEEKS + 1)]  # newest first
+    daily = defaultdict(dict)
+    for o, p, d, v in MetricDaily.objects.filter(outlet__in=outlets, platform_id__in=platforms, kpi__code="ad_spend",
+                                                 metric_date__range=(weeks[-1], this_week - timedelta(days=1))).values_list("outlet_id", "platform_id", "metric_date", "value"):
+        daily[o, p][d] = float(v)
+    changes = defaultdict(list)
+    for h in AdBudgetHistory.objects.filter(outlet__in=outlets, platform_id__in=platforms).order_by("week_start"):
+        changes[h.outlet_id, h.platform_id].append((h.week_start, None if h.weekly_amount is None else float(h.weekly_amount)))
+    rows = []
+    for o in outlets:
+        for p in platforms:
+            key = (o.pk, p)
+            if not getattr(o, f"{p}_id") or not (daily.get(key) or changes.get(key)):
+                continue
+            judged = [past_week(next((a for w, a in reversed(changes.get(key, [])) if w <= monday), None), daily.get(key, {}), monday) for monday in weeks]
+            rows.append({"outlet_id": o.pk, "outlet": o.area or o.outlet_name, "city": o.city, "platform": p,
+                         "has_budget": key in changes, "weeks": judged})
+    rows.sort(key=lambda r: not r["has_budget"])  # stores with a budget first
+    return Response({"rows": rows})
+
+
 def _save(request, outlets):
     """{"items": [{"outlet_id", "platform", "amount"}]}; an empty amount removes the budget. All or nothing."""
     items = request.data.get("items")
@@ -133,7 +185,11 @@ def _save(request, outlets):
             return Response({"detail": "Each budget must be an amount above zero, for one of your outlets."}, status=400)
         require_outlet_edit(request.user, outlet.pk)
         changes.append((outlet, platform, amount))
+    monday = _monday(timezone.localdate())
     for outlet, platform, amount in changes:
+        if amount is not None or AdBudget.objects.filter(outlet=outlet, platform_id=platform).exists():
+            AdBudgetHistory.objects.update_or_create(outlet=outlet, platform_id=platform, week_start=monday,
+                                                     defaults={"weekly_amount": amount, "updated_by": request.user})
         if amount is None:
             AdBudget.objects.filter(outlet=outlet, platform_id=platform).delete()
         else:

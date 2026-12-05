@@ -2491,7 +2491,7 @@ async function renderAdBudgets(page) {
     const editable = d.rows.some((r) => r.can_edit);
     const set = d.rows.filter((r) => r.budget != null).length;
     card.innerHTML = `
-      <div class="card-head"><h3>Weekly ad budgets</h3><small class="muted">${shortDate(d.week_start)} – ${shortDate(d.week_end)} · figures arrive a day or two late</small></div>
+      <div class="card-head"><h3>Weekly ad budgets · this week</h3><small class="muted">${shortDate(d.week_start)} – ${shortDate(d.week_end)} · not affected by the date filter · figures arrive a day or two late</small></div>
       ${used.length ? `<div class="ad-insight bad" style="margin-bottom:12px"><b>${plural(used.length, "budget")} 80% used or more this week</b><p>Actual spend, up to the date in each row.</p></div>` : ""}
       ${likely.length ? `<div class="ad-insight warn" style="margin-bottom:12px"><b>${plural(likely.length, "budget")} likely to be crossed (team only)</b><p>An estimate from the last 7 days' average. Check the platform before changing a campaign.</p></div>` : ""}
       ${used.length || likely.length ? "" : `<p class="muted">${set ? "No budget needs attention." : "Set a weekly budget to be warned as it gets used up."}</p>`}
@@ -2506,7 +2506,9 @@ async function renderAdBudgets(page) {
           ${d.forecast ? `<td class="num">${r.projected == null ? "—" : rupees(r.projected)}</td>` : ""}
           <td>${r.data_up_to ? shortDate(r.data_up_to) : "—"}</td>
           <td><span class="ad-pill ${tone}">${label}</span>${r.runs_out && r.status !== "over" ? `<br><span class="muted">may run out ${shortDate(r.runs_out)}</span>` : ""}</td></tr>`; }).join("")}
-      </tbody></table></div>`;
+      </tbody></table></div>
+      <button type="button" class="btn light" id="budgetPast" style="margin-top:12px">Show past weeks</button><div id="budgetHistory" hidden></div>`;
+    card.querySelector("#budgetPast").addEventListener("click", (e) => togglePastBudgets(e.currentTarget, card.querySelector("#budgetHistory")));
     card.querySelector("#budgetFill")?.addEventListener("click", () => {
       const v = card.querySelector("#budgetAll").value;
       if (v) card.querySelectorAll("[data-budget]:not([disabled])").forEach((x) => { x.value = v; });
@@ -2525,6 +2527,56 @@ async function renderAdBudgets(page) {
   await load();
 }
 
+const PAST_STATUS = { over: ["Over", "bad"], within: ["Within", "good"], incomplete: ["Days missing", "muted"], none: ["No budget", "muted"], no_data: ["No data", "muted"] };
+
+// The last finished weeks for one store and platform, against the budget that applied then.
+async function togglePastBudgets(button, box) {
+  if (!box.hidden) { box.hidden = true; button.textContent = "Show past weeks"; return; }
+  button.disabled = true;
+  try {
+    const { rows } = await api(`/brands/${state.brandId}/ads/budgets/history`, filterParams());
+    box.innerHTML = rows.length ? `<div style="margin:12px 0 8px"><select id="pastOutlet" aria-label="Outlet">${rows.map((r, i) =>
+      `<option value="${i}">${esc(`${r.outlet} · ${r.platform === "swiggy" ? "Swiggy" : "Zomato"}${r.has_budget ? "" : " (no budget)"}`)}</option>`).join("")}</select></div>
+      <div class="table-wrap"><table class="ov-table ad-table"><thead><tr><th>Week</th><th class="num">Budget</th><th class="num">Spent</th><th class="num">Used</th><th>Result</th></tr></thead><tbody></tbody></table></div>`
+      : '<p class="muted">No past ad spend to show.</p>';
+    const draw = (i) => {
+      box.querySelector("tbody").innerHTML = rows[i].weeks.map((w) => { const [label, tone] = PAST_STATUS[w.status];
+        const note = w.status === "over" ? ` by ${rupees(w.spent - w.budget)}` : "";
+        return `<tr><td><b>${shortDate(w.week_start)} – ${shortDate(w.week_end)}</b>${w.days && w.days < 7 ? `<br><span class="muted">${w.days} of 7 days</span>` : ""}</td>
+          <td class="num">${w.budget == null ? "—" : rupees(w.budget)}</td><td class="num">${w.spent == null ? "—" : rupees(w.spent)}</td>
+          <td class="num">${w.budget == null || w.spent == null ? "—" : `${Math.round(100 * w.spent / w.budget)}%`}</td>
+          <td><span class="ad-pill ${tone}">${label}${note}</span></td></tr>`; }).join("");
+    };
+    if (rows.length) { box.querySelector("#pastOutlet").addEventListener("change", (e) => draw(e.target.value)); draw(0); }
+    box.hidden = false; button.textContent = "Hide past weeks";
+  } catch (e) { toast(userMessage(e)); }
+  button.disabled = false;
+}
+
+// Ad spend for each day from the business reports, Zomato and Swiggy stacked. A failure here must not break the page.
+async function renderAdDaily(slot) {
+  let days;
+  try { days = (await api(`/brands/${state.brandId}/ads/daily`, filterParams())).days; }
+  catch (e) { slot.innerHTML = `<p class="muted">${esc(userMessage(e))}</p>`; return; }
+  const platforms = [["zomato", "Zomato"], ["swiggy", "Swiggy"]].filter(([c]) => days.some((d) => d[c]));
+  if (!platforms.length) { slot.remove(); return; }
+  const latest = platforms.map(([c, name]) => `${name} up to ${shortDate(days.filter((d) => d[c]).at(-1).day)}`).join(" · ");
+  slot.innerHTML = `<div class="card-head"><h3>Ad spend by day</h3><small class="muted">from business reports · ${latest} · the newest day can still be filling in</small></div>
+    <div style="height:240px"><canvas id="adByDay"></canvas></div>`;
+  chart($("#adByDay"), {
+    type: "bar",
+    data: {
+      labels: days.map((d) => shortDate(d.day)),
+      datasets: platforms.map(([c, name]) => ({ label: name, data: days.map((d) => d[c]?.spend ?? null), backgroundColor: PLATFORM_COLORS[c], maxBarThickness: 40, stack: "s" })),
+    },
+    options: {
+      maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+      scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { callback: (v) => compactINR(v) } } },
+      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ₹${inr.format(c.parsed.y)} (${plural(days[c.dataIndex][platforms[c.datasetIndex][0]]?.outlets || 0, "outlet")})` } } },
+    },
+  });
+}
+
 async function renderAds(page) {
   const d = await api(`/brands/${state.brandId}/ads/performance`, filterParams());
   const t = d.totals, p = d.previous;
@@ -2538,7 +2590,9 @@ async function renderAds(page) {
   const tile = (label, value, sub, delta = "") => `<div class="card kpi"><span class="kpi-label">${label}</span><div class="kpi-value">${value}</div><span class="muted">${sub}</span>${delta}</div>`;
   if (!t.ads && !t.discounts) {
     page.innerHTML = '<div class="card empty-state"><h3>No ad spend found in this period</h3><p>Ad spend comes from Zomato and Swiggy payout statements. Pick a longer date range, or check that payouts are being collected.</p></div>';
-    await renderAdBudgets(page);
+    const slot = Object.assign(document.createElement("div"), { className: "card" });
+    page.append(slot);
+    await Promise.all([renderAdDaily(slot), renderAdBudgets(page)]);
     return;
   }
   page.innerHTML = `
@@ -2553,6 +2607,7 @@ async function renderAds(page) {
       ${tile("Ad cost per order", t.ad_per_order != null ? `₹${inr.format(t.ad_per_order)}` : "—", "ad spend ÷ delivered orders", change(t.ad_per_order, p.ad_per_order, true))}
       ${tile("Orders", inr.format(t.orders), `net payout ${compactINR(t.net_payout)}`, change(t.orders, p.orders))}
     </div>
+    <div class="card" id="adDaily" style="margin-bottom:20px"></div>
     ${d.insights.length ? `<div class="ad-insights">${d.insights.map((i) => `<div class="ad-insight ${i.tone}"><b>${esc(i.title)}</b><p>${esc(i.text)}</p></div>`).join("")}</div>` : ""}
     <div class="card" style="margin-bottom:20px"><div class="card-head"><h3>Payout weeks</h3>
       <small class="muted">Monday to Sunday weeks that overlap your dates · change vs the week before</small></div>

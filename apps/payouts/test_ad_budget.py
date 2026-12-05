@@ -10,8 +10,8 @@ from apps.masters.models import Industry, Kpi
 from apps.metrics.models import MetricDaily
 from apps.outlets.models import Brand, BrandOutlet, Client, ClientUser, ZomatoOutlet
 
-from .ad_budget import facts_only, project
-from .models import AdBudget
+from .ad_budget import facts_only, past_week, project
+from .models import AdBudget, AdBudgetHistory
 
 THU = date(2026, 12, 10)  # that week starts Monday the 7th
 
@@ -46,6 +46,15 @@ class Projection(TestCase):
         self.assertEqual((got["status"], got["projected"]), ("no_data", None))
 
 
+class PastWeeks(TestCase):
+    def test_over_is_certain_but_within_needs_all_seven_days(self):
+        monday = date(2026, 11, 23)
+        week = {monday + timedelta(days=i): 1000 for i in range(7)}
+        five = dict(list(week.items())[:5])
+        self.assertEqual([past_week(b, d, monday)["status"] for b, d in ((8000, week), (6000, week), (8000, five), (4000, five), (None, week), (8000, {}))],
+                         ["within", "over", "incomplete", "over", "none", "no_data"])
+
+
 class Api(TestCase):
     def setUp(self):
         self.brand = Brand.objects.create(client=Client.objects.create(name="T"), name="Budget Brand", industry=Industry.objects.first())
@@ -66,6 +75,22 @@ class Api(TestCase):
         self.assertEqual((row["platform"], row["budget"], row["projected"]), ("zomato", 100.0, 3500))
         self.api.post(self.url, {"items": [{**item, "amount": ""}]}, format="json")
         self.assertFalse(AdBudget.objects.exists())
+
+    def test_daily_spend_by_platform(self):
+        today = timezone.localdate()
+        got = self.api.get(f"/api/brands/{self.brand.id}/ads/daily", {"start": today - timedelta(days=3), "end": today}).json()["days"]
+        self.assertEqual([d["day"] for d in got], [str(today - timedelta(days=i)) for i in (3, 2, 1)])
+        self.assertEqual(got[-1]["zomato"], {"spend": 500, "outlets": 1})
+
+    def test_past_weeks_use_the_budget_set_at_the_time(self):
+        monday = timezone.localdate() - timedelta(days=timezone.localdate().weekday())
+        for weeks_ago, amount in ((3, 3000), (1, 4000)):
+            AdBudgetHistory.objects.create(outlet=self.outlet, platform_id="zomato", week_start=monday - timedelta(weeks=weeks_ago), weekly_amount=amount)
+        self.api.post(self.url, {"items": [{"outlet_id": self.outlet.pk, "platform": "zomato", "amount": 9000}]}, format="json")  # this week only
+        row, = self.api.get(self.url + "/history").json()["rows"]
+        self.assertEqual([w["budget"] for w in row["weeks"][:4]], [4000, 3000, 3000, None])
+        self.assertEqual((row["weeks"][0]["spent"], row["weeks"][0]["status"]), (3500, "within"))
+        self.assertEqual(AdBudgetHistory.objects.get(week_start=monday).weekly_amount, 9000)
 
     def test_only_staff_and_client_admins_get_budgets(self):
         for role, code in (("admin", 200), ("manager", 403), ("viewer", 403)):  # a manager with no outlets does not even see the brand
