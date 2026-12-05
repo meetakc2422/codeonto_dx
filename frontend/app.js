@@ -4680,7 +4680,8 @@ async function loadSuggestedCompetitors(outletId, box, spot) {
     if (!slot.isConnected) return;
     if (!p.suggestions?.length && !p.advertisers?.length) { slot.innerHTML = p.detail ? `<small class="muted">${esc(p.detail)}</small>` : ""; return; }
     const card = (r, i) => `<div class="sg-card" style="--i:${i}">
-        <div class="sg-top"><b class="sg-name" title="${esc(r.name)}"><span class="sg-nm">${esc(r.name)}</span>${zIdTag(r.res_id)}${r.is_ad ? '<em class="comp-ad">Ad</em>' : ""}</b>${r.rating != null ? `<span class="sg-rate">${Number(r.rating).toFixed(1)} ★</span>` : ""}</div>
+        <div class="sg-top"><b class="sg-name" title="${esc(r.name)}"><span class="sg-nm">${esc(r.name)}</span>${r.is_ad ? '<em class="comp-ad">Ad</em>' : ""}</b>${r.rating != null ? `<span class="sg-rate">${Number(r.rating).toFixed(1)} ★</span>` : ""}</div>
+        ${zIdTag(r.res_id) ? `<div class="sg-meta">Res ID ${esc(r.res_id)}</div>` : ""}
         <div class="sg-meta">${[r.distance_km != null ? `${r.distance_km} km away` : "", r.delivery_time, r.cost_text].filter(Boolean).map(esc).join(" · ")}</div>
         <div class="sg-tags">${r.cuisines.map((c) => `<span>${esc(c)}</span>`).join("")}</div>
         ${r.offer ? `<div class="sg-offer">${esc(r.offer)}</div>` : ""}
