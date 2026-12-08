@@ -658,3 +658,25 @@ class OwnershipComparisonTests(Base):
         self.assertEqual(self.get(self.other_owner).status_code, 404)
         d = self.get(self.manager).json()
         self.assertEqual((d["total"]["coco"]["sales"], d["total"]["foco"]["outlets"]), (1000, 0))
+
+
+class AccountDeletionRequestTests(TestCase):
+    def test_a_signed_in_user_asks_once_and_staff_are_emailed(self):
+        from unittest import mock
+
+        from django.contrib.auth import get_user_model
+
+        from .models import AccountDeletionRequest
+
+        user = get_user_model().objects.create_user("leaver", "leaver@example.com", "x-Pass-12345")
+        self.assertIn(self.client.post("/api/auth/account/delete-request").status_code, (401, 403))
+        self.client.force_login(user)
+        with mock.patch("apps.outlets.auth_api._send_in_background") as send:
+            self.assertEqual(self.client.post("/api/auth/account/delete-request").status_code, 200)
+            self.assertEqual(self.client.post("/api/auth/account/delete-request").status_code, 200)
+        self.assertEqual(AccountDeletionRequest.objects.filter(user=user).count(), 1)
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args[0][0].to, ["consult@socialspork.com"])
+
+    def test_the_support_page_is_public(self):
+        self.assertEqual(self.client.get("/support").status_code, 200)

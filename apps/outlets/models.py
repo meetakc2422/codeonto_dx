@@ -253,3 +253,17 @@ class LoginCode(models.Model):
     class Meta:
         db_table = "login_codes"
         indexes = [models.Index(fields=["user", "created_at"])]
+
+
+class AccountDeletionRequest(models.Model):
+    """A user asked, from the mobile app, to have their login and data deleted. Staff delete within 30 days and
+    then set handled_at."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="deletion_requests")
+    username = models.CharField(max_length=150)
+    email = models.CharField(max_length=254, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    handled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "account_deletion_requests"

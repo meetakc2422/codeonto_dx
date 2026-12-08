@@ -74,6 +74,7 @@ api = [
     path("auth/otp/verify", auth_api.otp_verify),
     path("auth/logout", auth_api.logout_view),
     path("auth/password", auth_api.change_password),
+    path("auth/account/delete-request", auth_api.delete_request),
     path("auth/password/forgot", auth_api.forgot_password),
     path("auth/password/reset", auth_api.reset_password),
     path("staff/clients", staff_api.clients),
@@ -201,6 +202,7 @@ urlpatterns = [
     # Dashboard (static SPA)
     path("", serve, {"path": "index.html", "document_root": settings.FRONTEND_DIR}),
     # plain HTML (no JavaScript) so Google's OAuth verification can read them
+    path("support", serve, {"path": "support.html", "document_root": settings.FRONTEND_DIR}),
     path("privacy", serve, {"path": "privacy.html", "document_root": settings.FRONTEND_DIR}),
     path("terms", serve, {"path": "terms.html", "document_root": settings.FRONTEND_DIR}),
     path("about", serve, {"path": "about.html", "document_root": settings.FRONTEND_DIR}),

@@ -17,7 +17,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .access import user_json
-from .models import LoginCode
+from .models import AccountDeletionRequest, LoginCode
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -69,6 +69,22 @@ def change_password(request):
     user.set_password(new_password)
     user.save(update_fields=["password"])
     update_session_auth_hash(request, user)
+    return Response({"ok": True})
+
+
+@api_view(["POST"])
+def delete_request(request):
+    """Ask for your own login and data to be deleted (needed for the app store). Staff are emailed and delete it
+    within 30 days; asking twice does not make a second request."""
+    user = request.user
+    req = AccountDeletionRequest.objects.filter(user=user, handled_at__isnull=True).first()
+    if req is None:
+        req = AccountDeletionRequest.objects.create(user=user, username=user.get_username(), email=user.email or "")
+        _send_in_background(EmailMessage(
+            subject=f"Account deletion request: {req.username}",
+            body=f"{req.username} ({req.email or 'no email'}) asked to delete their Codeonto account from the mobile app. "
+                 "Delete it within 30 days, then mark the request handled.",
+            from_email=settings.DEFAULT_FROM_EMAIL, to=["operations@codeonto.com"]))
     return Response({"ok": True})
 
 
