@@ -1346,6 +1346,7 @@ async function renderModule(page, module) {
     </div></div>`;
   page.innerHTML = `
     ${kpiCards(kpiRes.kpis, module, sparks)}
+    ${module === "marketplace_sales" && state.platform !== "swiggy" ? `<p class="muted" style="margin:-6px 0 14px;font-size:12.5px">Net revenue: Swiggy as reported; Zomato estimated as its sales minus discount given.</p>` : ""}
     ${funnel}
     <div class="card">
       <div class="card-head">

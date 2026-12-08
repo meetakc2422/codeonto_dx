@@ -15,7 +15,7 @@ from .http_cache import cached_get
 # latest value in the window, then sums counts or averages everything else, weighted by each row's weight (1 unless
 # set, so a plain average; listing_rating carries its number of ratings so the brand rating is a weighted average).
 _AGG_FILTER = """
-  FROM metric_daily md
+  FROM {source} md
   JOIN kpis k ON k.id = md.kpi_id
   JOIN modules m ON m.id = k.module_id
   JOIN brand_outlets bo ON bo.id = md.outlet_id
@@ -27,6 +27,30 @@ _AGG_FILTER = """
     AND (%(platform)s::text IS NOT NULL OR md.platform <> 'district' OR k.code NOT IN ('listing_rating', 'rating_count'))
     AND (%(module)s::text IS NULL OR m.code = %(module)s)
     AND (%(kpi)s::text IS NULL OR k.code = %(kpi)s)"""
+
+# Zomato's report has no net sales: it is estimated as its Sales minus Discount given, worked out when read (never stored).
+# Used only where Net Revenue is asked for by name or by the Sales module, so totals that add gross_revenue (Zomato) and
+# net_revenue (Swiggy), like the home page's Sales, never count Zomato twice.
+_WITH_ZOMATO_NET = """(
+  SELECT outlet_id, platform, kpi_id, metric_date, value, weight FROM metric_daily
+  UNION ALL
+  SELECT g.outlet_id, g.platform, nk.id, g.metric_date, GREATEST(g.value - COALESCE(d.value, 0), 0), g.weight
+  FROM metric_daily g
+  JOIN kpis gk ON gk.id = g.kpi_id AND gk.code = 'gross_revenue'
+  JOIN kpis nk ON nk.code = 'net_revenue'
+  LEFT JOIN metric_daily d ON d.outlet_id = g.outlet_id AND d.platform = g.platform AND d.metric_date = g.metric_date
+    AND d.kpi_id = (SELECT id FROM kpis WHERE code = 'discount_given')
+  WHERE g.platform = 'zomato' AND g.value IS NOT NULL
+    AND g.metric_date BETWEEN %(start)s AND %(end)s
+    AND g.outlet_id IN (SELECT id FROM brand_outlets WHERE brand_id = %(brand_id)s)
+    AND NOT EXISTS (SELECT 1 FROM metric_daily n WHERE n.outlet_id = g.outlet_id AND n.platform = g.platform
+                    AND n.kpi_id = nk.id AND n.metric_date = g.metric_date)
+)"""
+
+
+def _source(module, kpi) -> str:
+    return _WITH_ZOMATO_NET if module == "marketplace_sales" or kpi == "net_revenue" else "metric_daily"
+
 
 # Two separate aggregates, glued together: the ordinary KPIs (sums and averages) are one plain GROUP BY that the database can hash,
 # and only the few 'last' KPIs (latest value per outlet and platform) pay for numbering rows with a window function.
@@ -61,7 +85,8 @@ ORDER BY m.code, k.sort_order{outer_d}{outer_o}
 
 
 def _aggregate(by_date: bool, by_outlet: bool = False, **params) -> list[dict]:
-    sql = _AGG_SQL.format(filter=_AGG_FILTER,
+    source = _source(params.get("module"), params.get("kpi"))
+    sql = _AGG_SQL.format(filter=_AGG_FILTER.format(source=source),
                           inner_d=", md.metric_date" if by_date else "", inner_o=", md.outlet_id" if by_outlet else "",
                           plain_d=", metric_date" if by_date else "", plain_o=", outlet_id" if by_outlet else "",
                           outer_d=", agg.metric_date" if by_date else "", outer_o=", agg.outlet_id" if by_outlet else "")
@@ -106,13 +131,13 @@ def brand_kpis(request, brand_id):
     previous = {r["code"]: r["value"] for r in
                 _aggregate(False, brand_id=brand_id, start=start - span, end=start - timedelta(days=1), **f)}
     with connection.cursor() as cur:  # which platforms actually supply each KPI in this window (an EXISTS per KPI and platform: it stops at the first row)
-        cur.execute("""SELECT k.code, array_agg(p.code ORDER BY p.code)
+        cur.execute(("""SELECT k.code, array_agg(p.code ORDER BY p.code)
                        FROM kpis k CROSS JOIN platforms p
-                       WHERE EXISTS (SELECT 1 FROM metric_daily md JOIN brand_outlets bo ON bo.id = md.outlet_id
+                       WHERE EXISTS (SELECT 1 FROM {source} md JOIN brand_outlets bo ON bo.id = md.outlet_id
                                      WHERE md.kpi_id = k.id AND md.platform = p.code AND bo.brand_id = %(b)s AND md.metric_date BETWEEN %(s)s AND %(e)s
                                        AND (%(o)s::bigint[] IS NULL OR md.outlet_id = ANY(%(o)s::bigint[])) AND (%(p)s::text IS NULL OR md.platform = %(p)s) AND (%(p)s::text IS NOT NULL OR md.platform <> 'district' OR k.code NOT IN ('listing_rating', 'rating_count'))
                                        AND (%(a)s::bigint[] IS NULL OR md.outlet_id = ANY(%(a)s::bigint[])))
-                       GROUP BY k.code""", {"b": brand_id, "s": start, "e": end, "o": f["outlet_id"], "p": f["platform"], "a": f["allowed"]})
+                       GROUP BY k.code""").replace("{source}", _source(f["module"], None)), {"b": brand_id, "brand_id": brand_id, "start": start, "end": end, "s": start, "e": end, "o": f["outlet_id"], "p": f["platform"], "a": f["allowed"]})
         platforms = {code: [p for p in plats if p] for code, plats in cur.fetchall()}
     for r in current:
         r["platforms"] = platforms.get(r["code"], [])
