@@ -4,6 +4,7 @@
 
 import sys
 import unittest
+from unittest import mock
 from datetime import date, datetime
 from decimal import Decimal as D
 from pathlib import Path
@@ -64,6 +65,33 @@ class Parsing(unittest.TestCase):
         os.environ["ORDER_USER_IDS"] = "main:381, bad:x ,other:77"
         self.assertEqual(orders.user_ids(), {"main": "381", "other": "77"})
         os.environ.pop("ORDER_USER_IDS")
+
+
+class StaleToken(unittest.TestCase):
+    """Zomato's gateway answers 419 when the saved CSRF token is stale: ask for a new one once, otherwise report an expired login."""
+
+    def setUp(self):
+        orders._TOKENS.clear()
+
+    @staticmethod
+    def reply(status, data=None, content=b""):
+        r = mock.Mock(status_code=status, ok=status < 400, content=content, text="{}")
+        r.json.return_value = data or {}
+        return r
+
+    def test_a_fresh_token_is_asked_for_and_the_request_retried(self):
+        posts = [self.reply(419), self.reply(200, {"csrf": "NEW"}), self.reply(200, {"download_link": "https://files.example/x.csv"})]
+        with mock.patch("requests.post", side_effect=posts) as post, mock.patch("requests.get", return_value=self.reply(200, content=CSV.encode())):
+            text = orders._download({"csrf": "old", "__Host-zmxcsrft": "old"}, "1", "111", date(2026, 11, 10), date(2026, 11, 10))
+        self.assertEqual(text, CSV)
+        self.assertEqual(post.call_args_list[2].kwargs["headers"]["x-zomato-csrft"], "NEW")
+        self.assertEqual(orders._TOKENS["old"], "NEW")
+
+    def test_no_new_token_means_an_expired_login(self):
+        posts = [self.reply(419), self.reply(200, {})]
+        with mock.patch("requests.post", side_effect=posts):
+            with self.assertRaises(PermissionError):
+                orders._download({"csrf": "old"}, "1", "111", date(2026, 11, 10), date(2026, 11, 10))
 
 
 if __name__ == "__main__":

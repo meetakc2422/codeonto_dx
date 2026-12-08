@@ -24,6 +24,7 @@ from .item_sales import _headers
 from .outlets import _cookies
 
 BASE = cfg.text("ZOMATO_ORDER_HISTORY_URL", "https://api.zomato.com/merchant-gw/web/order/history/download")
+CSRF_URL = cfg.text("ZOMATO_CSRF_URL", "https://api.zomato.com/merchant-gw/set-csrf")
 IST = timezone(timedelta(minutes=cfg.timezone_offset_minutes()))
 DAYS = cfg.integer("ORDERS_DAYS", 2)
 CHUNK_DAYS = cfg.integer("ORDERS_CHUNK_DAYS", 7)
@@ -97,15 +98,44 @@ def parse_report(text: str, outlets: dict[str, int]) -> list[dict]:
     return rows
 
 
+_TOKENS: dict[str, str] = {}  # the saved login's csrf cookie -> the fresh token Zomato gave for it this run
+
+
+def _fresh_token(cookies: dict, headers: dict) -> str | None:
+    """Zomato's gateway hands out a new CSRF token on request (the review replies job does the same). None when it will not."""
+    import requests
+
+    try:
+        r = requests.post(CSRF_URL, headers=headers, cookies=cookies, json={}, timeout=10)
+        return r.json().get("csrf") if r.ok else None
+    except Exception:  # noqa: BLE001  the saved token may still work
+        return None
+
+
+def _use_token(headers: dict, token: str) -> None:
+    headers["x-zomato-csrft"] = headers["x-zomato-mx-csrf-token"] = token
+
+
 def _download(cookies: dict, user_id: str, res_id: str, start: date, end: date) -> str:
     """Ask for the report, wait for it, read it into memory. Nothing is saved to disk."""
     import requests
 
     headers = _headers(cookies)
+    key = cookies.get("csrf", "")
+    if _TOKENS.get(key):
+        _use_token(headers, _TOKENS[key])
     body = {"uuid": user_id, "start_date": start.isoformat(), "end_date": end.isoformat(), "res_id": str(res_id)}
     if REPORT_TYPE and REPORT_TYPE != "none":
         body["download_type"] = REPORT_TYPE
     resp = requests.post(f"{BASE}/query", headers=headers, cookies=cookies, json=body, timeout=cfg.http_timeout())
+    if resp.status_code == 419:  # the gateway says the saved CSRF token no longer matches: ask for a fresh one and try once more
+        token = _fresh_token(cookies, headers)
+        if token:
+            _TOKENS[key] = token
+            _use_token(headers, token)
+            resp = requests.post(f"{BASE}/query", headers=headers, cookies=cookies, json=body, timeout=cfg.http_timeout())
+    if resp.status_code == 419:
+        raise PermissionError("Zomato rejected the saved login token (419, CSRF mismatch) and would not give a new one: log in again on the Sessions page")
     if resp.status_code in (401, 403):
         raise PermissionError(f"Zomato refused the order history request ({resp.status_code}): check the login and ORDER_USER_IDS")
     if resp.status_code >= 400:
@@ -120,7 +150,7 @@ def _download(cookies: dict, user_id: str, res_id: str, start: date, end: date) 
         time.sleep(POLL_SEC)
         resp = requests.get(f"{BASE}/status", headers=headers, cookies=cookies, timeout=cfg.http_timeout(),
                             params={"uuid": user_id, "query_id": answer.get("query_id", ""), **({"download_type": REPORT_TYPE} if REPORT_TYPE and REPORT_TYPE != "none" else {})})
-        if resp.status_code in (401, 403):
+        if resp.status_code in (401, 403, 419):
             raise PermissionError(f"Zomato refused the order history status check ({resp.status_code})")
         if resp.status_code >= 400:
             raise RuntimeError(f"Zomato answered {resp.status_code} to the order report status check: {resp.text[:200]!r}")
