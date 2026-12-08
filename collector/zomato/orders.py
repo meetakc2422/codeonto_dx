@@ -32,6 +32,7 @@ BATCH = cfg.integer("ORDERS_BATCH", 10)  # outlets per report (Zomato takes a co
 POLL_TRIES = cfg.integer("ORDERS_POLL_TRIES", 30)
 POLL_SEC = cfg.integer("ORDERS_POLL_SEC", 3)
 REPORT_TYPE = cfg.text("ORDERS_DOWNLOAD_TYPE", "all_orders")  # set to "none" to leave it out, as an older script did
+SKIP_LOGINS = {x.strip() for x in cfg.text("ORDERS_SKIP_LOGINS").split(",") if x.strip()}  # logins to leave out of this run, e.g. paras while its id is being fixed
 PACE_SEC = cfg.numbers("ORDERS_PACE_SEC", "2,4")  # pause between reports, so a long backfill stays under Zomato's limits
 ITEM_SPLIT = re.compile(r",\s*(?=\d+\s*x\s)")
 ITEM = re.compile(r"^\s*(\d+)\s*x\s*(.+?)\s*$", re.S)
@@ -219,6 +220,11 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     for s in stores:
         acc_id = s["account_id"] if s["account_id"] in by_id else default
         label = by_id[acc_id]["label"]
+        if label in SKIP_LOGINS:  # left out on purpose: not an error, and no waiting on its reports
+            if label not in skipped:
+                skipped.add(label)
+                log.info("zomato orders: login '%s' is left out of this run (ORDERS_SKIP_LOGINS)", label)
+            continue
         if label not in uids:
             if label not in skipped:
                 skipped.add(label)
