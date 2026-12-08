@@ -30,6 +30,7 @@ CHUNK_DAYS = cfg.integer("ORDERS_CHUNK_DAYS", 7)
 BATCH = cfg.integer("ORDERS_BATCH", 10)  # outlets per report (Zomato takes a comma-separated list of ids)
 POLL_TRIES = cfg.integer("ORDERS_POLL_TRIES", 30)
 POLL_SEC = cfg.integer("ORDERS_POLL_SEC", 3)
+REPORT_TYPE = cfg.text("ORDERS_DOWNLOAD_TYPE", "all_orders")  # set to "none" to leave it out, as an older script did
 PACE_SEC = cfg.numbers("ORDERS_PACE_SEC", "2,4")  # pause between reports, so a long backfill stays under Zomato's limits
 ITEM_SPLIT = re.compile(r",\s*(?=\d+\s*x\s)")
 ITEM = re.compile(r"^\s*(\d+)\s*x\s*(.+?)\s*$", re.S)
@@ -101,7 +102,9 @@ def _download(cookies: dict, user_id: str, res_id: str, start: date, end: date) 
     import requests
 
     headers = _headers(cookies)
-    body = {"uuid": user_id, "start_date": start.isoformat(), "end_date": end.isoformat(), "res_id": str(res_id), "download_type": "all_orders"}
+    body = {"uuid": user_id, "start_date": start.isoformat(), "end_date": end.isoformat(), "res_id": str(res_id)}
+    if REPORT_TYPE and REPORT_TYPE != "none":
+        body["download_type"] = REPORT_TYPE
     resp = requests.post(f"{BASE}/query", headers=headers, cookies=cookies, json=body, timeout=cfg.http_timeout())
     if resp.status_code in (401, 403):
         raise PermissionError(f"Zomato refused the order history request ({resp.status_code}): check the login and ORDER_USER_IDS")
@@ -116,7 +119,7 @@ def _download(cookies: dict, user_id: str, res_id: str, start: date, end: date) 
             raise RuntimeError("Zomato could not build the order report")
         time.sleep(POLL_SEC)
         resp = requests.get(f"{BASE}/status", headers=headers, cookies=cookies, timeout=cfg.http_timeout(),
-                            params={"uuid": user_id, "query_id": answer.get("query_id", ""), "download_type": "all_orders"})
+                            params={"uuid": user_id, "query_id": answer.get("query_id", ""), **({"download_type": REPORT_TYPE} if REPORT_TYPE and REPORT_TYPE != "none" else {})})
         if resp.status_code in (401, 403):
             raise PermissionError(f"Zomato refused the order history status check ({resp.status_code})")
         if resp.status_code >= 400:
@@ -124,7 +127,8 @@ def _download(cookies: dict, user_id: str, res_id: str, start: date, end: date) 
         answer = {**answer, **resp.json()}
         link = answer.get("download_link")
     if not link:
-        raise RuntimeError("Zomato's order report was not ready in time")
+        seen = {k: v for k, v in answer.items() if k not in ("download_link", "uuid") and isinstance(v, (str, int, float, bool, type(None)))}
+        raise RuntimeError(f"Zomato's order report was not ready in time (Zomato's last answer: {str(seen)[:300]})")  # what it said, never a link
     content = requests.get(link, timeout=cfg.integer("PAYOUT_DOWNLOAD_TIMEOUT_SEC", 120)).content  # signed link: no cookies
     if content[:2] == b"PK":
         z = zipfile.ZipFile(io.BytesIO(content))
