@@ -2865,7 +2865,7 @@ async function renderReconciliation(page) {
   page.querySelectorAll("[data-asec]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.asec; analyticsOpen.has(k) ? analyticsOpen.delete(k) : analyticsOpen.add(k); renderReconciliation(page); }));
   $("#aDetail")?.addEventListener("click", () => { payoutFilters.detail = !payoutFilters.detail; analyticsOpen.clear(); renderReconciliation(page); });
   $("#payoutShare")?.addEventListener("click", () => sharePayouts(payoutFilters.view === "analytics"
-    ? { ...listParams, view: "analytics", aplatform: analytics?.platform, alayout: analytics?.layout, basis: payoutFilters.basis, detail: payoutFilters.detail ? 1 : "" }
+    ? { ...listParams, view: "analytics", aplatform: analytics?.platform, alayout: analytics?.layout, basis: payoutFilters.basis }
     : listParams));
   $("#exportBook")?.addEventListener("click", () => {
     const url = new URL(`${API}/brands/${state.brandId}/payouts/book`, location.origin);

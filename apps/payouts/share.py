@@ -110,9 +110,12 @@ def build_analytics_pdf(title: str, subtitle: str, a: dict, basis: str, detail: 
         body = [[Paragraph(escape(x), cell) for x in rows[0]], [Paragraph(escape(x), cell) for x in rows[1]]]
         body += [[Paragraph(escape(r[0]).replace("    ", "&nbsp;" * 4), cell), *r[1:]] for r in rows[2:]]
         # the label column, then up to seven figure columns (the first page also carries the total) of the same width
+        sub = [("TEXTCOLOR", (0, i), (-1, i), colors.HexColor("#5B6473")) for i, r in enumerate(rows) if r[0].startswith("    ")]
+        body = [[Paragraph(f'<font color="#5B6473">{b[0].text}</font>', cell), *b[1:]] if r[0].startswith("    ") else b for r, b in zip(rows, body)]
         table = Table(body, colWidths=[look.WIDTH * 0.23] + [look.WIDTH * 0.11] * width, repeatRows=2, hAlign="LEFT")
-        table.setStyle(TableStyle([
+        table.setStyle(TableStyle(sub + [
             ("FONT", (0, 2), (-1, -1), look.F, 7), ("FONT", (0, -1), (-1, -1), look.FB, 7), ("ALIGN", (1, 2), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 2), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 2), (-1, -1), 1.5),
             ("LINEBELOW", (0, 1), (-1, -1), 0.4, look.RULE), ("BACKGROUND", (0, 0), (-1, 1), colors.HexColor("#F2F4F8"))]))
         story += ([PageBreak()] if n else []) + [Paragraph(escape(title), head), Paragraph(escape(subtitle), small), Spacer(1, 6), table]
     buf = io.BytesIO()
@@ -147,7 +150,7 @@ def payout_share(request, brand_id):
         basis, name = qp.get("basis"), "Swiggy" if platform == "swiggy" else "Zomato"
         title = f"{brand.name} - {name} payout analytics - {period}"
         subtitle += f". Percentages are of {'gross' if basis == 'gross' else 'net'} sales."
-        pdf = build_analytics_pdf(title, subtitle, _analytics(cycles, platform), basis, qp.get("detail") == "1")
+        pdf = build_analytics_pdf(title, subtitle, _analytics(cycles, platform), basis, True)  # always with the sub-lines, like the Excel
     else:
         title = f"{brand.name} - Payouts - {period}"
         pdf = build_pdf(title, subtitle, cycles)
