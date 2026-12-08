@@ -170,7 +170,7 @@ def _compact(outlets, names, f, base, start, end, p_start, p_end) -> dict:
         rows[r_["cycle__outlet_id"]][r_["cycle__platform_id"]] = (float(r_["net"] or 0), float(r_["pay"] or 0))
         card[r_["cycle__outlet_id"]].setdefault(r_["cycle__platform_id"], {})["payout"] = float(r_["pay"] or 0)
     by_outlet = [{"name": names[oid], **{pl: rows[oid].get(pl) for pl in mapped}, "payout": sum(v[1] for v in rows[oid].values())} for oid in sorted(outlets, key=lambda i: names[i]) if rows.get(oid)]
-    scorecards = [{"name": names[oid], "by": card[oid]} for oid in sorted(outlets, key=lambda i: -(sum((v.get("sales") or 0) for v in card[oid].values()))) if card.get(oid)]
+    scorecards = [{"name": names[oid], "by": card[oid]} for oid in sorted(outlets, key=lambda i: -(sum((v.get("sales") or 0) for v in card.get(i, {}).values()))) if card.get(oid)]
     return {"platforms": out, "outlets": by_outlet, "scorecards": scorecards}
 
 

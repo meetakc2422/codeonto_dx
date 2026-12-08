@@ -79,6 +79,7 @@ api = [
     path("auth/password/reset", auth_api.reset_password),
     path("staff/clients", staff_api.clients),
     path("staff/clients/<int:client_id>", staff_api.client_detail),
+    path("staff/clients/<int:client_id>/daily-report-test", staff_api.client_report_test),
     path("staff/clients/<int:client_id>/ids/<slug:platform>", staff_api.client_ids),
     path("industries", outlets.industries),
     path("clients", outlets.clients),

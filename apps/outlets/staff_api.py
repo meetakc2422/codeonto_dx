@@ -26,7 +26,7 @@ class IsStaff(BasePermission):
 
 def _client_json(c: Client, counts: bool = True) -> dict:
     data = {"id": c.id, "name": c.name, "contact_name": c.contact_name, "contact_email": c.contact_email,
-            "contact_phone": c.contact_phone, "is_active": c.is_active}
+            "contact_phone": c.contact_phone, "is_active": c.is_active, "daily_report": c.daily_report}
     if counts:
         data.update({"brands": c.n_brands, "users": c.n_users,
                      "ids": {"zomato": c.n_zomato, "swiggy": c.n_swiggy, "google": c.n_google}})
@@ -43,8 +43,9 @@ def _with_counts(qs):
 
 def _fields(data: dict) -> dict:
     out = {k: (data.get(k) or "").strip() for k in ("name", "contact_name", "contact_email", "contact_phone") if k in data}
-    if "is_active" in data:
-        out["is_active"] = bool(data["is_active"])
+    for flag in ("is_active", "daily_report"):
+        if flag in data:
+            out[flag] = bool(data[flag])
     return out
 
 
@@ -90,6 +91,30 @@ def client_detail(request, client_id):
                        "email": m.user.email, "role": m.role, "is_active": m.user.is_active,
                        "last_login": m.user.last_login} for m in users],
     })
+
+
+@api_view(["POST"])
+@permission_classes([IsStaff])
+def client_report_test(request, client_id):
+    """Send yesterday's report of the client's first brand to a number typed in (usually our own), to check it before switching on."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.alerts import daily_report
+
+    c = get_object_or_404(Client, pk=client_id)
+    phone = str(request.data.get("phone") or "").strip()
+    if len([ch for ch in phone if ch.isdigit()]) < 10:
+        return Response({"detail": "Enter a 10 digit mobile number"}, status=400)
+    brand = c.brands.filter(is_active=True).order_by("name").first()
+    if not brand:
+        return Response({"detail": "This client has no brand yet"}, status=400)
+    day = timezone.now().astimezone(daily_report.IST).date() - timedelta(days=1)
+    error, _ = daily_report.send_report(brand, day, phone)
+    if error:
+        return Response({"detail": f"Not sent: {error}"}, status=400)
+    return Response({"ok": True, "brand": brand.name})
 
 
 @api_view(["GET", "POST"])

@@ -5543,7 +5543,9 @@ async function renderClient(page, clientId) {
         <label>Email<input name="contact_email" type="email" value="${esc(c.contact_email)}"></label>
         <label>Phone<input name="contact_phone" value="${esc(c.contact_phone)}"></label>
         <label class="check"><input type="checkbox" name="is_active" ${c.is_active ? "checked" : ""}> Active</label>
+        <label class="check" title="Yesterday's sales report to the phone above, each morning once Zomato and Swiggy figures are in"><input type="checkbox" name="daily_report" ${c.daily_report ? "checked" : ""}> Daily sales report on WhatsApp</label>
         <button class="btn blue" type="submit">Save</button>
+        <button class="btn light" type="button" id="reportTest">Send test report</button>
       </form>
     </div>
 
@@ -5597,9 +5599,19 @@ async function renderClient(page, clientId) {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await apiJSON(`/staff/clients/${clientId}`, "PATCH", { ...Object.fromEntries(f), is_active: f.get("is_active") === "on" });
+      await apiJSON(`/staff/clients/${clientId}`, "PATCH", { ...Object.fromEntries(f), is_active: f.get("is_active") === "on", daily_report: f.get("daily_report") === "on" });
       toast("Client saved"); renderClient(page, clientId);
     } catch (err) { toast(userMessage(err)); }
+  });
+  $("#reportTest").addEventListener("click", async (e) => {
+    const phone = prompt("Send yesterday's report on WhatsApp to which number? (use your own to check it)");
+    if (!phone) return;
+    e.target.disabled = true;
+    try {
+      const r = await apiJSON(`/staff/clients/${clientId}/daily-report-test`, "POST", { phone });
+      toast(`Test report for ${r.brand} sent`);
+    } catch (err) { toast(userMessage(err)); }
+    e.target.disabled = false;
   });
 
   // ids
