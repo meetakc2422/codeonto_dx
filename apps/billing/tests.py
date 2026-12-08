@@ -86,28 +86,36 @@ class BillingTests(TestCase):
         sub.save()
         self.assertTrue(self.locks(self.owner)["reviews"])
 
-    def test_owner_sees_billing_others_dont(self):
+    def test_only_staff_see_billing(self):
         self.subscribe(self.growth, outlet_limit=2)
         Invoice.objects.create(client=self.client_obj, number="INV-1", period_start=date(2026, 10, 1), period_end=date(2026, 10, 31),
                                subtotal=D("100"), gst=D("18"), total=D("118"), issued_on=date(2026, 11, 1))
         Invoice.objects.create(client=self.other, number="INV-2", period_start=date(2026, 10, 1), period_end=date(2026, 10, 31),
                                subtotal=D("1"), gst=D("0"), total=D("1"), issued_on=date(2026, 11, 1))
-        b = self.as_user(self.owner).get(f"/api/clients/{self.client_obj.pk}/billing").json()
+        b = self.as_user(self.staff).get(f"/api/clients/{self.client_obj.pk}/billing").json()
         self.assertEqual((b["subscription"]["plan"], b["subscription"]["outlet_limit"], b["usage"]["outlets"], b["usage"]["logins"]), ("growth", 2, 3, 3))
         self.assertEqual([i["number"] for i in b["invoices"]], ["INV-1"])
-        for user in (self.manager, self.viewer):
+        for user in (self.owner, self.manager, self.viewer):
             self.assertEqual(self.as_user(user).get(f"/api/clients/{self.client_obj.pk}/billing").status_code, 403)
         self.assertEqual(self.as_user(self.other_owner).get(f"/api/clients/{self.client_obj.pk}/billing").status_code, 404)
         self.assertEqual(APIClient().get(f"/api/clients/{self.client_obj.pk}/billing").status_code, 401)
 
-    def test_owner_can_request_but_not_set_a_plan(self):
-        res = self.as_user(self.owner).post(f"/api/clients/{self.client_obj.pk}/billing/requests", {"plan": "pro", "cycle": "annual", "outlets": 3}, format="json")
-        self.assertEqual(res.status_code, 201)
+    def test_only_staff_can_request_or_set_a_plan(self):
+        url = f"/api/clients/{self.client_obj.pk}/billing"
+        body = {"plan": "pro", "cycle": "annual", "outlets": 3}
+        for user in (self.owner, self.manager):
+            self.assertEqual(self.as_user(user).post(f"{url}/requests", body, format="json").status_code, 403)
+            self.assertEqual(self.as_user(user).patch(url, {"plan": "pro", "status": "active"}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.other_owner).post(f"{url}/requests", body, format="json").status_code, 404)
+        self.assertEqual(self.as_user(self.staff).post(f"{url}/requests", body, format="json").status_code, 201)
         r = PlanRequest.objects.get()
-        self.assertEqual((r.plan.code, r.cycle, r.outlets, r.quoted_total, r.requested_by), ("pro", "annual", 3, D("53064.60"), self.owner))
-        self.assertEqual(self.as_user(self.owner).patch(f"/api/clients/{self.client_obj.pk}/billing", {"plan": "pro", "status": "active"}, format="json").status_code, 403)
-        self.assertEqual(self.as_user(self.manager).post(f"/api/clients/{self.client_obj.pk}/billing/requests", {"plan": "pro"}, format="json").status_code, 403)
-        self.assertEqual(self.as_user(self.other_owner).post(f"/api/clients/{self.client_obj.pk}/billing/requests", {"plan": "pro"}, format="json").status_code, 404)
+        self.assertEqual((r.plan.code, r.cycle, r.outlets, r.quoted_total, r.requested_by), ("pro", "annual", 3, D("53064.60"), self.staff))
+
+    def test_only_staff_see_alert_settings(self):
+        url = f"/api/clients/{self.client_obj.pk}/alert-recipients"
+        for user in (self.owner, self.manager, self.viewer):
+            self.assertEqual(self.as_user(user).get(url).status_code, 403)
+        self.assertEqual(self.as_user(self.staff).get(url).status_code, 200)
 
     def test_staff_sets_plan_and_closes_requests(self):
         PlanRequest.objects.create(client=self.client_obj, plan=self.pro, cycle="monthly", outlets=3)
@@ -119,6 +127,15 @@ class BillingTests(TestCase):
         self.assertFalse(PlanRequest.objects.filter(is_open=True).exists())
         self.assertEqual(self.as_user(self.staff).patch(f"/api/clients/{self.client_obj.pk}/billing", {"status": "bogus"}, format="json").status_code, 400)
         self.assertEqual(self.as_user(self.staff).patch(f"/api/clients/{self.client_obj.pk}/billing", {"trial_ends_on": "not a date"}, format="json").status_code, 400)
+
+    def test_team_login_email_can_be_changed(self):
+        url = f"/api/clients/{self.client_obj.pk}/team/{self.viewer.pk}"
+        self.assertEqual(self.as_user(self.owner).patch(url, {"email": "new@example.com"}, format="json").status_code, 200)
+        self.assertEqual(self.as_user(self.owner).patch(url, {"email": "nonsense"}, format="json").status_code, 400)
+        self.assertEqual(self.as_user(self.owner).patch(url, {"is_active": True}, format="json").status_code, 200)
+        self.viewer.refresh_from_db()
+        self.assertEqual(self.viewer.email, "new@example.com")
+        self.assertEqual(self.as_user(self.manager).patch(url, {"email": "x@example.com"}, format="json").status_code, 403)
 
     def test_starter_login_limit(self):
         self.subscribe(self.starter)

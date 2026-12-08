@@ -1,10 +1,11 @@
 """Alert settings for a client: who gets WhatsApp / email alerts, for which brands or outlets, which alert types, and
-quiet hours. Client owners/managers and Codeonto staff can edit; a test button checks a number works."""
+quiet hours. Only Compass staff can see or edit it; a test button checks a number works."""
 
 from datetime import time
 
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.outlets import access
@@ -19,7 +20,8 @@ TOGGLES = ["offline_alerts", "online_alerts", "stock_out_alerts", "review_alerts
 
 def _client(request, client_id):
     client = access.get_client(request.user, client_id)
-    access.require_manage(request.user)
+    if not access.is_staff(request.user):
+        raise PermissionDenied("Only Compass staff can change alert settings.")
     return client
 
 

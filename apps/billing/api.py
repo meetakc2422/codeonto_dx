@@ -36,9 +36,10 @@ def _plan_json(p: Plan) -> dict:
 
 
 def _client_for_billing(request, client_id):
-    """Owners see their own billing; staff see any client's."""
+    """Billing is for Compass staff only."""
     client = access.get_client(request.user, client_id)
-    access.require_manage(request.user)
+    if not access.is_staff(request.user):
+        raise PermissionDenied("Only Compass staff can see billing.")
     return client
 
 
@@ -61,11 +62,9 @@ def plan_quote(request):
 
 @api_view(["GET", "PATCH"])
 def client_billing(request, client_id):
-    """GET the plan, usage, requests and invoices.  PATCH (staff only) {plan, status, cycle, outlet_limit, trial_ends_on, current_period_end, notes}."""
+    """GET the plan, usage, requests and invoices.  PATCH {plan, status, cycle, outlet_limit, trial_ends_on, current_period_end, notes}."""
     client = _client_for_billing(request, client_id)
     if request.method == "PATCH":
-        if not access.is_staff(request.user):
-            raise PermissionDenied("Only Codeonto staff can change a plan. Use Choose plan to ask for one.")
         d = request.data
         sub = subscription(client)
         plan = get_object_or_404(Plan, code=d["plan"]) if d.get("plan") else (sub.plan if sub else None)
@@ -99,7 +98,7 @@ def client_billing(request, client_id):
         "client": {"id": client.id, "name": client.name},
         "subscription": None if sub is None else {
             **_plan_json(sub.plan), "plan": sub.plan.code, "status": sub.status, "cycle": sub.cycle, "outlet_limit": sub.outlet_limit,
-            "trial_ends_on": sub.trial_ends_on, "current_period_end": sub.current_period_end, "notes": sub.notes if access.is_staff(request.user) else "",
+            "trial_ends_on": sub.trial_ends_on, "current_period_end": sub.current_period_end, "notes": sub.notes,
             "trial_expired": sub.status == "trial" and bool(sub.trial_ends_on) and sub.trial_ends_on < date.today()},
         "usage": {"outlets": outlets_used, "logins": logins_used},
         "requests": [{"id": r.id, "plan": r.plan.name, "cycle": r.cycle, "outlets": r.outlets, "quoted_total": float(r.quoted_total) if r.quoted_total is not None else None,

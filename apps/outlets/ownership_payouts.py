@@ -28,7 +28,7 @@ def _breakup(request, client_id):
     """(client, start, end, [per platform: {platform, sides: {coco, foco}, rows}]). ?brand= narrows to one brand."""
     client = access.get_client(request.user, client_id)
     if not access.is_staff(request.user) and not unlocked(client, "reconciliation"):
-        raise PermissionDenied("Your plan doesn't include this. The account owner can upgrade under Billing.")
+        raise PermissionDenied("Your plan doesn't include this. Contact SocialSpork to upgrade.")
     start, end, platforms = read_query(request)
     outlets = access.in_scope(BrandOutlet.objects.filter(brand__client=client, brand__is_active=True, is_active=True),
                               request.user, "id")

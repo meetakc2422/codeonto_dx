@@ -4,6 +4,7 @@ Codeonto staff can use it for any client."""
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
@@ -64,7 +65,7 @@ def team(request, client_id):
         return Response({"detail": f"Username '{username}' is taken"}, status=400)
     sub = getattr(client, "subscription", None)
     if sub and sub.plan.max_logins and not access.is_staff(request.user) and client.members.filter(user__is_active=True).count() >= sub.plan.max_logins:
-        return Response({"detail": f"Your {sub.plan.name} plan includes {sub.plan.max_logins} logins. Disable one or upgrade under Billing."}, status=400)
+        return Response({"detail": f"Your {sub.plan.name} plan includes {sub.plan.max_logins} logins. Disable one or contact SocialSpork to upgrade."}, status=400)
     try:
         outlets = _outlets(client, d.get("outlet_ids", [])) if role == "manager" else []
     except ValueError as e:
@@ -87,7 +88,7 @@ def team(request, client_id):
 
 @api_view(["PATCH", "DELETE"])
 def team_member(request, client_id, user_id):
-    """PATCH {role?, outlet_ids?, is_active?, password?}. Everything is checked before anything is saved.
+    """PATCH {role?, outlet_ids?, is_active?, password?, email?}. Everything is checked before anything is saved.
     DELETE removes the login (staff only; owners disable instead)."""
     client = _client(request, client_id)
     m = get_object_or_404(ClientUser.objects.select_related("user"), client=client, user_id=user_id)
@@ -110,6 +111,12 @@ def team_member(request, client_id, user_id):
         return Response({"detail": str(e)}, status=400)
     if role == "manager" and not outlets:
         return Response({"detail": "Pick at least one outlet for this manager"}, status=400)
+    email = str(d.get("email", m.user.email) or "").strip()
+    if "email" in d and email:
+        try:
+            validate_email(email)
+        except ValidationError:
+            return Response({"detail": "Enter a valid email address"}, status=400)
     if d.get("password"):
         try:
             validate_password(d["password"], m.user)
@@ -123,5 +130,6 @@ def team_member(request, client_id, user_id):
             m.user.is_active = bool(d["is_active"])
         if d.get("password"):
             m.user.set_password(d["password"])
-        m.user.save(update_fields=["is_active", "password"])
+        m.user.email = email
+        m.user.save(update_fields=["is_active", "password", "email"])
     return Response(_member_json(m))

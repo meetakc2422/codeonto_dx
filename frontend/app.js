@@ -272,7 +272,8 @@ function renderSidebar() {
     html += navLink("overview", "Overview");
   }
   html += `<div class="nav-group">Setup</div>${state.me?.outlet_limited ? "" : navLink("setup", "Brands & Outlets")}` +
-    (state.me?.can_manage && state.me?.client ? navLink("team", "Team") + navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
+    (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
+    (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
   if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("reply_service", "Reply service")}`;
   $("#sidebar").innerHTML = html;
 }
@@ -464,10 +465,10 @@ async function render() {
     return renderProfile(page);
   }
 
-  // owners manage their own team; staff arrive from a client's page with its id in the address
+  // alert settings and billing are for SocialSpork staff, who arrive from a client's page with its id in the address
   if (route === "alert-settings") {
     const clientId = Number(routeParam()) || state.me.client?.id;
-    if (!state.me.can_manage || !clientId) { location.hash = state.me.is_staff ? "#/clients" : "#/overview"; return; }
+    if (!state.me.is_staff || !clientId) { location.hash = state.me.is_staff ? "#/clients" : "#/overview"; return; }
     $("#filters").style.display = "none";
     try { await renderAlertSettings(page, clientId); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
@@ -488,7 +489,7 @@ async function render() {
   // the client's plan; staff arrive from a client's page with its id in the address
   if (route === "billing") {
     const clientId = Number(routeParam()) || state.me.client?.id;
-    if (!state.me.can_manage || !clientId) { location.hash = state.me.is_staff ? "#/clients" : "#/overview"; return; }
+    if (!state.me.is_staff || !clientId) { location.hash = state.me.is_staff ? "#/clients" : "#/overview"; return; }
     $("#filters").style.display = "none";
     try {
       await renderBilling(page, clientId);
@@ -2320,8 +2321,8 @@ const PLAN_STATUS = { trial: "Trial", active: "Active", past_due: "Payment overd
 function renderLocked(page, module) {
   page.innerHTML = `<div class="card empty-state">${icon("lock")}
     <h3>${esc(module.name)} isn't in your plan</h3>
-    <p>${state.me.can_manage ? "Upgrade your plan to unlock it. Your data is kept and appears as soon as you do." : "Ask your account owner to upgrade the plan to unlock it."}</p>
-    ${state.me.can_manage && state.me.client ? '<div class="btn-row" style="justify-content:center;margin-top:14px"><a class="btn blue" href="#/billing">See plans</a></div>' : ""}</div>`;
+    <p>Contact SocialSpork to upgrade your plan. Your data is kept and appears as soon as you do.</p>
+    ${state.me.is_staff && state.me.client ? '<div class="btn-row" style="justify-content:center;margin-top:14px"><a class="btn blue" href="#/billing">See plans</a></div>' : ""}</div>`;
 }
 
 async function renderBilling(page, clientId) {
@@ -5978,6 +5979,7 @@ async function renderTeam(page, clientId) {
             <td class="muted">${u.last_login ? timeAgo(u.last_login) : "never"}</td>
             <td>${self ? "" : `<div class="btn-row">
               ${u.role === "manager" ? '<button class="btn light" data-outlets>Outlets</button>' : ""}
+              <button class="btn light" data-email>Email</button>
               <button class="btn light" data-pass>Password</button>
               <button class="btn light" data-toggle>${u.is_active ? "Disable" : "Enable"}</button>
               ${state.me.is_staff ? `<button class="icon-del" data-delete title="Delete login" aria-label="Delete ${esc(u.username)}">${icon("trash")}</button>` : ""}</div>`}</td>
@@ -6019,6 +6021,30 @@ async function renderTeam(page, clientId) {
         toast("Outlets updated");
         renderTeam(page, clientId);
       } catch (err) { toast(userMessage(err)); }
+    });
+  };
+
+  const openEmail = (tr, u) => {
+    page.querySelector(".team-edit")?.remove();
+    const edit = document.createElement("tr");
+    edit.className = "team-edit";
+    edit.innerHTML = `<td colspan="5"><form>
+      <p class="team-hint">Email for ${esc(u.username)}. Password resets and login codes are sent here.</p>
+      <div class="form-row"><label>Email<input name="email" type="email" autocomplete="off" value="${esc(u.email)}"></label></div>
+      <p class="login-error"></p>
+      <div class="btn-row"><button class="btn blue" type="submit">Save email</button><button class="btn light" type="button" data-cancel>Cancel</button></div>
+    </form></td>`;
+    tr.after(edit);
+    const form = edit.querySelector("form");
+    form.elements.email.focus();
+    edit.querySelector("[data-cancel]").addEventListener("click", () => edit.remove());
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await apiJSON(`/clients/${clientId}/team/${u.id}`, "PATCH", { email: form.elements.email.value.trim() });
+        toast("Email updated");
+        renderTeam(page, clientId);
+      } catch (err) { edit.querySelector(".login-error").textContent = userMessage(err); }
     });
   };
 
@@ -6082,6 +6108,7 @@ async function renderTeam(page, clientId) {
       renderTeam(page, clientId);
     });
     tr.querySelector("[data-outlets]")?.addEventListener("click", () => openPicker(tr, u, "manager"));
+    tr.querySelector("[data-email]").addEventListener("click", () => openEmail(tr, u));
     tr.querySelector("[data-pass]").addEventListener("click", () => openPassword(tr, u));
     tr.querySelector("[data-delete]")?.addEventListener("click", () => openDelete(tr, u));
     tr.querySelector("[data-toggle]").addEventListener("click", async () => {
