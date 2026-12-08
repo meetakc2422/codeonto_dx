@@ -50,7 +50,7 @@ def send_report(brand, day: date, phone: str) -> tuple[str | None, str]:
     request = SimpleNamespace(user=_SYSTEM, query_params={"start": day.isoformat(), "end": day.isoformat()})
     pdf = _pdf_bytes(request, brand.id)[0]
     when = f"{day.day} {day:%b %Y}"
-    link = _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + keep_shared_pdf(pdf, f"{brand.name} - Sales report - {when}.pdf")["path"]
+    link = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + keep_shared_pdf(pdf, f"{brand.name} - Sales report - {when}.pdf")["path"]
     return _whatsapp(phone, _cfg("WHATSAPP_TEMPLATE_DAILY_REPORT", "daily_sales_report"), [brand.name, when, link]), link
 
 
@@ -59,7 +59,7 @@ def _tell_team(late: list[str], day: date) -> None:
     if not to:
         log.warning("daily report: ALERT_OPS_EMAILS is empty, so the team was not told about: %s", "; ".join(late))
         return
-    send_mail(f"SocialSpork: daily report not sent for {len(late)} brand(s)", f"Figures for {day} are not in yet:\n\n" + "\n".join(late), None, to)
+    send_mail(f"Compass: daily report not sent for {len(late)} brand(s)", f"Figures for {day} are not in yet:\n\n" + "\n".join(late), None, to)
 
 
 def run(now=None, dry_run: bool = False) -> list[str]:

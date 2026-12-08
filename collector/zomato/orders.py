@@ -32,7 +32,7 @@ BATCH = cfg.integer("ORDERS_BATCH", 10)  # outlets per report (Zomato takes a co
 POLL_TRIES = cfg.integer("ORDERS_POLL_TRIES", 30)
 POLL_SEC = cfg.integer("ORDERS_POLL_SEC", 3)
 REPORT_TYPE = cfg.text("ORDERS_DOWNLOAD_TYPE", "all_orders")  # set to "none" to leave it out, as an older script did
-SKIP_LOGINS = {x.strip() for x in cfg.text("ORDERS_SKIP_LOGINS").split(",") if x.strip()}  # logins to leave out of this run, e.g. paras while its id is being fixed
+SKIP_LOGINS = {x.strip() for x in cfg.text("ORDERS_SKIP_LOGINS").split(",") if x.strip()}  # logins to leave out of this run, e.g. one whose id is being fixed
 PACE_SEC = cfg.numbers("ORDERS_PACE_SEC", "2,4")  # pause between reports, so a long backfill stays under Zomato's limits
 ITEM_SPLIT = re.compile(r",\s*(?=\d+\s*x\s)")
 ITEM = re.compile(r"^\s*(\d+)\s*x\s*(.+?)\s*$", re.S)

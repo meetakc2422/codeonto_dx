@@ -35,7 +35,7 @@ export default function FilterBar({ title, dark }: { title: string; dark?: boole
     { text: 'Cancel', style: 'cancel' },
     { text: 'Delete', style: 'destructive', onPress: async () => {
       try { await apiClient.post('/auth/account/delete-request'); logout(); }
-      catch { Alert.alert('Could not send the request', 'Please try again, or email consult@socialspork.com.'); }
+      catch { Alert.alert('Could not send the request', 'Please try again, or email operations@codeonto.com.'); }
     } },
   ]);
   const router = useRouter();

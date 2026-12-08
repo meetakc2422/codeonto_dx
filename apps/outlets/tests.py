@@ -676,7 +676,7 @@ class AccountDeletionRequestTests(TestCase):
             self.assertEqual(self.client.post("/api/auth/account/delete-request").status_code, 200)
         self.assertEqual(AccountDeletionRequest.objects.filter(user=user).count(), 1)
         self.assertEqual(send.call_count, 1)
-        self.assertEqual(send.call_args[0][0].to, ["consult@socialspork.com"])
+        self.assertEqual(send.call_args[0][0].to, ["operations@codeonto.com"])
 
     def test_the_support_page_is_public(self):
         self.assertEqual(self.client.get("/support").status_code, 200)

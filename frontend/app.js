@@ -465,7 +465,7 @@ async function render() {
     return renderProfile(page);
   }
 
-  // alert settings and billing are for SocialSpork staff, who arrive from a client's page with its id in the address
+  // alert settings and billing are for Compass staff, who arrive from a client's page with its id in the address
   if (route === "alert-settings") {
     const clientId = Number(routeParam()) || state.me.client?.id;
     if (!state.me.is_staff || !clientId) { location.hash = state.me.is_staff ? "#/clients" : "#/overview"; return; }
@@ -2321,7 +2321,7 @@ const PLAN_STATUS = { trial: "Trial", active: "Active", past_due: "Payment overd
 function renderLocked(page, module) {
   page.innerHTML = `<div class="card empty-state">${icon("lock")}
     <h3>${esc(module.name)} isn't in your plan</h3>
-    <p>Contact SocialSpork to upgrade your plan. Your data is kept and appears as soon as you do.</p>
+    <p>Contact Codeonto to upgrade your plan. Your data is kept and appears as soon as you do.</p>
     ${state.me.is_staff && state.me.client ? '<div class="btn-row" style="justify-content:center;margin-top:14px"><a class="btn blue" href="#/billing">See plans</a></div>' : ""}</div>`;
 }
 

@@ -24,4 +24,4 @@ def unlocked(client, module_code: str) -> bool:
 
 def require_module(user, brand, module_code: str) -> None:
     if not is_staff(user) and not unlocked(brand.client, module_code):
-        raise PermissionDenied("Your plan doesn't include this. Contact SocialSpork to upgrade.")
+        raise PermissionDenied("Your plan doesn't include this. Contact Codeonto to upgrade.")

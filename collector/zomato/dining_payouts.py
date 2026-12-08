@@ -5,7 +5,7 @@ Zomato builds the dining payout statement as an Excel report and emails it, so t
   2. wait for the email in the mailbox the report is sent to, and download the attachment,
   3. read its "Transactions summary" sheet and save one row per bill.
 
-Run:  python run.py zomato dining_payouts --account paras --res-id 111,222 --start 2026-07-01 --end 2026-11-18
+Run:  python run.py zomato dining_payouts --account codeonto --res-id 111,222 --start 2026-07-01 --end 2026-11-18
       A long range is split into windows of DINING_REPORT_DAYS (default 92, about a quarter), one email per window.
 Load a report you already have, without asking Zomato again:
       python -m zomato.dining_payouts load path/to/Consolidated_payout_report.xlsx [--res-id 111,222]

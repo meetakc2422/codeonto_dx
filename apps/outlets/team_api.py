@@ -65,7 +65,7 @@ def team(request, client_id):
         return Response({"detail": f"Username '{username}' is taken"}, status=400)
     sub = getattr(client, "subscription", None)
     if sub and sub.plan.max_logins and not access.is_staff(request.user) and client.members.filter(user__is_active=True).count() >= sub.plan.max_logins:
-        return Response({"detail": f"Your {sub.plan.name} plan includes {sub.plan.max_logins} logins. Disable one or contact SocialSpork to upgrade."}, status=400)
+        return Response({"detail": f"Your {sub.plan.name} plan includes {sub.plan.max_logins} logins. Disable one or contact Codeonto to upgrade."}, status=400)
     try:
         outlets = _outlets(client, d.get("outlet_ids", [])) if role == "manager" else []
     except ValueError as e:
