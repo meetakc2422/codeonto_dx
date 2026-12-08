@@ -135,11 +135,13 @@ export default function StockOuts() {
               <Text style={s.sub}>about {rupeesShort(Math.round((loss.low + loss.high) / 2))} · between {rupeesShort(loss.low)} and {rupeesShort(loss.high)} · only each stock-out's first 3 days count</Text>
               {(loss.items || []).slice(0, 8).map((i: any) => {
                 const top = Math.max(...(loss.items || []).map((x: any) => x.high || 0), 1);
+                const now = (d.top_sellers_out?.items || []).find((x: any) => x.item_name === i.item_name);  // out right now: what a whole normal day of it is worth
+                const day = now?.day_high ? Math.round((now.day_low + now.day_high) / 2) : 0;
                 return (
                   <View key={i.item_name} style={s.lossRow}>
                     <View style={{ flex: 1 }}>
                       <Text style={s.itemSm}>{i.item_name}</Text>
-                      <Text style={s.sub}>{i.outlets} outlet{i.outlets === 1 ? '' : 's'}{i.price ? ` · ₹${inr.format(i.price)} each` : ''}</Text>
+                      <Text style={s.sub}>{i.outlets} outlet{i.outlets === 1 ? '' : 's'}{i.price ? ` · ₹${inr.format(i.price)} each` : ''}{day ? ` · about ${rupeesShort(day)} a day if it stays out` : ''}</Text>
                       <View style={s.bar}><View style={[s.barFill, { width: `${Math.max(4, (100 * i.high) / top)}%` }]} /></View>
                     </View>
                     <Text style={s.amt}>{rupeesShort(Math.round((i.low + i.high) / 2))}</Text>

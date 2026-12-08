@@ -3686,6 +3686,8 @@ function topSellerStrip(summary, periodWord = "in this period") {
   const t = summary.top_sellers_out, rej = summary.stock_rejections, per = summary.period_loss;
   const hasPer = !!(per && per.high);
   const items = hasPer ? per.items : (t?.items || []);
+  const nowByName = new Map((t?.items || []).map((x) => [x.item_name, x]));
+  const dayOf = (name) => { const x = nowByName.get(name); return x && x.day_high ? Math.round((x.day_low + x.day_high) / 2) : 0; };  // what a whole normal day of this dish is worth, for a dish that is out right now
   if (!items.length && !(rej && rej.orders)) return `<div class="so-loss"><div class="so-loss-main"><span class="so-loss-label">Best sellers lost to stock-outs</span><small>none ${esc(periodWord)}, or not enough order history to value them</small></div></div>`;
   const range = (lo, hi) => (hi ? `${rupeesShort(lo)} – ${rupeesShort(hi)}` : "");
   const since = (ts) => new Date(ts).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
@@ -3697,14 +3699,17 @@ function topSellerStrip(summary, periodWord = "in this period") {
           return `<div class="sl-head"><b class="sl-big">${rupeesShort(Math.round((lo + hi) / 2))}</b>
             <span class="sl-sub">about, ${hasPer ? esc(periodWord) : "so far today"} <span class="muted">(somewhere between ${rupeesShort(lo)} and ${rupeesShort(hi)})</span></span></div>`;
         })()}
-        ${hasPer && t?.items?.length ? `<p class="sl-now"><b>${plural(t.items.length, "best dish", "best dishes")}</b> ${t.items.length === 1 ? "is" : "are"} out right now${t.high ? `, costing about <b>${rupeesShort(Math.round((t.low + t.high) / 2))}</b> so far today` : ""}.</p>` : ""}
+        ${hasPer && t?.items?.length ? `<p class="sl-now"><b>${plural(t.items.length, "best dish", "best dishes")}</b> ${t.items.length === 1 ? "is" : "are"} out right now${t.high ? `, costing about <b>${rupeesShort(Math.round((t.low + t.high) / 2))}</b> so far today` : ""}${(() => {
+          const lo = t.items.reduce((a, x) => a + (x.day_low || 0), 0), hi = t.items.reduce((a, x) => a + (x.day_high || 0), 0);
+          return hi ? `. A full day out would cost about <b>${rupeesShort(Math.round((lo + hi) / 2))}</b> <span class="muted">(${rupeesShort(lo)} – ${rupeesShort(hi)})</span>` : "";
+        })()}.</p>` : ""}
         <div class="so-loss-items sl-list" id="lossItems">${(() => {
           const top = Math.max(...items.map((x) => x.high || 0), 1);
           return items.slice(0, 20).map((i) => {
             const priced = (hasPer || i.enough_history) && i.high;
             const click = hasPer && i.episodes?.length;
             return `<div class="sl-row ${click ? "clickable" : ""}" ${click ? `data-lossitem="${esc(i.item_name)}" role="button" tabindex="0"` : ""}>
-              <div class="sl-name"><b>${esc(i.item_name)}</b><small>${plural(i.outlets, "outlet")}${i.price ? ` · ₹${inr.format(i.price)} each` : ""}</small></div>
+              <div class="sl-name"><b>${esc(i.item_name)}</b><small>${plural(i.outlets, "outlet")}${i.price ? ` · ₹${inr.format(i.price)} each` : ""}${dayOf(i.item_name) ? ` · about ${rupeesShort(dayOf(i.item_name))} a day if it stays out` : ""}</small></div>
               <div class="sl-bar"><i style="width:${priced ? Math.max(4, (100 * i.high) / top) : 0}%"></i></div>
               <b class="sl-amt">${priced ? rupeesShort(Math.round((i.low + i.high) / 2)) : "—"}</b></div>`;
           }).join("");

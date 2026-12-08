@@ -216,8 +216,12 @@ def _top_sellers_out_one(active: list[StockOut], now: datetime, platform) -> dic
         enough = n >= MIN_DAYS
         loss = expected_loss(rate, s.first_detected_at, now, price) if enough else {"units": None, "high": None, "low": None}
         m = merged.setdefault(s.item_name, {"item_name": s.item_name, "outlets": 0, "since": s.first_detected_at, "units": 0.0, "low": 0, "high": 0,
-                                            "price": price, "enough_history": True})
+                                            "price": price, "enough_history": True, "day_low": 0, "day_high": 0})
         m["outlets"] += 1
+        if enough and price:  # what a whole normal day of this dish is worth at this outlet: the figure that says how much it matters if it stays out
+            day_high = sum(rate.values()) * price
+            m["day_high"] += round(day_high)
+            m["day_low"] += round(day_high * LOW_FACTOR)
         m["since"] = min(m["since"], s.first_detected_at)
         m["enough_history"] = m["enough_history"] and enough
         if loss["units"] is not None:
@@ -246,6 +250,8 @@ def top_sellers_out(active: list[StockOut], now: datetime) -> dict:
             m["units"] += it["units"]
             m["low"] += it["low"]
             m["high"] += it["high"]
+            m["day_low"] += it.get("day_low", 0)
+            m["day_high"] += it.get("day_high", 0)
             m["enough_history"] = m["enough_history"] and it["enough_history"]
             m["price"] = m["price"] or it["price"]
     items = sorted(merged.values(), key=lambda x: -x["high"])

@@ -72,6 +72,8 @@ class TopSellers(OutletsBase):
         self.assertTrue(item["enough_history"])
         self.assertEqual(item["price"], 400.0)
         self.assertLessEqual(item["low"], item["high"])
+        self.assertEqual(item["day_high"], 1200)  # a whole normal day: 3 burgers at dinner x ₹400
+        self.assertEqual(item["day_low"], 480)    # the low end keeps 40% of it
 
     def test_rate_ignores_days_the_item_was_out(self):
         today = loss.service_day(timezone.now())
