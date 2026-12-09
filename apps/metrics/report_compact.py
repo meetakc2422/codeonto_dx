@@ -36,7 +36,7 @@ def _platform_card(d, x, y, w, h, pl):
     for i, (label, value, ch) in enumerate(tiles):
         r_, c_ = divmod(i, 3)
         _tile(d, x + 10 + c_ * (tw + gap), y + h - 28 - th - r_ * (th + gap), tw, th, label, value, ch, good_when_up=label != "Delayed orders")
-    ads = f'Ad spend {_fmt(pl["ad_spend"], "currency")}  |  Discounts {_fmt(pl["discount"], "currency")}' + (f' ({pl["discount_pct"]:.0f}% of order value)' if pl["discount_pct"] is not None else "")
+    ads = f'Ad spend {_fmt(pl["ad_spend"], "currency")}  |  Discounts {_fmt(pl["discount"], "currency")}' + (f' ({pl["discount_pct"]:.0f}% on discounted orders)' if pl["discount_pct"] is not None else "")
     _text(d, x + 10, y + 26, ads, 7.2, color=MUTE)
     pay = pl["pay"]
     if pay["payout"] is not None:

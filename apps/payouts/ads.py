@@ -204,6 +204,30 @@ def _model(oid: int, cycles: list[dict], season: dict, uptime: dict, stock: dict
     return out
 
 
+# business-report figure -> our name; Zomato reports sales as gross_revenue, Swiggy as net_revenue
+DAILY_KPIS = {"ad_spend": "ads", "discount_given": "discounts", "delivered_orders": "orders", "gross_revenue": "order_value", "net_revenue": "order_value"}
+DAILY_SALES = {"zomato": "gross_revenue", "swiggy": "net_revenue"}
+
+
+def _daily_figures(request, brand_id: int, start: date, end: date) -> dict:
+    """{(outlet_id, platform): {ads, discounts, orders, order_value}} for exactly these days, from the business reports.
+    Payout statements can't give this: a cycle belongs to the day it ends, so it drags in days of the month before."""
+    qp = request.query_params
+    qs = in_scope(MetricDaily.objects.filter(outlet__brand_id=brand_id, outlet__is_active=True, kpi__code__in=DAILY_KPIS,
+                                             platform_id__in=DAILY_SALES, metric_date__range=(start, end)), request.user)
+    if outlet_ids(qp.get("outlet_id")):
+        qs = qs.filter(outlet_id__in=outlet_ids(qp.get("outlet_id")))
+    if qp.get("platform"):
+        qs = qs.filter(platform_id=qp["platform"])
+    out = defaultdict(lambda: {"ads": 0.0, "discounts": 0.0, "orders": 0, "order_value": 0.0, "net_payout": 0.0})
+    for r in qs.values("outlet_id", "platform_id", "kpi__code").annotate(total=Sum("value")):
+        code, name = r["kpi__code"], DAILY_KPIS[r["kpi__code"]]
+        if name == "order_value" and DAILY_SALES[r["platform_id"]] != code:
+            continue
+        out[(r["outlet_id"], r["platform_id"])][name] += int(r["total"]) if name == "orders" else float(r["total"])
+    return out
+
+
 @api_view(["GET"])
 def ads_performance(request, brand_id):
     brand = get_brand(request.user, brand_id)
@@ -225,7 +249,9 @@ def ads_performance(request, brand_id):
         rows.append({**cycle_numbers(c, ad_lines), "start_date": c.start_date, "end_date": c.end_date, "platform": c.platform_id, "outlet_id": c.outlet_id,
                      "outlet": c.outlet.area or c.outlet.outlet_name, "city": c.outlet.city})
     current = [r for r in rows if start <= r["end_date"] <= end]
-    previous = [r for r in rows if start - timedelta(days=span) <= r["end_date"] < start]
+    # the headline figures are for exactly the chosen days (business reports); the weeks and the model below are payout statements
+    spent = _daily_figures(request, brand_id, start, end)
+    before = _daily_figures(request, brand_id, start - timedelta(days=span), start - timedelta(days=1))
 
     # every Monday-to-Sunday payout week that overlaps the chosen dates, whole, plus the week before for the change
     by_week = defaultdict(list)
@@ -265,10 +291,10 @@ def ads_performance(request, brand_id):
         if not now:
             continue
         outlets.append({"outlet_id": oid, "outlet": rs[0]["outlet"], "city": rs[0]["city"], "platform": plat,
-                        **_totals(now), "lift": _lift(rs), "model": _model(oid, rs, seasons[plat], uptimes[plat], stocks[plat])})
+                        **_totals([spent[(oid, plat)]] if (oid, plat) in spent else []), "lift": _lift(rs), "model": _model(oid, rs, seasons[plat], uptimes[plat], stocks[plat])})
     outlets.sort(key=lambda o: -o["ads"])
 
-    return Response({"start": start, "end": end, "totals": _totals(current), "previous": _totals(previous),
+    return Response({"start": start, "end": end, "totals": _totals(list(spent.values())), "previous": _totals(list(before.values())),
                      "trend": trend, "weekly": weekly, "daily": daily, "outlets": outlets, "insights": _insights(outlets)})
 
 

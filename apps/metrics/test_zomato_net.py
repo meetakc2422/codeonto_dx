@@ -40,3 +40,12 @@ class ZomatoNetSalesTests(TestCase):
     def test_home_totals_are_unchanged(self):
         k = self.values()
         self.assertEqual(k["net_revenue"]["value"], 500)
+
+    def test_discount_share_of_all_sales(self):
+        MetricDaily.objects.create(outlet=self.brand.outlets.get(), platform_id="zomato", kpi=Kpi.objects.get(code="discount_pct_revenue"),
+                                   metric_date=date(2026, 11, 20), value=30)
+        k = self.values(module="marketplace_discounts")
+        self.assertEqual(k["discount_pct_sales"]["value"], 15)  # 150 of 1000
+        self.assertEqual(k["discount_pct_revenue"]["value"], 30)
+        self.assertEqual(k["discount_pct_sales"]["platforms"], ["zomato"])
+        self.assertEqual(self.get("kpis/discount_pct_sales/trend")[0]["value"], 15)

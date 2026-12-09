@@ -48,7 +48,24 @@ _WITH_ZOMATO_NET = """(
 )"""
 
 
+# Discount as a share of ALL sales (Zomato's own "Effective discount", discount_pct_revenue, looks only at discounted orders).
+# Also worked out when read: weighted by sales, so any period or set of outlets comes to total discount / total sales. A day
+# counts only when both figures are in, because Zomato's discounts arrive about two days after its sales.
+_DISCOUNT_OF_SALES = """
+  SELECT g.outlet_id, g.platform, sk.id, g.metric_date, 100.0 * d.value / g.value, g.value
+  FROM metric_daily g
+  JOIN kpis gk ON gk.id = g.kpi_id AND gk.code = 'gross_revenue'
+  JOIN kpis sk ON sk.code = 'discount_pct_sales'
+  JOIN metric_daily d ON d.outlet_id = g.outlet_id AND d.platform = g.platform AND d.metric_date = g.metric_date
+    AND d.kpi_id = (SELECT id FROM kpis WHERE code = 'discount_given')
+  WHERE g.value > 0
+    AND g.metric_date BETWEEN %(start)s AND %(end)s
+    AND g.outlet_id IN (SELECT id FROM brand_outlets WHERE brand_id = %(brand_id)s)"""
+
+
 def _source(module, kpi) -> str:
+    if module == "marketplace_discounts" or kpi == "discount_pct_sales":
+        return f"(SELECT outlet_id, platform, kpi_id, metric_date, value, weight FROM metric_daily UNION ALL {_DISCOUNT_OF_SALES})"
     return _WITH_ZOMATO_NET if module == "marketplace_sales" or kpi == "net_revenue" else "metric_daily"
 
 

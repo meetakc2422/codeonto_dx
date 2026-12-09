@@ -46,7 +46,7 @@ const SERIES = ["#d9480f", "#0b1229", "#f5a524", "#12a150", "#8b5cf6", "#e5484d"
 // Modules that have a dedicated page; everything else with KPIs uses the generic module page.
 const MODULE_PRIMARY = {
   marketplace_sales: "gross_revenue", marketplace_ops: "avg_prep_time", marketplace_funnel: "menu_views",
-  marketplace_ads: "ad_roi", marketplace_discounts: "discount_pct_revenue", store_uptime: "online_pct",
+  marketplace_ads: "ad_roi", marketplace_discounts: "discount_pct_sales", store_uptime: "online_pct",
   stock_outs: "stock_out_items", listings: "listing_rating", tickets: "open_tickets",
 };
 
@@ -1348,6 +1348,7 @@ async function renderModule(page, module) {
   page.innerHTML = `
     ${kpiCards(kpiRes.kpis, module, sparks)}
     ${module === "marketplace_sales" && state.platform !== "swiggy" ? `<p class="muted" style="margin:-6px 0 14px;font-size:12.5px">Net revenue: Swiggy as reported; Zomato estimated as its sales minus discount given.</p>` : ""}
+    ${module === "marketplace_discounts" ? `<p class="muted" style="margin:-6px 0 14px;font-size:12.5px">% of revenue is discount given ÷ all sales. % on discounted orders is Zomato's own figure, for orders that had a discount.</p>` : ""}
     ${funnel}
     <div class="card">
       <div class="card-head">
@@ -2610,11 +2611,11 @@ async function renderAds(page) {
     return `<span class="ad-delta ${good ? "good" : "bad"}">${pct > 0 ? "▲" : "▼"} ${Math.abs(pct)}% vs previous ${state.days === 1 ? "day" : state.days + " days"}</span>`;
   };
   const tile = (label, value, sub, delta = "") => `<div class="card kpi"><span class="kpi-label">${label}</span><div class="kpi-value">${value}</div><span class="muted">${sub}</span>${delta}</div>`;
-  const none = '<div class="card empty-state" style="margin-bottom:20px"><h3>No ad spend found in payouts for this period</h3><p>These figures come from Zomato and Swiggy payout statements. Pick a longer date range, or check that payouts are being collected.</p></div>';
+  const none = '<div class="card empty-state" style="margin-bottom:20px"><h3>No ad spend found for this period</h3><p>Pick a longer date range, or check that business reports and payouts are being collected.</p></div>';
   const empty = !t.ads && !t.discounts;
 
   if (view === "payouts") {
-    show(empty ? none : `
+    show(!d.outlets.length && !d.weekly.some((w) => w.ads || w.orders) ? none : `
     <div class="card" style="margin-bottom:20px"><div class="card-head"><h3>Payout weeks</h3>
       <small class="muted">Monday to Sunday weeks that overlap your dates · change vs the week before</small></div>
       <div class="table-wrap"><table class="ov-table ad-table"><thead><tr><th>Week</th><th class="num">Ad spend</th><th class="num">Discounts</th>
@@ -2626,7 +2627,7 @@ async function renderAds(page) {
         <td class="num ${(w.ad_pct || 0) >= 15 ? "ad-hot" : ""}">${w.ad_pct ?? "—"}%</td><td class="num">${compactINR(w.net_payout)}</td>
         <td>${esc(w.note)}</td></tr>`; }).join("")}</tbody></table></div></div>
     <div class="card"><div class="card-head"><h3>Outlets: is the ad money working?</h3>
-      <small class="muted">ads' effect after allowing for discounts, season and trend · last 12 months</small></div>
+      <small class="muted">spend and % of sales are for your dates · ads' effect is from payouts over the last 12 months</small></div>
       <div class="table-wrap"><table class="ov-table ad-table"><thead><tr><th>Outlet</th><th class="num">Ad spend</th><th class="num">% of sales</th>
         <th class="num">Orders/week<br>with · without ads</th><th class="num">Extra orders/week<br>from ads</th>
         <th class="num">Cost per extra order<br>ads · discounts</th><th>Confidence</th><th>Verdict</th></tr></thead><tbody>
@@ -2656,14 +2657,14 @@ async function renderAds(page) {
   show(alert + (empty ? none : `
     <div class="so-hero">
       <div><div class="so-big">${compactINR(t.ads)}<small>spent on ads</small></div>
-        <p>${t.ad_pct ?? "—"}% of sales · plus ${compactINR(t.discounts)} in discounts · ${inr.format(t.orders)} orders · Zomato and Swiggy payouts</p></div>
+        <p>${t.ad_pct ?? "—"}% of sales · plus ${compactINR(t.discounts)} in discounts · ${inr.format(t.orders)} orders · business reports, only the days you picked</p></div>
       <div class="so-now">Every ₹1 of ads came with<b>₹${t.roas ?? "—"} of sales</b></div>
     </div>
     <div class="grid ad-tiles" style="margin-bottom:20px">
-      ${tile("Ad spend", compactINR(t.ads), `${t.ad_pct ?? "—"}% of order value`, change(t.ads, p.ads, true))}
-      ${tile("Ads + discounts", `${t.growth_pct ?? "—"}%`, "of order value spent on growth", change(t.growth_pct, p.growth_pct, true))}
+      ${tile("Ad spend", compactINR(t.ads), `${t.ad_pct ?? "—"}% of sales`, change(t.ads, p.ads, true))}
+      ${tile("Ads + discounts", `${t.growth_pct ?? "—"}%`, "of sales spent on growth", change(t.growth_pct, p.growth_pct, true))}
       ${tile("Ad cost per order", t.ad_per_order != null ? `₹${inr.format(t.ad_per_order)}` : "—", "ad spend ÷ delivered orders", change(t.ad_per_order, p.ad_per_order, true))}
-      ${tile("Orders", inr.format(t.orders), `net payout ${compactINR(t.net_payout)}`, change(t.orders, p.orders))}
+      ${tile("Orders", inr.format(t.orders), "delivered", change(t.orders, p.orders))}
     </div>
 `) + '<div class="card" id="adDaily" style="margin-bottom:20px"></div>' + (empty ? "" : `
     ${d.insights.length ? `<div class="ad-insights">${d.insights.map((i) => `<div class="ad-insight ${i.tone}"><b>${esc(i.title)}</b><p>${esc(i.text)}</p></div>`).join("")}</div>` : ""}`));
