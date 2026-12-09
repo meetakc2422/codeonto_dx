@@ -808,7 +808,7 @@ a.btn.disabled { opacity: .45; pointer-events: none; }
 .ph-form .btn-row, .ph-form .login-error { grid-column: 1 / -1; }
 
 /* ads performance */
-.ad-tiles { grid-template-columns: repeat(4, 1fr); }
+.ad-tiles { grid-template-columns: repeat(5, 1fr); }
 .ad-delta { font-size: 12px; font-weight: 600; color: var(--muted, #64748b); }
 .ad-delta.good { color: #12a150; } .ad-delta.bad { color: #e5484d; }
 .ad-insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 20px; }
