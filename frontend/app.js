@@ -2662,7 +2662,7 @@ async function renderAds(page) {
     </div>
     <div class="grid ad-tiles" style="margin-bottom:20px">
       ${tile("Ad spend", compactINR(t.ads), `${t.ad_pct ?? "—"}% of sales`, change(t.ads, p.ads, true))}
-      ${tile("Ad spend with GST", compactINR(t.ads * 1.18), `${compactINR(t.ads * 0.18)} GST at 18% added`, change(t.ads, p.ads, true))}
+      ${tile("Ad spend incl. GST", compactINR(t.ads * 1.18), `includes ${compactINR(t.ads * 0.18)} GST (18%)`, change(t.ads, p.ads, true))}
       ${tile("Ads + discounts", `${t.growth_pct ?? "—"}%`, "of sales spent on growth", change(t.growth_pct, p.growth_pct, true))}
       ${tile("Ad cost per order", t.ad_per_order != null ? `₹${inr.format(t.ad_per_order)}` : "—", "ad spend ÷ delivered orders", change(t.ad_per_order, p.ad_per_order, true))}
       ${tile("Orders", inr.format(t.orders), "delivered", change(t.orders, p.orders))}
