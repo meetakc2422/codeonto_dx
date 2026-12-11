@@ -6495,6 +6495,7 @@ const ASK_EXAMPLES = [
   "Summarise this week's negative reviews",
   "How are Swiggy and Zomato orders trending vs last week?",
   "Which outlets have the lowest Google listing health score?",
+  "Analyse my sales this month and tell me where we can grow revenue",
 ];
 
 function ensureAssistant() {
