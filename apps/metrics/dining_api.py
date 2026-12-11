@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from apps.billing.access import require_page
 from apps.outlets.access import get_brand, in_scope, outlet_ids
 from apps.outlets.models import BrandOutlet
 from apps.payouts.dining_cycles_api import has_cycles
@@ -52,9 +53,10 @@ def _past(rid, start, end):
 
 @api_view(["GET"])
 def brand_dining(request, brand_id):
-    get_brand(request.user, brand_id)
+    brand = get_brand(request.user, brand_id)
     if request.query_params.get("summary"):  # the sidebar only needs to know whether to show the link
         return Response({"has_dining": _dining_outlets(request, brand_id).exists(), "has_dining_payouts": has_cycles(request.user, brand_id)})
+    require_page(request.user, brand.client, "dining")
     return Response(_dining_data(request, brand_id))
 
 
@@ -108,7 +110,7 @@ def brand_dining_export(request, brand_id):
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
 
-    get_brand(request.user, brand_id)
+    require_page(request.user, get_brand(request.user, brand_id).client, "dining")
     data = _dining_data(request, brand_id)
     wb = Workbook()
     past = wb.active
@@ -175,7 +177,7 @@ def _match(name, note, delivery):
 @api_view(["GET"])
 def brand_dining_menu(request, brand_id):
     """Each dining outlet's menu prices next to what the same dish costs on delivery."""
-    get_brand(request.user, brand_id)
+    require_page(request.user, get_brand(request.user, brand_id).client, "dining")
     out = []
     for bo in _dining_outlets(request, brand_id):
         rid = str(bo.zomato_id)

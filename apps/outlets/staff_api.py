@@ -26,7 +26,8 @@ class IsStaff(BasePermission):
 
 def _client_json(c: Client, counts: bool = True) -> dict:
     data = {"id": c.id, "name": c.name, "contact_name": c.contact_name, "contact_email": c.contact_email,
-            "contact_phone": c.contact_phone, "is_active": c.is_active, "daily_report": c.daily_report}
+            "contact_phone": c.contact_phone, "is_active": c.is_active, "daily_report": c.daily_report,
+            "hidden_pages": list(c.hidden_pages or [])}
     if counts:
         data.update({"brands": c.n_brands, "users": c.n_users,
                      "ids": {"zomato": c.n_zomato, "swiggy": c.n_swiggy, "google": c.n_google}})
@@ -46,7 +47,21 @@ def _fields(data: dict) -> dict:
     for flag in ("is_active", "daily_report"):
         if flag in data:
             out[flag] = bool(data[flag])
+    if "hidden_pages" in data:
+        allowed = {p["code"] for p in page_choices()}
+        out["hidden_pages"] = sorted({str(c) for c in (data.get("hidden_pages") or []) if str(c) in allowed})
     return out
+
+
+def page_choices() -> list[dict]:
+    """The sidebar pages staff can switch off for a client, in sidebar order."""
+    from apps.billing.access import EXTRA_PAGES, NOT_LISTED
+    from apps.masters.models import Module
+
+    mods = [m for m in Module.objects.filter(is_active=True).order_by("sort_order") if m.code not in NOT_LISTED]
+    group = {"common": "Reputation", "industry": "Aggregator management"}
+    return ([{"code": m.code, "name": m.name, "group": group.get(m.scope, "Other")} for m in mods]
+            + [{"code": c, "name": n, "group": "Aggregator management"} for c, n in EXTRA_PAGES.items()])
 
 
 @api_view(["GET", "POST"])
@@ -85,6 +100,7 @@ def client_detail(request, client_id):
     users = c.members.select_related("user").order_by("user__username")
     return Response({
         **_client_json(c),
+        "page_choices": page_choices(),
         "brand_list": [{"id": b.id, "name": b.name, "industry": b.industry.name, "stores": b.n_outlets,
                         "is_active": b.is_active} for b in brands],
         "user_list": [{"id": m.user_id, "username": m.user.username, "name": m.user.get_full_name(),

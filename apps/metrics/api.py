@@ -134,17 +134,28 @@ def _filters(request) -> dict:
             "allowed": None if limit is None else sorted(limit)}
 
 
+def _closed_modules(user, brand) -> set:
+    """Module codes this login may not see figures of: not in the client's plan, or switched off for the client. Staff see all."""
+    from apps.billing.access import unlocked
+    from apps.outlets.access import is_staff
+
+    if is_staff(user):
+        return set()
+    return {code for code in Kpi.objects.values_list("module__code", flat=True).distinct() if not unlocked(brand.client, code)}
+
+
 @api_view(["GET"])
 @cached_get(60)
 def brand_kpis(request, brand_id):
     """KPI cards: value for the period and change vs the same-length previous period."""
-    get_brand(request.user, brand_id)
+    brand = get_brand(request.user, brand_id)
     start, end = _range(request)
     if end < start:
         return Response({"detail": "end must be on or after start"}, status=400)
     span = end - start + timedelta(days=1)
     f = _filters(request)
-    current = _aggregate(False, brand_id=brand_id, start=start, end=end, **f)
+    closed = _closed_modules(request.user, brand)
+    current = [r for r in _aggregate(False, brand_id=brand_id, start=start, end=end, **f) if r["module"] not in closed]
     previous = {r["code"]: r["value"] for r in
                 _aggregate(False, brand_id=brand_id, start=start - span, end=start - timedelta(days=1), **f)}
     with connection.cursor() as cur:  # which platforms actually supply each KPI in this window (an EXISTS per KPI and platform: it stops at the first row)
@@ -181,7 +192,8 @@ def brand_drops(request, brand_id):
     start, end = _range(request)
     span = end - start + timedelta(days=1)
     f = _filters(request)
-    cur = _aggregate(False, True, brand_id=brand_id, start=start, end=end, **f)
+    closed = _closed_modules(request.user, brand)
+    cur = [r for r in _aggregate(False, True, brand_id=brand_id, start=start, end=end, **f) if r["module"] not in closed]
     prev = {(r["outlet_id"], r["code"]): r["value"] for r in
             _aggregate(False, True, brand_id=brand_id, start=start - span, end=start - timedelta(days=1), **f)}
     outlets = {o.id: o for o in in_scope(brand.outlets.filter(is_active=True), request.user, "id")}
@@ -215,7 +227,10 @@ def brand_drops(request, brand_id):
 
 @api_view(["GET"])
 def kpi_trend(request, brand_id, kpi_code):
-    get_brand(request.user, brand_id)
+    from apps.billing.access import require_module
+
+    kpi = get_object_or_404(Kpi.objects.select_related("module"), code=kpi_code)
+    require_module(request.user, get_brand(request.user, brand_id), kpi.module.code)
     start, end = _range(request)
     f = {**_filters(request), "module": None}
     rows = _aggregate(True, brand_id=brand_id, start=start, end=end, kpi=kpi_code, **f)
@@ -225,8 +240,11 @@ def kpi_trend(request, brand_id, kpi_code):
 @api_view(["GET"])
 def leaderboard(request, brand_id, kpi_code):
     """Rank a brand's outlets on one KPI."""
-    kpi = get_object_or_404(Kpi, code=kpi_code)
+    from apps.billing.access import require_module
+
+    kpi = get_object_or_404(Kpi.objects.select_related("module"), code=kpi_code)
     brand = get_brand(request.user, brand_id)
+    require_module(request.user, brand, kpi.module.code)
     start, end = _range(request)
     limit = outlet_limit(request.user)
     # one query for every outlet's figure (it used to be one query per outlet)

@@ -1955,3 +1955,12 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .rs-item.muted { cursor: default; }
 .rs-paste { margin-top: 8px; }
 .rs-paste textarea { width: 100%; margin-top: 6px; }
+
+/* Clients page: which pages a client can see */
+.page-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 24px; }
+.page-picks .check { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+
+/* Overview: a tile whose page is not in the plan or switched off for the client */
+.ov-t.locked { --tone: #cbd5e1; background: #f8fafc; border-style: dashed; color: #94a3b8; cursor: default; }
+.ov-t.locked .ov-t-value { color: #94a3b8; }
+.ov-t.locked .ov-t-value svg { width: 22px; height: 22px; }

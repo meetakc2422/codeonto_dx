@@ -10,7 +10,7 @@ from rest_framework.response import Response
 
 from apps.masters.models import Industry, Kpi, Platform
 
-from apps.billing.access import unlocked
+from apps.billing.access import EXTRA_PAGES, page_hidden, unlocked
 
 from . import access
 from .catalog import CATALOGS
@@ -95,6 +95,7 @@ def brand_detail(request, brand_id):
 def brand_config(request, brand_id):
     """What the dashboard renders for this brand: its industry's modules + KPIs, and mapped platforms."""
     b = access.get_brand(request.user, brand_id)
+    staff = access.is_staff(request.user)
     modules = list(b.industry.modules.filter(is_active=True).order_by("sort_order"))
     kpis = Kpi.objects.filter(module__in=modules, is_active=True).select_related("module")
     counts = access.in_scope(b.outlets.all(), request.user, "id").aggregate(**{code: Count(f, filter=Q(**{f"{f}__isnull": False}))
@@ -102,8 +103,10 @@ def brand_config(request, brand_id):
     mapped = Platform.objects.filter(code__in=[c for c, n in counts.items() if n])
     return Response({
         "brand": _brand_json(b),
-        "modules": [{"code": m.code, "name": m.name, "scope": m.scope, "locked": not access.is_staff(request.user) and not unlocked(b.client, m.code)}
-                    for m in modules],
+        "modules": [{"code": m.code, "name": m.name, "scope": m.scope, "hidden": page_hidden(b.client, m.code),
+                     "locked": not staff and not unlocked(b.client, m.code)}
+                    for m in modules],  # hidden ones stay listed (locked) so Overview can show their tiles as locked; the sidebar drops them
+        "hidden_pages": [c for c in EXTRA_PAGES if page_hidden(b.client, c)],
         "kpis": [{"code": k.code, "name": k.name, "unit": k.unit, "higher_is_better": k.higher_is_better,
                   "module": k.module.code} for k in kpis],
         "connected_platforms": [{"code": p.code, "name": p.name} for p in mapped],

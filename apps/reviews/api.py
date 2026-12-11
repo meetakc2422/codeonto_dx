@@ -6,6 +6,7 @@ from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from apps.billing.access import require_module
 from apps.outlets.access import get_brand, in_scope, is_staff, membership, outlet_ids, require_outlet_edit
 
 from .models import Review, ReviewContact, ReviewContactView, ReviewReply
@@ -38,7 +39,7 @@ def _review_json(r: Review, allowed: bool = False, modes=None) -> dict:
 
 @api_view(["GET"])
 def brand_reviews(request, brand_id):
-    get_brand(request.user, brand_id)
+    require_module(request.user, get_brand(request.user, brand_id), "reviews")
     qp = request.query_params
     qs = (in_scope(Review.objects.filter(outlet__brand_id=brand_id), request.user)
           .select_related("outlet__brand", "contact").prefetch_related("replies"))
@@ -101,7 +102,7 @@ def _links(qs) -> list[dict]:
 
 @api_view(["GET"])
 def reviews_summary(request, brand_id):
-    get_brand(request.user, brand_id)
+    require_module(request.user, get_brand(request.user, brand_id), "reviews")
     qp = request.query_params
     end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
     start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)

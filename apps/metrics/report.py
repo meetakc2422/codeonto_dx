@@ -266,7 +266,10 @@ def _operating(outlets: dict, platform, start: date, end: date) -> set:
 
 
 def build(request, brand_id: int) -> dict:
+    from apps.billing.access import require_page
+
     brand = get_brand(request.user, brand_id)
+    require_page(request.user, brand.client, "report")
     start, end = _range(request)
     span = end - start + timedelta(days=1)
     p_end, p_start = start - timedelta(days=1), start - span

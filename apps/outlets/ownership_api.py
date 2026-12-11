@@ -13,7 +13,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.billing.access import unlocked
+from apps.billing.access import require_page, unlocked
 from apps.complaints.models import Complaint
 from apps.metrics.http_cache import cached_get
 from apps.metrics.models import MetricDaily
@@ -117,6 +117,7 @@ def _summary(outlets, totals, open_modules) -> dict:
 def ownership_comparison(request, client_id):
     """?start= &end= &platform=. A login limited to some outlets compares only those."""
     client = access.get_client(request.user, client_id)
+    require_page(request.user, client, "ownership")
     start, end, platforms = read_query(request)
     outlets = list(access.in_scope(BrandOutlet.objects.filter(brand__client=client, brand__is_active=True, is_active=True),
                                    request.user, "id").select_related("brand"))

@@ -244,6 +244,9 @@ function applyCustomRange(start, end, label = "") {
 
 // false: the snapshot opens once, right after signing in. true (testing only) opens it every time you arrive on Overview.
 const SNAP_ON_OVERVIEW = false;
+// pages staff switched off for this client (Clients page): clients never see them, staff see them with this badge
+const HIDDEN_BADGE = '<em class="soon" title="Switched off for this client: only staff see it">hidden</em>';
+const pageOff = (code) => (state.config?.hidden_pages || []).includes(code);
 let snapRoute = "";
 function renderSidebar() {
   const route = currentRoute();
@@ -254,6 +257,7 @@ function renderSidebar() {
     const mods = state.config.modules;
     const link = (m) => {
       const hasData = m.code === "overview" || m.code === "reviews" || m.code === "stock_outs" || m.code === "tickets" || m.code === "items" || m.code === "store_uptime" || m.code === "reconciliation" || m.code === "alerts" || m.code === "listings" || m.code === "competitors" || state.config.kpis.some((k) => k.module === m.code);
+      if (m.hidden) return state.me?.is_staff ? navLink(m.code, m.name, HIDDEN_BADGE) : "";
       if (m.locked) return navLink(m.code, m.name, `<em class="soon locked-badge">${icon("lock")}Upgrade</em>`);
       return navLink(m.code, m.name, hasData ? "" : '<em class="soon">soon</em>');
     };
@@ -261,10 +265,11 @@ function renderSidebar() {
     const common = mods.filter((m) => m.scope === "common" && !HIDDEN_NAV.includes(m.code));
     const industry = mods.filter((m) => m.scope === "industry");
     // Reconciliation first (the most important), then one Performance entry for the five marketplace pages, then the rest
-    const perf = industry.filter((m) => PERF_CODES.includes(m.code));
+    const perf = industry.filter((m) => PERF_CODES.includes(m.code) && (state.me?.is_staff || !m.hidden));
     const perfLink = perf.length ? `<a class="nav-item ${PERF_CODES.includes(route) ? "active" : ""}" href="#/${perf[0].code}" title="Performance">
       ${icon("marketplace_sales")}<span>Performance</span>${perf.every((m) => m.locked) ? `<em class="soon locked-badge">${icon("lock")}Upgrade</em>` : ""}</a>` : "";
-    const diningLink = (state.hasDining ? navLink("dining", "Slots & offers") : "") + (state.locations.some((l) => l.ownership) ? navLink("ownership", "COCO vs FOCO") : "") + navLink("report", "Export reports");
+    const extra = (code, name) => (pageOff(code) ? (state.me?.is_staff ? navLink(code, name, HIDDEN_BADGE) : "") : navLink(code, name));
+    const diningLink = (state.hasDining ? extra("dining", "Slots & offers") : "") + (state.locations.some((l) => l.ownership) ? extra("ownership", "COCO vs FOCO") : "") + extra("report", "Export reports");
     const aggregator = [...industry.filter((m) => m.code === "reconciliation").map(link), perfLink, diningLink,
       ...industry.filter((m) => m.code !== "reconciliation" && !PERF_CODES.includes(m.code)).map(link)].join("");
     html += `<div class="nav-group">Reputation</div>${common.map(link).join("")}` +
@@ -391,7 +396,8 @@ async function loadBrand(id) {
   $("#brandIndustry").textContent = config.brand.industry_name + (config.brand.is_demo ? " · SAMPLE DATA" : "");
   renderFilters();
   const route = currentRoute();
-  if (!["setup", "clients", "profile", "team", "billing", "dining", "report", "ownership"].includes(route) && !config.modules.some((m) => m.code === route)) location.hash = "#/overview";
+  const offForClient = !state.me?.is_staff && (pageOff(route) || config.modules.some((m) => m.code === route && m.hidden));
+  if (offForClient || (!["setup", "clients", "profile", "team", "billing", "dining", "report", "ownership"].includes(route) && !config.modules.some((m) => m.code === route))) location.hash = "#/overview";
   else render();
 }
 
@@ -1167,12 +1173,16 @@ async function showSnapshot(auto) {
 }
 
 async function renderOverview(page) {
-  const has = (code) => state.config.modules.some((m) => m.code === code);
+  // a tile's page can be open, or shut (not in the plan, or switched off for this client): shut ones show as a locked tile, with no figures fetched
+  const modOf = (code) => state.config.modules.find((m) => m.code === code);
+  const has = (code) => !!modOf(code) && !modOf(code).locked;
+  const shut = (code) => !!modOf(code)?.locked;
   const opt = (p) => p.catch(() => null);
+  const NO_REVIEWS = { total: 0, pending: 0, negative: 0, replied: 0, avg_rating: null, by_outlet: [], by_topic: null };
   const HEAD_KPIS = ["gross_revenue", "delivered_orders"].filter((c) => kpiMeta(c));  // the two tiles with a trend line
   const [kpiRes, summary, uptime, offLoss, stock, pay, payIssues, dropsRes, fresh, ...headTrends] = await Promise.all([
     api(`/brands/${state.brandId}/kpis`, filterParams()),
-    api(`/brands/${state.brandId}/reviews/summary`, filterParams()),
+    has("reviews") ? api(`/brands/${state.brandId}/reviews/summary`, filterParams()) : NO_REVIEWS,
     has("store_uptime") ? opt(api(`/brands/${state.brandId}/uptime/summary`, filterParams())) : null,
     has("store_uptime") ? opt(api(`/brands/${state.brandId}/uptime/loss`, filterParams())) : null,
     has("stock_outs") ? opt(api(`/brands/${state.brandId}/stock-outs/summary`, filterParams())) : null,
@@ -1182,7 +1192,8 @@ async function renderOverview(page) {
     opt(api(`/brands/${state.brandId}/freshness`)),
     ...HEAD_KPIS.map((c) => opt(api(`/brands/${state.brandId}/kpis/${c}/trend`, filterParams()))),
   ]);
-  if (!kpiRes.kpis.length && !summary.total && !uptime && !stock && !pay?.cycles) return renderNoData(page);
+  const anyShut = ["reviews", "marketplace_sales", "stock_outs", "store_uptime", "reconciliation"].some(shut);
+  if (!kpiRes.kpis.length && !summary.total && !uptime && !stock && !pay?.cycles && !anyShut) return renderNoData(page);
   const payByOutlet = new Map();
   (payIssues?.results || []).forEach((c) => payByOutlet.set(c.outlet_id, (payByOutlet.get(c.outlet_id) || 0) + 1));
   const platformRating = kpiRes.kpis.find((k) => k.code === "listing_rating" && k.value != null);
@@ -1201,8 +1212,16 @@ async function renderOverview(page) {
       <span class="ov-t-label">${label}</span><div class="ov-t-value">${value}${chip}</div><span class="ov-t-sub">${sub}</span>${foot ? `<div class="ov-t-foot">${foot}</div>` : ""}</a>`;
   const vs = `vs previous ${state.days === 1 ? "day" : state.days + " days"}`;
   const tiles = [];
+  // a locked tile: what the client would see here, and why it's locked. Plan-locked ones open the upgrade page; switched-off ones go nowhere
+  const L = (code, label) => {
+    const off = modOf(code).hidden;
+    const inner = `<span class="ov-t-label">${label}</span><div class="ov-t-value">${icon("lock")}</div>
+      <span class="ov-t-sub">${off ? "Not switched on for your account. Contact SocialSpork" : "Not in your plan · upgrade to see it"}</span>`;
+    return off ? `<div class="ov-t locked">${inner}</div>` : `<a class="ov-t locked" href="#/${code}">${inner}</a>`;
+  };
   const shownRating = platformRating || rating;
-  if (shownRating || summary.avg_rating != null) {
+  if (!shownRating && shut("reviews")) tiles.push(L("reviews", "Rating"));
+  else if (shownRating || summary.avg_rating != null) {
     tiles.push(T((shownRating?.change_pct ?? 0) <= -2 ? "amber" : "ok", "#/reviews", "Rating",
       `${shownRating?.value != null ? fmt(shownRating.value, "rating") : fmt(summary.avg_rating, "rating")}<small>★</small>`,
       [ratingCount ? `${compactCount(ratingCount.value)} ratings` : "", weekRating ? `this week ${fmt(weekRating.value, "rating")}★` : ""].filter(Boolean).join(" · ") || `${inr.format(summary.total)} reviews`,
@@ -1211,6 +1230,7 @@ async function renderOverview(page) {
   const revK = kpi("gross_revenue"), ordK = kpi("delivered_orders");
   // Sales from the platforms' business reports, before fees: Zomato's own "Sales" (gross_revenue) plus Swiggy's "Net Sales" (net_revenue), as the Export report adds them
   const salesParts = ["gross_revenue", "net_revenue"].map(kpi).filter(Boolean);
+  if (shut("marketplace_sales")) tiles.push(L("marketplace_sales", "Sales"), L("marketplace_sales", "Orders"));
   if (salesParts.length) {
     const total = salesParts.reduce((t, k) => t + Number(k.value), 0);
     const before = salesParts.every((k) => k.previous_value != null) ? salesParts.reduce((t, k) => t + Number(k.previous_value), 0) : null;
@@ -1218,6 +1238,7 @@ async function renderOverview(page) {
     tiles.push(T((change ?? 0) <= -10 ? "amber" : "ok", "#/marketplace_sales", "Sales", fmt(total, "currency"), `${vs} · before fees`, changeChip({ change_pct: change, higher_is_better: true })));
   }
   if (ordK) tiles.push(T((ordK.change_pct ?? 0) <= -10 ? "amber" : "ok", "#/marketplace_sales", "Orders", fmt(ordK.value, ordK.unit), vs, changeChip(ordK), sparkOf("delivered_orders")));
+  if (shut("stock_outs")) tiles.push(L("stock_outs", "Sales lost to stock-outs"), L("stock_outs", "Items out of stock"));
   if (stock) {
     const loss = stock.period_loss;
     tiles.push(T(loss?.high ? "red" : stock.active ? "amber" : "ok", "#/stock_outs", "Sales lost to stock-outs",
@@ -1225,11 +1246,14 @@ async function renderOverview(page) {
     const recentOut = stock.active - (stock.long_off || 0);  // items off for days are probably off the menu: counted apart, like on the Stock-outs page
     tiles.push(T(recentOut ? "amber" : "ok", "#/stock_outs", "Items out of stock", inr.format(recentOut), stock.active ? `across ${plural(stock.outlets_affected, "outlet")}${stock.long_off ? ` · +${inr.format(stock.long_off)} off ${stock.long_off_days}+ days` : ""}` : "Full menu live"));
   }
+  if (shut("store_uptime")) tiles.push(L("store_uptime", "Outlets offline"));
   if (uptime) tiles.push(T(offline.length ? "red" : "ok", "#/store_uptime", "Outlets offline", inr.format(offline.length),
     offline.length ? "Not taking orders right now" : `All online${uptime.uptime_pct != null ? ` · ${fmt(uptime.uptime_pct, "percent")} uptime` : ""}`, "",
     offLoss && offLoss.high > 0 ? `<span class="ov-loss lp-open" role="button" tabindex="0">Check estimated revenue loss ›</span>` : ""));
-  tiles.push(T(summary.pending ? (summary.negative ? "red" : "amber") : "ok", "#/reviews", "Reviews to reply", inr.format(summary.pending),
+  if (shut("reviews")) tiles.push(L("reviews", "Reviews to reply"));
+  else tiles.push(T(summary.pending ? (summary.negative ? "red" : "amber") : "ok", "#/reviews", "Reviews to reply", inr.format(summary.pending),
     summary.pending ? `${inr.format(summary.negative)} negative in this period` : "All replied"));
+  if (shut("reconciliation")) tiles.push(L("reconciliation", "Payouts to check"));
   if (pay?.cycles) tiles.push(T(pay.with_issues ? "red" : "ok", "#/reconciliation", "Payouts to check", inr.format(pay.with_issues),
     pay.with_issues ? (pay.discrepancy_total ? `${rupees(pay.discrepancy_total)} unexplained` : "mismatches to review") : `All ${inr.format(pay.reconciled)} checked payouts match`));
 
@@ -1280,7 +1304,7 @@ async function renderOverview(page) {
     </div>
     <div class="card" style="margin-top:14px">
       <div class="card-head"><h3>Outlets at a glance</h3><span class="muted">worst first · click to focus</span></div>
-      <div class="cp-scroll"><table class="ov-table"><thead><tr><th>Outlet</th><th class="num">Rating</th><th class="num">To reply</th>
+      <div class="cp-scroll"><table class="ov-table"><thead><tr><th>Outlet</th>${has("reviews") ? '<th class="num">Rating</th><th class="num">To reply</th>' : ""}
         ${uptime ? '<th class="num">Status</th>' : ""}${stock ? '<th class="num">Items out</th>' : ""}${pay?.cycles ? '<th class="num">Payouts to check</th>' : ""}</tr></thead><tbody id="ovRows"></tbody></table></div>
       <div id="ovRowsMore"></div>
     </div>`;
@@ -1298,8 +1322,8 @@ async function renderOverview(page) {
     const list = allRows ? rows : rows.slice(0, ROWS_SHOWN);
     $("#ovRows").innerHTML = list.map((r) => `<tr class="cp-click" data-outlet="${r.id}">
           <td><strong>${esc(r.name)}</strong><small class="muted">${esc(r.city || "")}</small></td>
-          <td class="num ${r.rating != null && r.rating < 3.5 ? "ov-bad" : ""}">${r.rating != null ? `<span class="ov-rbar"><i style="width:${Math.max(4, (r.rating / 5) * 100)}%" class="${r.rating < 3.5 ? "low" : r.rating < 4 ? "mid" : ""}"></i></span>${fmt(r.rating, "rating")} ★` : '<span class="muted">—</span>'}</td>
-          ${bad(r.pending > 0, r.pending || '<span class="muted">0</span>')}
+          ${has("reviews") ? `<td class="num ${r.rating != null && r.rating < 3.5 ? "ov-bad" : ""}">${r.rating != null ? `<span class="ov-rbar"><i style="width:${Math.max(4, (r.rating / 5) * 100)}%" class="${r.rating < 3.5 ? "low" : r.rating < 4 ? "mid" : ""}"></i></span>${fmt(r.rating, "rating")} ★` : '<span class="muted">—</span>'}</td>
+          ${bad(r.pending > 0, r.pending || '<span class="muted">0</span>')}` : ""}
           ${uptime ? `<td class="num">${r.offline ? '<span class="ov-pill red">Offline</span>' : r.uptime != null ? `<span class="ov-pill ${r.uptime < 95 ? "amber" : "ok"}">${fmt(r.uptime, "percent")}</span>` : '<span class="muted">—</span>'}</td>` : ""}
           ${stock ? bad(r.out > 0, r.out || '<span class="muted">0</span>') : ""}
           ${pay?.cycles ? bad(r.pay > 0, r.pay || '<span class="muted">0</span>') : ""}</tr>`).join("");
@@ -3664,6 +3688,7 @@ async function checkOffline() {
   if (document.hidden || !state.me) return;
   let changes;
   try {
+  if (state.config?.modules.find((m) => m.code === "store_uptime")?.locked) return;  // Offline hours not in the plan or switched off: no popups either
     changes = await api("/uptime/changes", state.me.is_staff && state.brandId ? { brand_id: state.brandId } : {});
   } catch { return; }  // try again next minute; a popup is never worth an error message
 
@@ -5819,6 +5844,13 @@ async function renderClient(page, clientId) {
 
     <div class="card" style="margin-bottom:16px">
       <div class="card-head">
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3>Pages ${esc(c.name)} can see</h3><button class="btn blue" id="pagesSave">Save pages</button></div>
+      <p class="muted" style="margin:0 0 12px">Untick a page to take it off ${esc(c.name)}'s sidebar and block it for all their logins. Overview is always on. You (staff) still see every page, marked "hidden".</p>
+      <div class="page-picks" id="pagePicks">${["Reputation", "Aggregator management"].map((g) => `<div><div class="nav-group" style="padding-left:0">${g}</div>
+        ${c.page_choices.filter((p) => p.group === g).map((p) => `<label class="check"><input type="checkbox" data-page="${p.code}" ${c.hidden_pages.includes(p.code) ? "" : "checked"}> ${esc(p.name)}</label>`).join("")}</div>`).join("")}</div>
+    </div>
+
         <h3>Platform IDs</h3>
         <div class="segmented" id="idTabs">${ID_TABS.map((t) => `<button data-p="${t.code}" class="${t.code === clientView.platform ? "active" : ""}">${t.label} · ${c.ids[t.code]}</button>`).join("")}</div>
       </div>
@@ -5873,6 +5905,15 @@ async function renderClient(page, clientId) {
   });
   $("#reportTest").addEventListener("click", async (e) => {
     const phone = prompt("Send yesterday's report on WhatsApp to which number? (use your own to check it)");
+  $("#pagesSave").addEventListener("click", async (e) => {
+    const hidden = [...$("#pagePicks").querySelectorAll("[data-page]")].filter((x) => !x.checked).map((x) => x.dataset.page);
+    e.target.disabled = true;
+    try {
+      await apiJSON(`/staff/clients/${clientId}`, "PATCH", { hidden_pages: hidden });
+      toast(hidden.length ? `Saved: ${hidden.length} page${hidden.length > 1 ? "s" : ""} hidden from ${c.name}` : `Saved: ${c.name} sees every page`);
+    } catch (err) { toast(userMessage(err)); }
+    e.target.disabled = false;
+  });
     if (!phone) return;
     e.target.disabled = true;
     try {

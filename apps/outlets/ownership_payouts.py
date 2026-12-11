@@ -13,7 +13,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
-from apps.billing.access import unlocked
+from apps.billing.access import require_page, unlocked
 from apps.payouts.api import _combine, _net_order_base
 from apps.payouts.models import PayoutCycle
 
@@ -27,6 +27,7 @@ SIDES = (BrandOutlet.COCO, BrandOutlet.FOCO)
 def _breakup(request, client_id):
     """(client, start, end, [per platform: {platform, sides: {coco, foco}, rows}]). ?brand= narrows to one brand."""
     client = access.get_client(request.user, client_id)
+    require_page(request.user, client, "ownership")
     if not access.is_staff(request.user) and not unlocked(client, "reconciliation"):
         raise PermissionDenied("Your plan doesn't include this. Contact Codeonto to upgrade.")
     start, end, platforms = read_query(request)
