@@ -7,7 +7,7 @@ are weighted by the number of ratings, as everywhere else on the dashboard.
 GET /api/brands/<id>/ratings/xlsx?start=&end=&outlet_id=
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from rest_framework.decorators import api_view
@@ -34,7 +34,7 @@ def ratings_table(user, brand, start: date, end: date, only=None) -> dict:
     if only:
         outlets = outlets.filter(id__in=only)
     outlets = sorted(outlets, key=lambda o: ((o.city or "").lower(), o.display_name.lower()))
-    first, last, as_of = {}, {}, {}
+    first, last, as_of, daily = {}, {}, {}, {}
     rows = (MetricDaily.objects.filter(outlet__in=[o.id for o in outlets], platform_id__in=PLATFORMS, kpi__code__in=CODES,
                                        metric_date__range=(start, end))
             .order_by("metric_date").values_list("outlet_id", "platform_id", "kpi__code", "metric_date", "value"))
@@ -44,6 +44,8 @@ def ratings_table(user, brand, start: date, end: date, only=None) -> dict:
         first.setdefault(key, v)
         last[key] = v
         as_of[oid] = max(as_of.get(oid, day), day)
+        if code == "listing_rating":
+            daily.setdefault((oid, platform), {})[day] = v
 
     out = []
     for o in outlets:
@@ -58,6 +60,8 @@ def ratings_table(user, brand, start: date, end: date, only=None) -> dict:
         row["swiggy_week_rating"] = last.get((o.id, "swiggy", "weekly_rating"))
         row["swiggy_week_count"] = last.get((o.id, "swiggy", "weekly_rating_count"))
         row["combined_rating"] = _weighted([(row["zomato_rating"], row["zomato_count"]), (row["swiggy_rating"], row["swiggy_count"])])
+        for p in PLATFORMS:
+            row[f"{p}_by_day"] = daily.get((o.id, p), {})
         out.append(row)
 
     def col(k):
@@ -72,17 +76,18 @@ def ratings_table(user, brand, start: date, end: date, only=None) -> dict:
     total["swiggy_week_rating"] = _weighted([(r["swiggy_week_rating"], r["swiggy_week_count"]) for r in out])
     total["swiggy_week_count"] = sum(col("swiggy_week_count")) if col("swiggy_week_count") else None
     total["combined_rating"] = _weighted([(r["combined_rating"], (r["zomato_count"] or 0) + (r["swiggy_count"] or 0)) for r in out])
-    return {"rows": out, "total": total}
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    return {"rows": out, "total": total, "days": days}
 
 
 # (heading, key, number format, width)
 COLUMNS = [
     ("Outlet", "outlet", None, 38), ("City", "city", None, 14), ("Zomato res ID", "zomato_id", None, 14), ("Swiggy ID", "swiggy_id", None, 12),
     ("Zomato rating", "zomato_rating", "0.00", 10), ("Zomato no. of ratings", "zomato_count", "#,##0", 12),
-    ("Zomato written reviews", "zomato_reviews", "#,##0", 12), ("Zomato change in period", "zomato_change", "+0.00;-0.00;0.00", 12),
+    ("Zomato written reviews", "zomato_reviews", "#,##0", 12), ("Zomato change in period", "zomato_change", "0.00", 12),
     ("Swiggy rating", "swiggy_rating", "0.00", 10), ("Swiggy no. of ratings", "swiggy_count", "#,##0", 12),
     ("Swiggy rating this week", "swiggy_week_rating", "0.00", 12), ("Swiggy ratings this week", "swiggy_week_count", "#,##0", 12),
-    ("Swiggy change in period", "swiggy_change", "+0.00;-0.00;0.00", 12),
+    ("Swiggy change in period", "swiggy_change", "0.00", 12),
     ("Combined rating", "combined_rating", "0.00", 11), ("Latest data", "as_of", "dd mmm yyyy", 13),
 ]
 
@@ -132,6 +137,28 @@ def brand_ratings_xlsx(request, brand_id):
         ws.column_dimensions[ws.cell(row=4, column=i).column_letter].width = width
     ws.freeze_panes = "B5"
     ws.auto_filter.ref = f"A4:{ws.cell(row=4, column=len(COLUMNS)).column_letter}{ws.max_row - 1}"
+
+    # one sheet per platform: outlets down the side, every day of the period across, that day's rating in each cell
+    for p, name, color in (("zomato", "Zomato by day", "FDE2E4"), ("swiggy", "Swiggy by day", "FFE8D6")):
+        sd = wb.create_sheet(name)
+        sd.append([f"{brand.name}: {p.title()} rating on each day, {start:%d %b %Y} to {end:%d %b %Y}"])
+        sd["A1"].font = Font(bold=True, size=13)
+        sd.append(["The rating the platform showed that day. Blank: nothing was collected for that outlet that day."])
+        sd["A2"].font = Font(italic=True, color="666666")
+        sd.append([])
+        sd.append(["Outlet", f"{p.title()} ID", *d["days"]])
+        for cell in sd[4]:
+            cell.font, cell.fill = Font(bold=True), PatternFill("solid", fgColor=color)
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.number_format = "dd mmm"
+        for r in d["rows"]:
+            sd.append([r["outlet"], r[f"{p}_id"], *[r[f"{p}_by_day"].get(day) for day in d["days"]]])
+            for cell in sd[sd.max_row][2:]:
+                cell.number_format = "0.00"
+        sd.column_dimensions["A"].width, sd.column_dimensions["B"].width = 38, 12
+        for i in range(3, len(d["days"]) + 3):
+            sd.column_dimensions[sd.cell(row=4, column=i).column_letter].width = 8
+        sd.freeze_panes = "C5"
 
     buf = io.BytesIO()
     wb.save(buf)

@@ -56,6 +56,11 @@ class RatingsSideBySideTests(TestCase):
         self.assertEqual(ws["A4"].value, "Outlet")
         self.assertEqual([ws.cell(row=r, column=5).value for r in (5, 6, 7)], [4.2, 3.8, 4.1])
         self.assertEqual(ws["A7"].value, "All outlets")
+        days = load_workbook(io.BytesIO(res.content))["Zomato by day"]
+        self.assertEqual(days.cell(row=4, column=3).value.date(), date(2026, 11, 1))  # one column per day of the period
+        self.assertEqual(days.max_column, 2 + 30)
+        alpha = [days.cell(row=5, column=c).value for c in range(3, 33)]
+        self.assertEqual((alpha[0], alpha[9], alpha[1]), (4.0, 4.2, None))  # 1 Nov, 10 Nov, and a day with nothing collected
 
     def test_another_clients_brand_is_not_found(self):
         user = get_user_model().objects.create_user("other", password="x")
