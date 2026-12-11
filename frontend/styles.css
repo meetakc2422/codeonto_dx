@@ -1136,6 +1136,7 @@ table.stmt .off { opacity: .35; }
 .ov-tiles { margin-top: 0; }
 .ov-rbar { display: inline-block; width: 46px; height: 6px; border-radius: 3px; background: #e8edf4; margin-right: 8px; vertical-align: middle; overflow: hidden; }
 .ov-rbar i { display: block; height: 100%; background: var(--green); } .ov-rbar i.mid { background: var(--amber); } .ov-rbar i.low { background: var(--red); }
+.ov-rbar i.few { background: #b8c2cf; } .ov-rcount { display: block; font-size: 11px; margin-top: 1px; }
 .ov-pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: #f1f5f9; color: #475569; }
 .ov-pill.ok { background: var(--green-soft); color: var(--green); } .ov-pill.red { background: var(--red-soft); color: var(--red); } .ov-pill.amber { background: #fdf3e1; color: #b26a00; }
 .ov-table tbody tr:hover { background: #faf6f2; }

@@ -1268,13 +1268,17 @@ async function renderOverview(page) {
   const critical = alerts.filter((a) => a.sev === "critical").length;
 
   // ---- 3. one row per outlet, worst first ----
+  // the rating column is the average stars of the reviews received in the selected dates (all apps), not a listing rating:
+  // with fewer than OV_MIN_REVIEWS reviews it is shown in grey, so one bad review does not make an outlet look like it is failing
+  const OV_MIN_REVIEWS = 3;
+  const RATING_TIP = "Average stars of the reviews received in the selected dates, all apps together. Not your Zomato or Swiggy listing rating.";
   const rev = new Map((summary.by_outlet || []).map((o) => [o.outlet_id, o]));
   const up = new Map((uptime?.outlets || []).map((o) => [o.id, o]));
   const so = new Map((stock?.by_outlet || []).map((o) => [o.outlet_id, o]));
   const rows = platformLocations().filter((l) => !selIds().length || selIds().includes(String(l.id))).map((l) => ({
-    ...l, rating: rev.get(l.id)?.avg_rating ?? null, pending: rev.get(l.id)?.pending || 0,
+    ...l, rating: rev.get(l.id)?.avg_rating ?? null, nrev: rev.get(l.id)?.count || 0, pending: rev.get(l.id)?.pending || 0,
     offline: !!up.get(l.id)?.offline_since, uptime: up.get(l.id)?.uptime_pct ?? null, out: so.get(l.id)?.active || 0, pay: payByOutlet.get(l.id) || 0,
-  })).sort((a, b) => b.offline - a.offline || b.pay - a.pay || b.out - a.out || b.pending - a.pending || (a.rating ?? 9) - (b.rating ?? 9));
+  })).sort((a, b) => b.offline - a.offline || b.pay - a.pay || b.out - a.out || b.pending - a.pending || (a.nrev >= OV_MIN_REVIEWS ? a.rating ?? 9 : 9) - (b.nrev >= OV_MIN_REVIEWS ? b.rating ?? 9 : 9));
   const bad = (cond, html) => `<td class="num ${cond ? "ov-bad" : ""}">${html}</td>`;
 
   // how much of the period's reviews have been answered: the one number on this page an owner can push to 100
@@ -1289,7 +1293,7 @@ async function renderOverview(page) {
     </div>
     <div class="card" style="margin-top:14px">
       <div class="card-head"><h3>Outlets at a glance</h3><span class="muted">worst first · click to focus</span></div>
-      <div class="cp-scroll"><table class="ov-table"><thead><tr><th>Outlet</th>${has("reviews") ? '<th class="num">Rating</th><th class="num">To reply</th>' : ""}
+      <div class="cp-scroll"><table class="ov-table"><thead><tr><th>Outlet</th>${has("reviews") ? `<th class="num" title="${RATING_TIP}">Reviews this period</th><th class="num">To reply</th>` : ""}
         ${uptime ? '<th class="num">Status</th>' : ""}${stock ? '<th class="num">Items out</th>' : ""}${pay?.cycles ? '<th class="num">Payouts to check</th>' : ""}</tr></thead><tbody id="ovRows"></tbody></table></div>
       <div id="ovRowsMore"></div>
     </div>`;
@@ -1307,8 +1311,12 @@ async function renderOverview(page) {
     const list = allRows ? rows : rows.slice(0, ROWS_SHOWN);
     $("#ovRows").innerHTML = list.map((r) => `<tr class="cp-click" data-outlet="${r.id}">
           <td><strong>${esc(r.name)}</strong><small class="muted">${esc(r.city || "")}</small></td>
-          ${has("reviews") ? `<td class="num ${r.rating != null && r.rating < 3.5 ? "ov-bad" : ""}">${r.rating != null ? `<span class="ov-rbar"><i style="width:${Math.max(4, (r.rating / 5) * 100)}%" class="${r.rating < 3.5 ? "low" : r.rating < 4 ? "mid" : ""}"></i></span>${fmt(r.rating, "rating")} ★` : '<span class="muted">—</span>'}</td>
-          ${bad(r.pending > 0, r.pending || '<span class="muted">0</span>')}` : ""}
+          ${has("reviews") ? (() => {
+            if (r.rating == null) return `<td class="num" title="${RATING_TIP}"><span class="muted">No reviews</span></td>`;
+            const few = r.nrev < OV_MIN_REVIEWS;  // too few to judge: grey, never red
+            const tone = few ? "few" : r.rating < 3.5 ? "low" : r.rating < 4 ? "mid" : "";
+            return `<td class="num ${!few && r.rating < 3.5 ? "ov-bad" : ""}" title="${RATING_TIP}"><span class="ov-rbar"><i style="width:${Math.max(4, (r.rating / 5) * 100)}%" class="${tone}"></i></span>${fmt(r.rating, "rating")} ★<small class="muted ov-rcount">from ${plural(r.nrev, "review")}</small></td>`;
+          })() + bad(r.pending > 0, r.pending || '<span class="muted">0</span>') : ""}
           ${uptime ? `<td class="num">${r.offline ? '<span class="ov-pill red">Offline</span>' : r.uptime != null ? `<span class="ov-pill ${r.uptime < 95 ? "amber" : "ok"}">${fmt(r.uptime, "percent")}</span>` : '<span class="muted">—</span>'}</td>` : ""}
           ${stock ? bad(r.out > 0, r.out || '<span class="muted">0</span>') : ""}
           ${pay?.cycles ? bad(r.pay > 0, r.pay || '<span class="muted">0</span>') : ""}</tr>`).join("");
