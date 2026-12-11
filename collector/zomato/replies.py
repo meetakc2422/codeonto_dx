@@ -19,7 +19,7 @@ import re
 import time
 
 from core import config as cfg, db
-from core.common import ConfigError, log, require_env
+from core.common import PROJECT_DIR, ConfigError, log, require_env
 
 from .outlets import _cookies
 
@@ -130,6 +130,60 @@ def config(account: str) -> dict:
 
 def is_risky(text: str | None) -> bool:
     return bool(RISKY.search(text or ""))
+
+
+VERDICTS_FILE = PROJECT_DIR / "logs" / "risky_review_verdicts.json"
+VERDICTS_KEEP = 3000
+SERIOUS_PROMPT = """You check restaurant reviews before an automatic reply is posted. A word in this review matched a list of risky words
+(illness, foreign objects, refunds, legal action), but words can be used loosely: "tastes like hospital food" only means bland food.
+
+Answer SERIOUS if the customer says or suggests any of these really happened or is wanted:
+- someone fell ill, had a stomach upset, vomited, had an allergic reaction or needed a doctor or hospital;
+- something was found in the food (hair, insect, plastic, glass...), or it was stale, rotten, spoiled or unsafe to eat;
+- they want a refund or their money back;
+- they mention legal action, a lawyer, consumer court, FSSAI, the police or a formal complaint.
+Answer OK if it is only about taste, quality, price, portion, delivery or service, with the risky word used loosely.
+If you are not sure, answer SERIOUS.
+
+Review ({stars} stars): {body}
+
+Answer with one word: SERIOUS or OK."""
+
+
+def _load_verdicts() -> dict:
+    try:
+        return json.loads(VERDICTS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_verdicts(verdicts: dict) -> None:
+    VERDICTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    keep = dict(list(verdicts.items())[-VERDICTS_KEEP:])
+    VERDICTS_FILE.write_text(json.dumps(keep), encoding="utf-8")
+
+
+def needs_person(review: dict, verdicts: dict) -> bool:
+    """A review that must be left for a person. Only reviews with a risky word are asked about: Gemini reads it and says whether
+    it is really about illness, something in the food, a refund or legal action, or only uses the word loosely ("like hospital
+    food"). Its answer is remembered per review, so a held review is not asked about again every run. No clear answer: held
+    (and asked again next run). Raises GeminiStop like the reply call."""
+    if not is_risky(review.get("body")):
+        return False
+    key = str(review["external_review_id"])
+    if key in verdicts:
+        return verdicts[key] == "serious"
+    stars = f"{float(review['rating']):g}" if review.get("rating") is not None else "no"
+    answer = (_gemini_raw(SERIOUS_PROMPT.format(stars=stars, body=review["body"].strip()), temperature=0, max_tokens=256) or "").strip().upper()
+    if answer.startswith("OK"):
+        verdicts[key] = "ok"
+    elif answer.startswith("SERIOUS"):
+        verdicts[key] = "serious"
+    else:
+        log.warning("zomato replies: review %s has a risky word and Gemini gave no clear answer (%r): held for now", key, answer[:40])
+        return True
+    _save_verdicts(verdicts)
+    return verdicts[key] == "serious"
 
 
 def is_dine_in(order_id) -> bool:
@@ -267,6 +321,15 @@ def gemini(prompt: str, recent: str = "") -> str | None:
 
 
 def _gemini_once(prompt: str) -> str | None:
+    text = _gemini_raw(prompt)
+    if text is None:
+        return None
+    text = tidy(text)
+    return text if valid_reply(text) else None
+
+
+def _gemini_raw(prompt: str, temperature: float = 0.9, max_tokens: int = 1024) -> str | None:
+    """Gemini's answer as it came, or None. Raises GeminiStop when Gemini refuses (no key, quota, rate limit)."""
     import requests
 
     global _last_gemini
@@ -279,7 +342,7 @@ def _gemini_once(prompt: str) -> str | None:
     _last_gemini = time.time()
     try:
         resp = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent", params={"key": key},
-                             json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.9, "topP": 0.95, "maxOutputTokens": 1024}},
+                             json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": temperature, "topP": 0.95, "maxOutputTokens": max_tokens}},
                              timeout=40)
     except Exception as e:  # noqa: BLE001
         log.warning("zomato replies: Gemini unreachable: %s", re.sub(r"key=[^&\s)'\"]+", "key=…", str(e)))  # never the key in the log
@@ -290,11 +353,9 @@ def _gemini_once(prompt: str) -> str | None:
         log.warning("zomato replies: Gemini answered %s", resp.status_code)
         return None
     try:
-        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        return resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
     except Exception:  # noqa: BLE001
         return None
-    text = tidy(text)
-    return text if valid_reply(text) else None
 
 
 def with_sign_off(text: str, sign_off: str, brand: str) -> str:
@@ -443,6 +504,7 @@ def _run(accounts: list[str]) -> bool:
     # 2. automatic replies, only for outlets in AI mode
     ai_outlets = [oid for oid, s in stores.items() if (_rule_for(rules, s["res_id"]) or {}).get("mode") == "ai"]
     gemini_stopped = False
+    verdicts = _load_verdicts()  # reviews with a risky word Gemini already judged: serious (held) or not
     for oid in ai_outlets:
         if posted + failed >= MAX_PER_RUN or gemini_stopped:
             break
@@ -469,10 +531,12 @@ def _run(accounts: list[str]) -> bool:
                         (store["client_id"],))
             recent = "\n".join(f"- {x['body']}" for x in cur.fetchall())
         for rv in reviews:
-            if rule["hold_risky"] and is_risky(rv["body"]):
-                log.info("zomato replies: review %s held for a person (risky wording)", rv["external_review_id"])
-                continue
             try:
+                if rule["hold_risky"] and needs_person(rv, verdicts):
+                    log.info("zomato replies: review %s held for a person (illness, something in the food, a refund or legal action)", rv["external_review_id"])
+                    continue
+                if rule["hold_risky"] and is_risky(rv["body"]):
+                    log.info("zomato replies: review %s has a risky word, but Gemini read it as not serious: replying", rv["external_review_id"])
                 text = gemini(build_prompt(rv, rule["instructions"], recent), recent)
             except GeminiStop as e:
                 log.error("zomato replies: stopping automatic replies: %s", e)

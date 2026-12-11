@@ -73,3 +73,47 @@ class ReplyRulesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeminiJudgesRiskyWords(unittest.TestCase):
+    """A review with a risky word is held only when Gemini reads it as really about illness, something in the food, a refund or the law."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = mock.patch.object(replies, "VERDICTS_FILE", Path(tmp.name) / "v.json")
+        p.start()
+        self.addCleanup(p.stop)
+        self.mock = mock
+
+    def review(self, body, rid="r1"):
+        return {"external_review_id": rid, "rating": 1, "body": body}
+
+    def ask(self, review, answer, verdicts=None):
+        with self.mock.patch.object(replies, "_gemini_raw", return_value=answer) as g:
+            held = replies.needs_person(review, {} if verdicts is None else verdicts)
+        return held, g.call_count
+
+    def test_no_risky_word_never_asks_gemini(self):
+        self.assertEqual(self.ask(self.review("noodles were bland and overpriced"), "SERIOUS"), (False, 0))
+
+    def test_a_loose_use_is_replied_to(self):
+        self.assertEqual(self.ask(self.review("chicken for 700 bucks like hospital food"), "OK"), (False, 1))
+
+    def test_a_real_one_is_held(self):
+        self.assertEqual(self.ask(self.review("my son was in hospital after this biryani"), "SERIOUS"), (True, 1))
+
+    def test_no_clear_answer_is_held_and_asked_again(self):
+        verdicts = {}
+        self.assertEqual(self.ask(self.review("found a hair"), None, verdicts), (True, 1))
+        self.assertEqual(self.ask(self.review("found a hair"), "maybe", verdicts), (True, 1))
+        self.assertEqual(verdicts, {})
+
+    def test_the_verdict_is_remembered(self):
+        verdicts = {}
+        self.ask(self.review("found a cockroach"), "SERIOUS", verdicts)
+        self.assertEqual(self.ask(self.review("found a cockroach"), "OK", verdicts), (True, 0))
+        self.assertEqual(replies._load_verdicts(), {"r1": "serious"})
