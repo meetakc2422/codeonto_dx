@@ -4,10 +4,10 @@ from unittest.mock import patch
 
 from zomato import replies
 
-URL = os.getenv("SOCIALSPORK_DATABASE_URL")
+URL = os.getenv("CODEONTO_DATABASE_URL")
 
 
-@unittest.skipUnless(URL, "needs SOCIALSPORK_DATABASE_URL")
+@unittest.skipUnless(URL, "needs CODEONTO_DATABASE_URL")
 class ReplyLockTests(unittest.TestCase):
     def test_second_run_waits_for_the_first(self):
         import psycopg

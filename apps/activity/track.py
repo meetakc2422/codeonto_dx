@@ -34,12 +34,12 @@ def client_ip(request) -> str | None:
 
 _OS = [("iPhone", r"iPhone"), ("iPad", r"iPad"), ("Android", r"Android"), ("Windows", r"Windows"), ("Mac", r"Macintosh|Mac OS X"),
        ("Linux", r"Linux")]
-_BROWSER = [("SocialSpork app", r"okhttp|Dart|SocialSpork|Expo|CFNetwork"), ("Edge", r"Edg/"), ("Opera", r"OPR/"), ("Chrome", r"Chrome/|CriOS"),
+_BROWSER = [("Compass app", r"okhttp|Dart|Compass|Codeonto|Expo|CFNetwork"), ("Edge", r"Edg/"), ("Opera", r"OPR/"), ("Chrome", r"Chrome/|CriOS"),
             ("Firefox", r"Firefox/|FxiOS"), ("Safari", r"Safari/")]
 
 
 def device_label(user_agent: str) -> str:
-    """'Mac · Chrome', 'Android · SocialSpork app'... from the browser's description of itself; '' when there is none."""
+    """'Mac · Chrome', 'Android · Compass app'... from the browser's description of itself; '' when there is none."""
     ua = user_agent or ""
     os_name = next((n for n, p in _OS if re.search(p, ua)), "")
     browser = next((n for n, p in _BROWSER if re.search(p, ua)), "")

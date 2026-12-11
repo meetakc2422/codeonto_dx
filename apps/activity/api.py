@@ -1,5 +1,5 @@
 """User activity: who signs in, from where, and how long they use the dashboard. The ping is for every signed-in user; everything
-else is SocialSpork staff only."""
+else is Compass staff only."""
 
 from datetime import timedelta
 

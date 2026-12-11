@@ -114,7 +114,7 @@ def callback(request):
         # what to tell the person connecting: they most likely left the permission box unticked on Google's screen. The
         # setup cause (scope not added under Data access in Google Cloud) is in the log line above, for us.
         return _back("error", "Google didn't give us permission to read your Business Profile. Please connect again and tick the box "
-                              "that lets SocialSpork manage your business listings. If it still doesn't work, contact SocialSpork.")
+                              "that lets Codeonto manage your business listings. If it still doesn't work, contact Codeonto.")
     email = httpx.get(USERINFO_URL, headers={"Authorization": f"Bearer {tokens['access_token']}"}, timeout=20).json().get("email")
     if not email:
         return _back("error", "Could not read the Google account email")

@@ -1,4 +1,4 @@
-"""'All outlets of this brand' on a Zomato competitor: reading the app's list, and who may see it (SocialSpork staff only)."""
+"""'All outlets of this brand' on a Zomato competitor: reading the app's list, and who may see it (Compass staff only)."""
 
 from unittest import mock
 

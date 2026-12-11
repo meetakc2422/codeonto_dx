@@ -24,7 +24,7 @@ class HelperTests(SimpleTestCase):
         mac_chrome = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
         self.assertEqual(track.device_label(mac_safari), "Mac · Safari")
         self.assertEqual(track.device_label(mac_chrome), "Mac · Chrome")
-        self.assertEqual(track.device_label("okhttp/4.12.0"), "SocialSpork app")
+        self.assertEqual(track.device_label("okhttp/4.12.0"), "Compass app")
         self.assertEqual(track.device_label(""), "")
 
 

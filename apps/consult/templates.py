@@ -7,7 +7,7 @@ line per finding, and the button's {{1}} is the page's token."""
 import requests
 from django.conf import settings
 
-INTRO = "Greetings from SocialSpork. Here is your daily update for your restaurants."
+INTRO = "Greetings from Codeonto. Here is your daily update for your restaurants."
 OUTRO = "Tap the button below to listen in English or Hindi and see what to do. Reply here with any question."
 QUIET = "🟢 Nothing needs action today. Everything was in line with a usual day."
 BUTTON = "Listen and see details"  # Meta allows 25 characters

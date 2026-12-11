@@ -522,7 +522,7 @@ async function render() {
     return;
   }
 
-  // Brands & Outlets is set up by SocialSpork staff only
+  // Brands & Outlets is set up by Compass staff only
   if (route === "setup" && !state.me.is_staff) { location.hash = "#/overview"; return; }
 
   // no brand yet: keep the normal layout and point to the next step
@@ -547,7 +547,7 @@ async function render() {
       <h3>No brands yet</h3>
       <p>${state.me.is_staff
         ? "Add a client and assign its Zomato, Swiggy and Google IDs, then create its brands."
-        : "The SocialSpork team is setting up your brands and outlets. They will appear here once they are ready."}</p>
+        : "The Codeonto team is setting up your brands and outlets. They will appear here once they are ready."}</p>
       ${state.me.is_staff ? `<div class="btn-row" style="justify-content:center;margin-top:14px">
         <a class="btn blue" href="#/clients">Manage clients</a>
         <a class="btn light" href="#/setup">Create a brand</a>
@@ -6311,7 +6311,7 @@ function outletPicker(brands, selected = []) {
     </div>`).join("");
   return `<div class="outlet-picker">
     <input type="search" data-outlet-search placeholder="Search outlets" aria-label="Search outlets">
-    <div class="id-list">${groups || `<p class="muted" style="padding:10px">No outlets yet. ${state.me?.is_staff ? "Add them under Brands &amp; Outlets first." : "The SocialSpork team adds them for you."}</p>`}</div>
+    <div class="id-list">${groups || `<p class="muted" style="padding:10px">No outlets yet. ${state.me?.is_staff ? "Add them under Brands &amp; Outlets first." : "The Codeonto team adds them for you."}</p>`}</div>
   </div>`;
 }
 
@@ -6607,7 +6607,7 @@ async function renderOwnership(page) {
       <tbody>${d.brands.length ? d.brands.map((b) => ["coco", "foco"].filter((s) => b[s].outlets).map((s, i, all) => `<tr>
         ${i === 0 ? `<td rowspan="${all.length}"><strong>${esc(b.name)}</strong></td>` : ""}<td>${s.toUpperCase()}</td>
         ${brandCols.map(([key, , f]) => `<td class="num">${f(b[s][key])}</td>`).join("")}</tr>`).join("")).join("")
-        : `<tr><td colspan="${brandCols.length + 2}" class="muted">No outlets are marked yet. ${state.me?.is_staff ? "Mark them on Brands &amp; Outlets." : "Ask the SocialSpork team to mark them."}</td></tr>`}</tbody></table></div>
+        : `<tr><td colspan="${brandCols.length + 2}" class="muted">No outlets are marked yet. ${state.me?.is_staff ? "Mark them on Brands &amp; Outlets." : "Ask the Codeonto team to mark them."}</td></tr>`}</tbody></table></div>
     </div>`;
   const box = page.querySelector("#ownPayouts");
   if (box && !d.locked.includes("reconciliation")) await renderOwnershipPayouts(box, state.config.brand.client_id, d.brands);
@@ -6964,7 +6964,7 @@ async function askStream(body) {
   let res;
   try {
     res = await apiFetch(`${API}/assistant/chat/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  } catch (e) { console.error(e); throw userError("We couldn't reach SocialSpork. Check your internet connection and try again.", { status: 0 }); }
+  } catch (e) { console.error(e); throw userError("We couldn't reach Codeonto. Check your internet connection and try again.", { status: 0 }); }
   if (res.status === 401) { showLogin(); throw userError("Please log in"); }
   if (!res.ok) {
     const b = await res.json().catch(() => ({}));

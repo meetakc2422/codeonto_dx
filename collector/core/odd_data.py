@@ -188,7 +188,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if not to:
         log.warning("odd data: ALERT_OPS_EMAILS is empty, so nothing was emailed")
         return True
-    if not alerts.send_email(to, f"[SocialSpork collector] {len(new)} number(s) look wrong", render(new, today)):
+    if not alerts.send_email(to, f"[Compass collector] {len(new)} number(s) look wrong", render(new, today)):
         return False  # not marked as seen: the next run tries again
     seen.update({f["key"]: str(today) for f in new})
     _save_seen(seen)

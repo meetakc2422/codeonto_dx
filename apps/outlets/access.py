@@ -64,9 +64,9 @@ def brands_for(user):
 
 
 def require_staff(user) -> None:
-    """Brands and their outlet mapping (the Brands & Outlets page): SocialSpork staff only."""
+    """Brands and their outlet mapping (the Brands & Outlets page): Compass staff only."""
     if not is_staff(user):
-        raise PermissionDenied("Brands and outlets are set up by the SocialSpork team. Ask them to make this change.")
+        raise PermissionDenied("Brands and outlets are set up by the Codeonto team. Ask them to make this change.")
 
 
 def require_manage(user) -> None:

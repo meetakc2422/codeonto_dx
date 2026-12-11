@@ -36,7 +36,7 @@ LINK_DAYS = 7  # the owner's page and its voice notes are gone a week after send
 
 # ---------- writing ----------
 
-GREETING = "Greetings from SocialSpork."
+GREETING = "Greetings from Codeonto."
 DOT = {"act": "🔴", "watch": "🟡", "good": "🟢"}
 HI_WEEKDAY = ["सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"]
 
@@ -46,7 +46,7 @@ def _day(d: date) -> str:
 
 
 def link(c: Consultation) -> str:
-    return _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + f"/c/{c.token}"
+    return _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + f"/c/{c.token}"
 
 
 def where(f: rules.Finding, data: rules.Data) -> str:
@@ -219,7 +219,7 @@ def send(c: Consultation) -> str | None:
         sent = sent or not err
     if mail:
         try:
-            send_mail(f"SocialSpork consultation · {_day(c.day)}", c.email_text, None, [mail])
+            send_mail(f"Codeonto consultation · {_day(c.day)}", c.email_text, None, [mail])
             err = None
         except Exception as e:  # noqa: BLE001
             err = str(e) or e.__class__.__name__

@@ -300,7 +300,7 @@ class OwnerPageTests(Base):
         self.sent()
         r = self.web.get(f"/c/{self.c.token}")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "Greetings from SocialSpork.")
+        self.assertContains(r, "Greetings from Codeonto.")
         self.assertContains(r, "36 orders yesterday, usually 50.")
         self.assertContains(r, "हिंदी में सुनें")
         self.assertEqual(r["X-Robots-Tag"], "noindex, nofollow")

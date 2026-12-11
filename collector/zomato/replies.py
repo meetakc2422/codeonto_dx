@@ -422,7 +422,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     import psycopg
 
     try:
-        url = config("")["SOCIALSPORK_DATABASE_URL"]
+        url = config("")["CODEONTO_DATABASE_URL"]
     except ConfigError as e:
         log.error("zomato replies: %s", e)
         return False

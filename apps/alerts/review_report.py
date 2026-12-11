@@ -100,7 +100,7 @@ def render(d: dict) -> tuple[str, str, str]:
             text.append(f"...and {d['action_more']} more on the Reviews page.")
     else:
         text.append("No 1-2 star reviews yesterday.")
-    site = _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/")
+    site = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/")
     text += ["", f"All reviews: {site}/#/reviews"]
 
     e = escape
@@ -112,7 +112,7 @@ def render(d: dict) -> tuple[str, str, str]:
          f'<div style="font-size:20px;font-weight:700;margin:0 0 2px">{e(d["brand"])}</div>',
          f'<div style="font-size:13px;color:#64748b;margin:0 0 14px">Yesterday\'s reviews · {when}</div>',
          f'<div {card}><table width="100%" cellspacing="0" cellpadding="0"><tr>',
-         tile(d["count"], "reviews", "#0f172a"), tile(avg, "average rating", "#2563eb"),
+         tile(d["count"], "reviews", "#0f172a"), tile(avg, "average rating", "#d9480f"),
          tile(f'{d["high"]}', f"4-5★ · {pct(d['high'])}", "#16a34a"), tile(f'{d["low"]}', f"1-2★ · {pct(d['low'])}", "#dc2626"),
          '</tr></table></div>']
     top = max([t["count"] for t in d["topics"]] or [0])
@@ -122,7 +122,7 @@ def render(d: dict) -> tuple[str, str, str]:
     for t in d["topics"]:
         note = f' <span style="color:#dc2626">· {t["low"]} at 1-2★</span>' if t["low"] else ""
         h.append(f'<tr><td style="font-size:13px;padding:4px 12px 4px 0;white-space:nowrap">{e(t["name"])}</td>'
-                 f'<td style="padding:4px 8px">{_bar(t["count"], top, "#2563eb")}</td><td style="font-size:13px;padding:4px 0">{t["count"]}{note}</td></tr>')
+                 f'<td style="padding:4px 8px">{_bar(t["count"], top, "#d9480f")}</td><td style="font-size:13px;padding:4px 0">{t["count"]}{note}</td></tr>')
     if not d["topics"]:
         h.append('<tr><td style="font-size:13px;color:#64748b">No written reviews yesterday.</td></tr>')
     h.append('</table></div>')
@@ -147,7 +147,7 @@ def render(d: dict) -> tuple[str, str, str]:
     if not d["action"]:
         h.append('<div style="font-size:13px;color:#16a34a">No 1-2 star reviews yesterday.</div>')
     h.append('</div>')
-    h.append(f'<div style="text-align:center;margin:6px 0 0"><a href="{site}/#/reviews" style="display:inline-block;background:#2563eb;color:#ffffff;'
+    h.append(f'<div style="text-align:center;margin:6px 0 0"><a href="{site}/#/reviews" style="display:inline-block;background:#d9480f;color:#ffffff;'
              f'text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px">Open all reviews</a></div></div></div>')
     return subject, "\n".join(text), "".join(h)
 

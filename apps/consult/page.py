@@ -1,6 +1,6 @@
 """The owner's page for one day's consultation: /c/<token>, linked from the WhatsApp message's button and the email. No login:
 the address is long and random, and it works for LINK_DAYS after sending, then shows only "expired". A page that has not been sent
-yet (a preview) opens only for SocialSpork staff.
+yet (a preview) opens only for Compass staff.
 
 It shows the colour-marked findings, what to do about each, and plays the same thing as a voice note in English or Hindi. The voice
 note is made the first time someone taps Play (so we only pay for notes that are heard), kept for the rest of the week, then deleted.
@@ -52,7 +52,7 @@ def script(c: Consultation, lang: str) -> str:
     """What the voice note says: the greeting, yesterday's sales, then each top finding and what to do."""
     top = [f for f in c.findings if f.get("top")]
     if lang == "hi":
-        out = ["SocialSpork की ओर से नमस्कार।", c.header_hi or c.header]
+        out = ["Codeonto की ओर से नमस्कार।", c.header_hi or c.header]
         if not top:
             out.append("आज कुछ ज़रूरी नहीं है। सब कुछ आम दिन जैसा रहा।")
         for i, f in enumerate(top):
@@ -60,7 +60,7 @@ def script(c: Consultation, lang: str) -> str:
             out.append(f"{ORDINAL['hi'][i]}: {f['where']}, {f['platform'].title()} पर। {f['hi_problem'] or f['problem']}{also} {f['hi_when']}: {f['hi_action'] or f['action']}")
         out.append("बस इतना ही। कोई सवाल हो तो WhatsApp पर पूछें।")
     else:
-        out = ["Greetings from SocialSpork.", c.header]
+        out = ["Greetings from Codeonto.", c.header]
         if not top:
             out.append("Nothing needs action today. Everything was in line with a usual day.")
         for i, f in enumerate(top):
@@ -173,9 +173,9 @@ NOTHING = """<div class="card good"><div class="mark">✅</div><div class="body"
 
 
 def _expired() -> HttpResponse:
-    body = """<header><span class="brand">SocialSpork</span></header><div class="listen"><h1>This link has expired</h1>
+    body = """<header><span class="brand">Codeonto</span></header><div class="listen"><h1>This link has expired</h1>
 <p class="muted">Links work for 7 days. Your latest update is in your newest WhatsApp message.</p></div>"""
-    return _headers(HttpResponse(_shell("Link expired · SocialSpork", body), status=410))
+    return _headers(HttpResponse(_shell("Link expired · Codeonto", body), status=410))
 
 
 @require_GET
@@ -191,7 +191,7 @@ def page(request, token: str):
     top = [f for f in c.findings if f.get("top")]
     rest = [f for f in c.findings if not f.get("top")]
     earlier = service.earlier_advice(c.client, c.day)
-    ask, call = _wa("I have a question about my SocialSpork update."), _wa("Please call me about my SocialSpork update.")
+    ask, call = _wa("I have a question about my Codeonto update."), _wa("Please call me about my Codeonto update.")
     until = service.expires_at(c).astimezone(IST)
     preview = "" if c.status == "sent" else '<p class="muted"><b>Preview:</b> not sent to the owner. Only staff can open it.</p>'
     buttons = "".join('<button class="%s" data-lang="%s">%s</button>' % ("" if i == 0 else "alt", k, v) for i, (k, v) in enumerate(langs))
@@ -204,8 +204,8 @@ def page(request, token: str):
         {"worked": "ok", "not_yet": "no"}.get(a.result, ""), escape(dict(a.RESULT).get(a.result, "")), escape(a.outlet.area or a.outlet.outlet_name),
         escape(a.action[0].upper() + a.action[1:]), escape(a.result_text)) for a in earlier)
     results = "<h2>Earlier advice: did it work?</h2>" + results if results else ""
-    body = f"""<header><span class="brand">SocialSpork</span><span class="muted">{escape(c.client.name)}</span></header>{preview}
-<h1>Greetings from SocialSpork.</h1><p>{escape(c.header)}</p>
+    body = f"""<header><span class="brand">Codeonto</span><span class="muted">{escape(c.client.name)}</span></header>{preview}
+<h1>Greetings from Codeonto.</h1><p>{escape(c.header)}</p>
 <div class="listen"><b>Listen to today's advice</b><div class="play">{buttons}</div>
 <audio id="voice" controls preload="none"></audio><p class="muted" id="voiceMsg"></p></div>
 {cards}{missing}{links}{others}{results}
@@ -223,4 +223,4 @@ document.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("clic
   document.querySelectorAll("[data-lang]").forEach((x) => (x.disabled = false));
 }}));
 </script>"""
-    return _headers(HttpResponse(_shell(f"{c.client.name} · {service._day(c.day)} · SocialSpork", body)))
+    return _headers(HttpResponse(_shell(f"{c.client.name} · {service._day(c.day)} · Codeonto", body)))

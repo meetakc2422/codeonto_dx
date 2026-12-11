@@ -3,7 +3,7 @@ from django.db import models
 
 
 class LoginAttempt(models.Model):
-    """One try at signing in, right or wrong. Kept RETENTION_DAYS (track.py), seen only by SocialSpork staff."""
+    """One try at signing in, right or wrong. Kept RETENTION_DAYS (track.py), seen only by Compass staff."""
 
     METHODS = [("password", "Password"), ("code", "Login code"), ("app", "Mobile app")]
 

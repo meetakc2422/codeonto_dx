@@ -48,7 +48,7 @@ class Base(TestCase):
         cls.manager = cls.login("manager", cls.acme, "manager", [cls.mine])
         cls.viewer = cls.login("viewer", cls.acme, "viewer")
         cls.other_owner = cls.login("other_owner", cls.other, "admin")
-        cls.staff = User.objects.create_user("staff", password=PASSWORD, is_staff=True)  # Brands & Outlets is set up by SocialSpork staff
+        cls.staff = User.objects.create_user("staff", password=PASSWORD, is_staff=True)  # Brands & Outlets is set up by Compass staff
         cls.today = date.today()
         for value, o in enumerate((cls.mine, cls.sibling, cls.far, cls.foreign), start=1):
             cls.seed(o, value)

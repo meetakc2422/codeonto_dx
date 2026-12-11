@@ -659,7 +659,7 @@ OUTLETS_FRESH = 24 * 3600  # a brand's outlets rarely change; this also keeps Zo
 @api_view(["GET"])
 def restaurant_outlets(request, brand_id, outlet_id, platform, res_id):
     """Every outlet of the brand a restaurant belongs to, with each one's area, rating and whether it delivers to this outlet's spot.
-    SocialSpork staff only for now. Kept a day; ?refresh=1 reads it again."""
+    Compass staff only for now. Kept a day; ?refresh=1 reads it again."""
     if not is_staff(request.user):
         return Response({"detail": "Not available."}, status=403)
     m = _market(platform)

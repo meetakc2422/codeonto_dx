@@ -1,4 +1,4 @@
-"""Consultations: SocialSpork staff only. See the daily consultation each client was sent (it goes out on its own), preview a day,
+"""Consultations: Compass staff only. See the daily consultation each client was sent (it goes out on its own), preview a day,
 switch clients on, and see whether earlier advice worked."""
 
 from datetime import date, timedelta
