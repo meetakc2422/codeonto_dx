@@ -64,3 +64,27 @@ class TopicFilterTests(TestCase):
             with self.subTest(slug=slug):
                 self.assertEqual({r.body for r in topic_filter(qs, slug)}, want)
         self.assertFalse(topic_filter(qs, "nonsense").exists())
+
+    def test_review_list_filters_by_topic(self):
+        """The Overview's review alerts open the list filtered by topic: the list pre-loads replies, which once broke the filter."""
+        from datetime import datetime, timezone
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+        from apps.masters.models import Industry, Platform
+        from apps.outlets.models import Brand, BrandOutlet, Client, ClientUser
+        from .models import Review
+        client = Client.objects.create(name="C")
+        brand = Brand.objects.create(client=client, name="B", industry=Industry.objects.get(code="restaurant"))
+        outlet = BrandOutlet.objects.create(brand=brand, outlet_name="O")
+        for i, text in enumerate(["found a hair in the biryani", "tasty and quick", "lovely evening"]):
+            Review.objects.create(outlet=outlet, platform=Platform.objects.get(pk="zomato"), external_review_id=str(i), body=text, rating=1,
+                                  reviewed_at=datetime.now(timezone.utc))
+        user = get_user_model().objects.create_user("owner", password="x")
+        ClientUser.objects.create(user=user, client=client, role="admin")
+        api = APIClient()
+        api.force_login(user)
+        for topic, want in (("food_safety", ["found a hair in the biryani"]), ("other", ["lovely evening"])):
+            r = api.get(f"/api/brands/{brand.pk}/reviews", {"topic": topic, "rating": "neg", "status": "pending"})
+            self.assertEqual(r.status_code, 200, r.content[:300])
+            rows = r.json() if isinstance(r.json(), list) else r.json()["results"]
+            self.assertEqual([x["body"] for x in rows], want)

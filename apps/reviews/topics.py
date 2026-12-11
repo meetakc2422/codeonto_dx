@@ -102,6 +102,7 @@ def topic_filter(qs, slug: str):
     """The reviews in qs about this topic ("other" = text but no topic), exactly as topics_of sorts them."""
     if slug not in _PATTERNS and slug != "other":
         return qs.none()
-    ids = [pk for pk, body in qs.filter(topic_q(slug)).values_list("pk", "body").iterator()
+    # prefetch_related(None): the review list pre-loads replies, which .iterator() refuses (and only pk and text are read here)
+    ids = [pk for pk, body in qs.filter(topic_q(slug)).prefetch_related(None).values_list("pk", "body").iterator(chunk_size=2000)
            if ((not topics_of(body)) if slug == "other" else (slug in topics_of(body)))]
     return qs.filter(pk__in=ids)
