@@ -447,6 +447,15 @@ def _offer_price(it: dict):
 ORDERS_12M = re.compile(r"^\s*([\d.,]+\s*(?:K|L|M|lakh|Cr)?\+?)\s*orders in 12 months\s*$", re.I)
 
 
+def orders_number(text: str) -> int | None:
+    """14000 from "14K+" (Zomato's rounded figure, so a floor); None when there is no figure."""
+    hit = re.fullmatch(r"\s*([\d.,]+)\s*(K|L|M|lakh|Cr)?\+?\s*", text or "", re.I)
+    if not hit:
+        return None
+    unit = {"": 1, "K": 1e3, "L": 1e5, "LAKH": 1e5, "M": 1e6, "CR": 1e7}[(hit.group(2) or "").upper()]
+    return round(float(hit.group(1).replace(",", "")) * unit)
+
+
 def orders_12m(snippets) -> str:
     """"43K+" from the "43K+ orders in 12 months" line in a restaurant page's header, or "" when Zomato doesn't show one."""
     if isinstance(snippets, str):

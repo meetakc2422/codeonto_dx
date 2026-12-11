@@ -5335,8 +5335,11 @@ async function showAllOutlets(outletId, r, box, track, keep = {}) {
     holder.querySelector("#zOutBody").innerHTML = rows.map((o) => `<tr>
       <td>${esc(o.area)}</td><td>${esc(o.city)}</td><td class="num">${o.rating != null ? o.rating.toFixed(1) : "—"}</td>
       <td>${o.status ? `<span class="muted">${esc(o.status)}</span>` : `${esc(o.delivery_time)}${o.distance_km != null ? ` · ${o.distance_km} km` : ""}`}</td>
+      <td class="num">${o.read_at ? esc(o.orders_12m || "—") : ""}</td>
+      <td class="num">${o.orders_num ? Math.round(o.orders_num / 12).toLocaleString("en-IN") : ""}</td>
+      <td><small>${o.read_at ? esc((o.top_items || []).slice(0, 3).join(", ") || "—") : ""}</small></td>
       <td><small class="muted">${esc(o.res_id)}</small></td><td><button class="btn light" data-zout="${esc(o.res_id)}">Open</button></td></tr>`).join("")
-      || `<tr><td colspan="6" class="muted">No outlet matches.</td></tr>`;
+      || `<tr><td colspan="9" class="muted">No outlet matches.</td></tr>`;
     holder.querySelector("#zOutCount").textContent = `${rows.length} of ${all.length}`;
     holder.querySelectorAll("[data-zout]").forEach((b) => b.addEventListener("click", () => {
       const o = all.find((x) => x.res_id === b.dataset.zout);
@@ -5350,8 +5353,11 @@ async function showAllOutlets(outletId, r, box, track, keep = {}) {
       <span class="btn-row"><input id="zOutQ" type="search" placeholder="Search area or id" style="height:32px">
         <select id="zOutCity"><option value="">All cities</option>${cities.map((c) => `<option>${esc(c)}</option>`).join("")}</select>
         <small class="muted" id="zOutCount"></small>
+        <button class="btn light" id="zOutLoad" type="button">Load orders and top items</button>
+        <button class="btn light" id="zOutXlsx" type="button">Download Excel</button>
         <button class="btn light" id="zOutCsv" type="button">Download CSV</button><button class="btn light" id="zOutRefresh" type="button">Refresh</button></span></div>
-    <div class="cp-scroll" style="max-height:420px"><table class="ov-table"><thead><tr><th>Area</th><th>City</th><th class="num">Rating</th><th>Delivery to this outlet</th><th>Res ID</th><th></th></tr></thead><tbody id="zOutBody"></tbody></table></div></div>`;
+    <p class="muted" id="zOutLoadMsg" style="margin:0 0 8px" hidden></p>
+    <div class="cp-scroll" style="max-height:420px"><table class="ov-table"><thead><tr><th>Area</th><th>City</th><th class="num">Rating</th><th>Delivery to this outlet</th><th class="num">Orders, 12 months</th><th class="num">Per month (avg)</th><th>Highly ordered</th><th>Res ID</th><th></th></tr></thead><tbody id="zOutBody"></tbody></table></div></div>`;
   if (keep.q) holder.querySelector("#zOutQ").value = keep.q;
   if (keep.city) holder.querySelector("#zOutCity").value = keep.city;
   holder.querySelector("#zOutQ").addEventListener("input", draw);
@@ -5360,9 +5366,49 @@ async function showAllOutlets(outletId, r, box, track, keep = {}) {
     try { await api(`${zBase(outletId)}/restaurants/${encodeURIComponent(r.res_id)}/outlets`, { refresh: 1, ...(spot ? { spot: JSON.stringify(spot) } : {}) }); } catch (e) { /* the redraw below shows the error */ }
     showAllOutlets(outletId, r, box, track);
   });
+  // reads each outlet's menu page one at a time (that is where its orders and top dishes are); each result is saved, so the next visit shows it at once
+  const loadBtn = holder.querySelector("#zOutLoad"), loadMsg = holder.querySelector("#zOutLoadMsg");
+  let loading = false;
+  loadBtn.addEventListener("click", async () => {
+    if (loading) { loading = false; loadBtn.textContent = "Stopping…"; return; }
+    const todo = all.filter((o) => !o.read_at);
+    if (!todo.length) { toast("Every outlet is already loaded"); return; }
+    loading = true; loadBtn.textContent = "Stop"; loadMsg.hidden = false;
+    let done = 0, bad = 0, failed = 0;
+    for (const o of todo) {
+      if (!loading || !holder.isConnected) break;
+      loadMsg.textContent = `Loading outlet ${done + failed + 1} of ${todo.length}… the page can stay open; press Stop to pause`;
+      try {
+        Object.assign(o, await api(`${zBase(outletId)}/restaurants/${encodeURIComponent(o.res_id)}/figures`, spot ? { spot: JSON.stringify(spot) } : {}));
+        o.read_at = o.read_at || new Date().toISOString(); done++; bad = 0;
+      } catch (e) { failed++; bad++; if (bad >= 3) { loadMsg.textContent = "Zomato stopped answering, so loading paused. Try again in a few minutes."; break; } }
+      if (holder.isConnected) draw();
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    const pending = all.filter((o) => !o.read_at).length;
+    if (holder.isConnected) {
+      loadMsg.textContent = `${all.length - pending} of ${all.length} outlets loaded${failed ? ` · ${failed} could not be read` : ""}${pending ? ". Press the button again to continue." : "."}`;
+      loadBtn.textContent = "Load orders and top items";
+    }
+    loading = false;
+  });
+  holder.querySelector("#zOutXlsx").addEventListener("click", async (e) => {
+    const b = e.currentTarget, label = b.textContent;
+    b.disabled = true; b.textContent = "Preparing…";
+    try {
+      const url = new URL(`${API}${zBase(outletId)}/restaurants/${encodeURIComponent(r.res_id)}/outlets.xlsx`, location.origin);
+      if (spot) url.searchParams.set("spot", JSON.stringify(spot));
+      const res = await apiFetch(url);
+      if (!res.ok) throw userError("The file couldn't be made right now. Please try again in a moment.");
+      const name = /filename="?([^";]+)"?/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "outlets.xlsx";
+      const f = document.createElement("a");
+      f.href = URL.createObjectURL(await res.blob()); f.download = name; f.click(); URL.revokeObjectURL(f.href);
+    } catch (x) { toast(userMessage(x)); }
+    b.disabled = false; b.textContent = label;
+  });
   holder.querySelector("#zOutCsv").addEventListener("click", () => {
     const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const csv = ["Res ID,Area,City,Rating,Delivery to this outlet,Delivery time,Distance km", ...all.map((o) => [o.res_id, o.area, o.city, o.rating, o.status || "Delivers", o.delivery_time, o.distance_km].map(cell).join(","))].join("\n");
+    const csv = ["Res ID,Area,City,Rating,Delivery to this outlet,Delivery time,Distance km,Orders 12 months", ...all.map((o) => [o.res_id, o.area, o.city, o.rating, o.status || "Delivers", o.delivery_time, o.distance_km, o.orders_12m].map(cell).join(","))].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
     a.download = `${(d.name || r.name).replace(/[^\w]+/g, "-")}-outlets.csv`;

@@ -11,7 +11,7 @@ from apps.masters.models import Industry
 from apps.outlets.models import Brand, BrandOutlet, Client
 
 from . import markets, zomato
-from .models import MarketSpot
+from .models import MarketRestaurant, MarketSpot
 
 
 def card(res_id, area, when_far, brand_rating, for_you):
@@ -113,3 +113,75 @@ class EndpointTests(TestCase):
         r = c.get(self.url.replace("/zomato/", "/swiggy/"))
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["outlets"], [])
+
+
+class OrdersNumberTests(SimpleTestCase):
+    def test_rounded_figures_become_numbers(self):
+        for text, num in [("14K+", 14000), ("1.2K", 1200), ("53K+", 53000), ("2L+", 200000), ("950", 950), ("", None), ("many", None)]:
+            self.assertEqual(zomato.orders_number(text), num, text)
+
+
+class FiguresAndDownloadTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.brand = Brand.objects.create(client=Client.objects.create(name="T"), name="Us", industry=Industry.objects.first())
+        cls.outlet = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Main", city="Delhi")
+        MarketSpot.objects.create(outlet=cls.outlet, platform="zomato", title="Main", lat=28.6, lng=77.2, city_id="1")
+        cls.staff = get_user_model().objects.create_user("ops", password="x", is_staff=True)
+        cls.client_user = get_user_model().objects.create_user("cust", password="x")
+
+    def setUp(self):
+        cache.clear()
+        self.base = f"/api/brands/{self.brand.id}/competition/{self.outlet.id}/zomato/restaurants/2195"
+        from django.utils import timezone
+
+        items = [{"name": "Fries", "category": "Sides", "price": 99, "veg": True, "reorder_score": 0.94, "tags": [], "in_stock": True},
+                 {"name": "Zinger", "category": "Burgers", "price": 255, "veg": False, "reorder_score": 0.86, "tags": [], "in_stock": True},
+                 {"name": "Cola", "category": "Drinks", "price": 60, "veg": True, "reorder_score": None, "tags": [], "in_stock": True}]
+        MarketRestaurant.objects.create(platform="zomato", res_id="2195", name="KFC", rating=4.7, items=items, info={"orders_12m": "14K+"}, menu_refreshed_at=timezone.now())
+        self.listing = {"chain_id": "931", "name": "KFC", "outlets": [
+            {"res_id": "2195", "area": "Connaught Place", "city": "New Delhi", "rating": 4.3, "status": "", "delivery_time": "", "distance_km": None},
+            {"res_id": "9", "area": "Sector 18", "city": "Noida", "rating": 4.1, "status": "Outside delivery range", "delivery_time": "", "distance_km": None}]}
+
+    def get(self, user, path, **params):
+        c = APIClient()
+        c.force_authenticate(user)
+        return c.get(self.base + path, params)
+
+    def test_the_list_carries_what_is_already_saved_and_leaves_the_rest_blank(self):
+        with mock.patch.object(markets.MARKETS["zomato"], "chain_outlets", return_value=self.listing):
+            rows = self.get(self.staff, "/outlets").json()["outlets"]
+        read, unread = rows
+        self.assertEqual((read["orders_12m"], read["orders_num"], read["overall_rating"], read["highly_count"]), ("14K+", 14000, 4.7, 2))
+        self.assertEqual(read["top_items"], ["Fries", "Zinger"])
+        self.assertNotIn("read_at", unread)
+
+    def test_figures_read_one_outlet_and_clients_are_refused(self):
+        r = MarketRestaurant.objects.get(res_id="2195")
+        with mock.patch("apps.competition.market_api.load_menu", return_value=r) as load:
+            self.assertEqual(self.get(self.client_user, "/figures").status_code, 403)
+            load.assert_not_called()
+            got = self.get(self.staff, "/figures")
+        self.assertEqual(got.status_code, 200)
+        self.assertEqual((got.json()["orders_num"], got.json()["top_items"]), (14000, ["Fries", "Zinger"]))
+
+    def test_a_failed_read_is_a_plain_message(self):
+        with mock.patch("apps.competition.market_api.load_menu", side_effect=zomato.ZomatoAppError("blocked")):
+            self.assertEqual(self.get(self.staff, "/figures").status_code, 502)
+
+    def test_the_excel_has_the_outlets_the_items_and_is_staff_only(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        with mock.patch.object(markets.MARKETS["zomato"], "chain_outlets", return_value=self.listing):
+            self.assertEqual(self.get(self.client_user, "/outlets.xlsx").status_code, 403)
+            r = self.get(self.staff, "/outlets.xlsx")
+        self.assertEqual(r.status_code, 200)
+        wb = load_workbook(BytesIO(r.content))
+        self.assertEqual(wb.sheetnames, ["Outlets", "Highly ordered items", "Notes"])
+        rows = list(wb["Outlets"].iter_rows(values_only=True))
+        self.assertEqual(rows[1][:6], ("2195", "Connaught Place", "New Delhi", 4.7, "14K+", 14000))
+        self.assertEqual(rows[1][8], "Fries; Zinger")
+        self.assertEqual(rows[2][4:6], (None, None))  # never read: blank, not zero
+        self.assertEqual([x[2] for x in list(wb["Highly ordered items"].iter_rows(values_only=True))[1:]], ["Fries", "Zinger"])
