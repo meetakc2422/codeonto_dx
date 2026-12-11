@@ -112,7 +112,7 @@ def first_name(raw: str) -> str:
 
 BANNED = ("wonderful to hear, so happy to read, made our day, always striving to improve, "
           "is important to us, thank you for sharing your thoughts, always looking to, breaks the heart, with precision, flavor-packed, "
-          "flavour-packed, piping-hot, piping hot, welcome you back, very soon, culinary crew, missed the mark, hits the spot, much better, "
+          "flavour-packed, piping-hot, piping hot, welcome you back, very soon, culinary crew, missed the mark, hits the spot, "
           "letting us know about this, this delivery order, this delivery experience, this dine-in experience, notes your feedback, "
           "accept completely, shortcomings, rest of your week, restful week, week ahead, evening ahead, to juicy perfection, from scratch, "
           "for praising, thank you for choosing us, for thanking us, our team will be pleased to hear it, "
@@ -160,6 +160,16 @@ def build_prompt(review: dict, instructions: str, recent: str) -> str:
                    "partners. Otherwise do not mention delivery partners.")
     place = ("\n- This was a DELIVERY order: never mention a table, the dining room, visiting, walking in or hosting them."
              if not dine else "")
+    no_text = ""
+    if not (review.get("body") or "").strip():
+        stars = float(review.get("rating") or 0)
+        no_text = ("\n- THIS REVIEW HAS NO TEXT, only a star rating. You know nothing about their order or visit, so never mention "
+                   "the food, a dish, the delivery, the service, the staff, a wait or any problem, and never say sorry for something "
+                   "specific or that you will check what went wrong. "
+                   + ("Thank them for the rating and say you hope to serve them again." if stars >= 4 else
+                      "Thank them for the rating, say plainly that you would like to know what could have been better, and that you "
+                      "hope to give them a better experience next time.")
+                   + " This rule comes before every rule below.")
     extra = f"\nExtra rules from the restaurant (follow them exactly):\n{instructions.strip()}\n" if instructions.strip() else ""
     return f"""You are the manager of this restaurant, replying on Zomato to a customer's review of a {'dine-in visit' if dine else 'delivery order'}.
 Write the way the replies below are written: plain, warm, polite Indian English, as a real manager would type it. Simple words,
@@ -168,7 +178,7 @@ natural sentences. Thanking them plainly ("Thank you, Gaurav." / "Thanks a lot."
 Examples:
 {examples}
 
-How to reply:
+How to reply:{no_text}
 - If they raise ANY problem (even with 4 or 5 stars): say sorry for that exact problem in plain words, then say it has been shared
   with the team or kitchen, or that you hope they give you another chance. No arguing or excuses. If they accuse the staff or the
   restaurant (rudeness, favouritism, not responding), do not say it happened: say sorry they had that experience.

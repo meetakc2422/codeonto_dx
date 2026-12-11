@@ -52,6 +52,12 @@ class ReplyRulesTests(unittest.TestCase):
         self.assertFalse(replies.valid_reply("Dear Shriya, thank you for the food, the service, and the blueberry smoothie. Do come again."))
         self.assertTrue(replies.valid_reply("We are sorry the meatballs were made of chicken and the sauce was not right. The kitchen has been told about it, and we hope you try us again."))
 
+    def test_rating_only_reviews_never_guess_a_problem(self):
+        p = replies.build_prompt({"author_name": "Ananya", "rating": 2, "body": "", "order_id": "55"}, "", "")
+        self.assertIn("THIS REVIEW HAS NO TEXT", p)
+        self.assertIn("would like to know what could have been better", p)
+        self.assertNotIn("THIS REVIEW HAS NO TEXT", replies.build_prompt({"author_name": "A", "rating": 2, "body": "cold", "order_id": "55"}, "", ""))
+
     def test_word_after_the_greeting_is_lower_case(self):
         self.assertEqual(replies.tidy("Hello Deeksha, We are sorry.\nTruly."), "Hello Deeksha, we are sorry. Truly.")
         self.assertEqual(replies.tidy("Niharika Sharma, We regret it."), "Niharika Sharma, we regret it.")
