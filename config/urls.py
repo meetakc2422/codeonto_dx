@@ -38,6 +38,7 @@ from apps.integrations import google_oauth, instagram
 from apps.assistant import api as assistant
 from apps.competition import api as competition
 from apps.competition import head_to_head, market_api, market_export, photos
+from apps.activity import api as activity
 
 def mobile_web(request, path=""):
     """The phone app's web build (frontend/m, built from mobile/ with `expo export --platform web`) at /m. Real files are served
@@ -62,6 +63,10 @@ api = [
     path("push/device", push_api.device),
     path("push/settings", push_api.settings),
     path("brands/<int:brand_id>/backfill", backfill_api.brand_backfill),
+    path("activity/ping", activity.ping),
+    path("staff/activity", activity.users),
+    path("staff/activity/attempts", activity.attempts),
+    path("staff/activity/users/<int:user_id>", activity.user_detail),
     path("staff/sessions", sessions_api.platform_sessions),
     path("staff/sessions/alerts", sessions_api.session_alerts),
     path("staff/reply-service", reply_service.reply_service),

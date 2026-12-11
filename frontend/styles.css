@@ -1921,3 +1921,12 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .comp-loading { display: inline-flex; align-items: center; gap: 8px; }
 .comp-spin { width: 14px; height: 14px; border: 2px solid #d5dbe5; border-top-color: var(--blue, #2f7fd1); border-radius: 50%; animation: comp-spin .8s linear infinite; flex: none; }
 @keyframes comp-spin { to { transform: rotate(360deg); } }
+
+/* User activity (staff) */
+.act-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.act-pick .seg { display: inline-flex; gap: 4px; }
+.act-tiles { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 12px; }
+.act-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 10px; background: #f6f8fb; min-width: 150px; font-size: 12px; }
+.act-tile b { font-size: 20px; }
+.act-sub { margin: 18px 0 8px; }
+.act-row-link { cursor: pointer; }

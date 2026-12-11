@@ -37,18 +37,28 @@ def me(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def login_view(request):
-    user = authenticate(request, username=(request.data.get("username") or "").strip(),
-                        password=request.data.get("password") or "")
+    from apps.activity import track
+
+    username = (request.data.get("username") or "").strip()
+    user = authenticate(request, username=username, password=request.data.get("password") or "")
     if not user:
+        known = User.objects.filter(username__iexact=username).first() if username else None
+        disabled = bool(known and not known.is_active and known.check_password(request.data.get("password") or ""))
+        track.record_login(request, username, known, reason="login disabled" if disabled else "wrong username or password")
         return Response({"detail": "Wrong username or password"}, status=400)
     if not user.is_active:
+        track.record_login(request, username, user, reason="login disabled")
         return Response({"detail": "This login is disabled"}, status=403)
     login(request, user)
+    track.record_login(request, username, user, success=True)
     return Response(user_json(user))
 
 
 @api_view(["POST"])
 def logout_view(request):
+    from apps.activity import track
+
+    track.end(request)
     logout(request)
     return Response({"ok": True})
 
@@ -219,8 +229,12 @@ def otp_verify(request):
             lc.used_at = now
             lc.save(update_fields=["attempts", "used_at"])
             login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+            from apps.activity import track
+            track.record_login(request, identifier, user, success=True, method="code")
             return Response(user_json(user))
         if lc.attempts >= CODE_ATTEMPTS:
             lc.used_at = now  # too many wrong guesses: this code is dead, ask for a new one
         lc.save(update_fields=["attempts", "used_at"])
+    from apps.activity import track
+    track.record_login(request, identifier, users[0] if len(users) == 1 else None, method="code", reason="wrong or expired code")
     return Response({"detail": "That code is wrong or has expired. Ask for a new one."}, status=400)

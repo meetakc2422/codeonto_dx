@@ -8,6 +8,7 @@ const ICONS = {
   overview: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
   reviews: '<path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8 5.8 21l1.2-6.9-5-4.9 6.9-1z"/>',
   ai_replies: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  activity: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   reply_service: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h7M8.5 14.5h4"/>',
   listings: '<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>',
   reports: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
@@ -274,7 +275,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.outlet_limited ? "" : navLink("setup", "Brands & Outlets")}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("reply_service", "Reply service")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -438,6 +439,15 @@ async function render() {
     $("#filters").style.display = "none";
     try { await renderSessions(page); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
+    return;
+  }
+  if (route === "activity") {
+    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
+    $("#filters").style.display = "none";
+    try {
+      if (routeParam()) await renderActivityUser(page, Number(routeParam()));
+      else await renderActivity(page);
+    } catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
   if (route === "reply_service") {
@@ -3116,6 +3126,83 @@ async function renderReplyService(page) {
       `Automatic replies on for ${ids.length} outlet${ids.length === 1 ? "" : "s"}`);
   });
   draw();
+}
+
+// ---- User activity (staff only): who signs in, from where, and how long they use the dashboard ----
+// Every signed-in user's page pings once a minute while it is in front of them and was used in the last 2 minutes; that is what the time counts.
+let lastInput = Date.now(), activityTimer = null;
+["mousemove", "keydown", "click", "scroll", "touchstart"].forEach((ev) => addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true }));
+function startActivityPing() {
+  if (activityTimer) return;
+  const beat = () => {
+    if (!state.me || document.visibilityState !== "visible" || Date.now() - lastInput > 120000) return;
+    apiFetch(new URL(`${API}/activity/ping`, location.origin), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ page: currentRoute() }) }).catch(() => {});
+  };
+  beat();
+  activityTimer = setInterval(beat, 60000);
+}
+
+const actState = { days: 30, q: "", tab: "users", staff: false };
+const actMins = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${Math.round(m % 60)}m` : `${Math.round(m)}m`);
+const actWhen = (ts) => (ts ? new Date(ts).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—");
+const actDaysPick = () => `<select id="actDays">${[7, 30, 90].map((d) => `<option value="${d}" ${d === actState.days ? "selected" : ""}>Last ${d} days</option>`).join("")}</select>`;
+function actAttemptsTable(list, withUser) {
+  if (!list.length) return '<p class="muted">No sign-in attempts in this period.</p>';
+  return `<div class="table-wrap"><table class="ov-table"><thead><tr><th>When</th>${withUser ? "<th>Username typed</th>" : ""}<th>How</th><th>Result</th><th>IP</th><th>Device</th></tr></thead><tbody>
+    ${list.map((a) => `<tr><td class="nowrap">${actWhen(a.at)}</td>${withUser ? `<td>${a.user_id ? `<a href="#/activity/${a.user_id}">${esc(a.username)}</a>` : `${esc(a.username) || "—"} <span class="muted">(no such login)</span>`}</td>` : ""}
+      <td>${esc(a.method)}</td><td>${a.success ? '<span class="status replied">Signed in</span>' : `<span class="status pending">Failed</span> <span class="muted">${esc(a.reason)}</span>`}</td>
+      <td class="nowrap">${esc(a.ip || "—")}</td><td>${esc(a.device || "—")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+async function renderActivity(page) {
+  page.innerHTML = `<div class="page-head"><h2>User activity</h2>
+      <p class="muted">Who signs in, from where, and how long they use the dashboard. Time counts only while the dashboard is open in front of them and in use; a visit ends at logout or after 15 minutes without activity. Staff only. Kept for 90 days, then deleted.</p></div>
+    <div class="card"><div class="act-pick act-bar">
+      <div class="seg"><button class="btn ${actState.tab === "users" ? "blue" : "light"}" data-act-tab="users">Users</button><button class="btn ${actState.tab === "failed" ? "blue" : "light"}" data-act-tab="failed">Failed sign-ins</button></div>
+      ${actDaysPick()}${actState.tab === "users" ? `<input id="actFind" type="search" placeholder="Find a user or client…" value="${esc(actState.q)}"><label class="check"><input id="actStaff" type="checkbox" ${actState.staff ? "checked" : ""}> Show staff</label>` : ""}
+    </div><div id="actBody"><p class="muted">Loading…</p></div></div>`;
+  page.querySelectorAll("[data-act-tab]").forEach((b) => b.addEventListener("click", () => { actState.tab = b.dataset.actTab; renderActivity(page); }));
+  $("#actDays").onchange = (e) => { actState.days = Number(e.target.value); renderActivity(page); };
+  if (actState.tab === "failed") {
+    const d = await api("/staff/activity/attempts", { days: actState.days, failed: 1 });
+    $("#actBody").innerHTML = actAttemptsTable(d.attempts, true);
+    return;
+  }
+  const d = await api("/staff/activity", { days: actState.days });
+  const draw = () => {
+    const q = actState.q.toLowerCase();
+    const list = d.users.filter((u) => (actState.staff || !u.is_staff) && (!q || `${u.username} ${u.name} ${u.client}`.toLowerCase().includes(q)));
+    const used = list.filter((u) => u.visits), idle = list.length - used.length;
+    $("#actBody").innerHTML = `<p class="muted">${used.length} of ${list.length} logins used the dashboard in the last ${d.days} days${idle ? `; <b>${idle}</b> didn't visit at all` : ""}.${d.unknown_failed ? ` ${d.unknown_failed} failed sign-ins used a username that doesn't exist (see Failed sign-ins).` : ""}</p>
+      ${list.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>User</th><th>Client</th><th class="num">Visits</th><th class="num">Days active</th><th class="num">Time</th><th class="num">Avg visit</th><th>Last seen</th><th>Last IP / device</th><th class="num">Failed</th></tr></thead><tbody>
+        ${list.map((u) => `<tr class="act-row-link ${u.visits ? "" : "muted"}" data-act-user="${u.id}"><td><a href="#/activity/${u.id}"><b>${esc(u.username)}</b></a>${u.name ? `<br><span class="muted">${esc(u.name)}</span>` : ""}${u.is_staff ? ' <span class="pill">Staff</span>' : ""}${u.is_active ? "" : ' <span class="pill">Disabled</span>'}</td>
+          <td>${esc(u.client || "—")}</td><td class="num">${u.visits}</td><td class="num">${u.active_days}</td><td class="num">${u.minutes ? actMins(u.minutes) : "—"}</td>
+          <td class="num">${u.avg_minutes ? actMins(u.avg_minutes) : "—"}</td><td class="nowrap">${u.last_seen ? timeAgo(u.last_seen) : `<span class="muted">${u.last_login ? `signed in ${timeAgo(u.last_login)}` : "never"}</span>`}</td>
+          <td>${u.last_ip ? `${esc(u.last_ip)}<br><span class="muted">${esc(u.last_device)}</span>` : "—"}</td><td class="num">${u.failed_logins ? `<span class="ov-bad">${u.failed_logins}</span>` : "—"}</td></tr>`).join("")}
+      </tbody></table></div>` : '<p class="muted">No users match.</p>'}`;
+    $("#actBody").querySelectorAll("[data-act-user]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = `#/activity/${tr.dataset.actUser}`; }));
+  };
+  $("#actFind").oninput = (e) => { actState.q = e.target.value; draw(); };
+  $("#actStaff").onchange = (e) => { actState.staff = e.target.checked; draw(); };
+  draw();
+}
+
+async function renderActivityUser(page, id) {
+  const d = await api(`/staff/activity/users/${id}`, { days: actState.days });
+  const u = d.user, total = d.sessions.reduce((n, s) => n + s.minutes, 0);
+  page.innerHTML = `<div class="page-head"><h2><a href="#/activity" class="muted">User activity</a> / ${esc(u.username)}</h2>
+      <p class="muted">${[u.name, u.client, u.is_staff ? "SocialSpork staff" : ""].filter(Boolean).map(esc).join(" · ")}</p></div>
+    <div class="card"><div class="act-pick">${actDaysPick()}</div>
+      <div class="act-tiles"><div class="act-tile"><span class="muted">Visits</span><b>${d.sessions.length}</b></div>
+        <div class="act-tile"><span class="muted">Time in use</span><b>${actMins(total)}</b></div>
+        <div class="act-tile"><span class="muted">Sign-ins</span><b>${d.attempts.filter((a) => a.success).length}</b><span class="muted">${d.attempts.filter((a) => !a.success).length} failed</span></div></div>
+      <h4 class="act-sub">Visits</h4>
+      ${d.sessions.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Started</th><th class="num">In use</th><th class="num">Open for</th><th>Pages</th><th>IP</th><th>Device</th></tr></thead><tbody>
+        ${d.sessions.map((s) => `<tr><td class="nowrap">${actWhen(s.started_at)}${s.open ? ' <span class="pill">Open</span>' : ""}</td><td class="num">${actMins(s.minutes)}</td><td class="num">${actMins(s.span_minutes)}</td>
+          <td class="muted">${s.pages.slice(0, 4).map((p) => `${esc(p.page.replace(/_/g, " "))} ${actMins(p.minutes)}`).join(" · ") || "—"}</td><td class="nowrap">${esc(s.ip || "—")}</td><td>${esc(s.device || "—")}${s.source === "app" ? " (app)" : ""}</td></tr>`).join("")}
+      </tbody></table></div>` : '<p class="muted">No visits in this period.</p>'}
+      <h4 class="act-sub">Sign-in attempts</h4>${actAttemptsTable(d.attempts, false)}</div>`;
+  $("#actDays").onchange = (e) => { actState.days = Number(e.target.value); renderActivityUser(page, id); };
 }
 
 let sessionsPoll = null;
@@ -6388,6 +6475,7 @@ async function boot() {
   }
   renderUser();
   startOfflineWatch();
+  startActivityPing();
   await loadBrandList();
   if (!state.brands.length) {
     state.config = null;

@@ -1,4 +1,7 @@
 """The mobile app's sign-in (the token itself is in mobile_auth.py)."""
+import hashlib
+
+from apps.activity import track
 from django.contrib.auth import authenticate
 from django.core.cache import cache
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
@@ -20,12 +23,17 @@ def mobile_login(request):
     username = (request.data.get("username") or "").strip()
     key = f"mobile-login-fails:{username.lower()}"
     if cache.get(key, 0) >= MAX_FAILS:
+        track.record_login(request, username, method="app", reason="too many tries")
         return Response({"detail": "Too many attempts. Try again in a few minutes."}, status=429)
     user = authenticate(request, username=username, password=request.data.get("password") or "")
     if not user:
         cache.set(key, cache.get(key, 0) + 1, WINDOW)
+        track.record_login(request, username, method="app", reason="wrong username or password")
         return Response({"detail": "Wrong username or password"}, status=400)
     if not user.is_active:
+        track.record_login(request, username, user, method="app", reason="login disabled")
         return Response({"detail": "This login is disabled"}, status=403)
     cache.delete(key)
-    return Response({"token": make_token(user), "expires_days": TOKEN_DAYS, "user": user_json(user)})
+    token = make_token(user)
+    track.record_login(request, username, user, success=True, method="app", source="app", key=hashlib.sha256(token.encode()).hexdigest())
+    return Response({"token": token, "expires_days": TOKEN_DAYS, "user": user_json(user)})
