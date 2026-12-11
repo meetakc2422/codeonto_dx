@@ -117,6 +117,11 @@ def _fetch(cookies: dict, res_id: str, start: date, end: date, keep: list | None
     return out
 
 
+def pending(stores: list, have: set) -> list:
+    """The stores whose newest day is not in yet. `have`: outlet ids already holding orders for that day."""
+    return [s for s in stores if s["outlet_id"] not in have]
+
+
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     try:
         config("")
@@ -149,6 +154,18 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if missing:
         log.error("zomato business: KPIs missing in the database (%s); run `manage.py migrate`", ", ".join(sorted(missing)))
         return False
+
+    # The job runs several times each morning until Zomato has published yesterday: stores that already have it are left
+    # alone. A day above zero is required, as an unpublished day may read 0. --force, --res-id and --start/--end read everything.
+    if not (force or os.getenv("ONLY_RES_IDS") or os.getenv("BACKFILL_FROM") or os.getenv("BACKFILL_TO")):
+        with db.transaction() as cur:
+            cur.execute("""SELECT outlet_id FROM metric_daily WHERE platform = 'zomato' AND kpi_id = %s
+                           AND metric_date = %s AND value > 0""", (kpi_id["delivered_orders"], end))
+            have = {r["outlet_id"] for r in cur.fetchall()}
+        total, stores = len(stores), pending(stores, have)
+        log.info("zomato business: %s of %s store(s) still need %s", len(stores), total, end)
+        if not stores:
+            return True
 
     by_id = {a["id"]: a for a in accs.values()}
     creds = {a["id"]: _cookies(db.load_credentials(a)) for a in accs.values()}

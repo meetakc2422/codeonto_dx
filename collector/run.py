@@ -186,7 +186,7 @@ def main() -> int:
     parser.add_argument("--once", action="store_true", help="stockouts, uptime: run a single pass instead of repeating every 5 minutes")
     parser.add_argument("--check", action="store_true", help="Validate configuration only; no external calls")
     parser.add_argument("--force", action="store_true",
-                        help="outlets: allow deactivating more than 20%% of a catalog in one run. zomato payouts: read paid, already checked payouts again")
+                        help="outlets: allow deactivating more than 20%% of a catalog in one run. zomato payouts: read paid, already checked payouts again. zomato business: read outlets that already have yesterday")
     parser.add_argument("--start", "--from", dest="start", metavar="YYYY-MM-DD",
                         help="business, item_sales, complaints, payouts, dining_cycles, swiggy reviews: start of the dates to fetch")
     parser.add_argument("--end", "--to", dest="end", metavar="YYYY-MM-DD", help="end of the dates to fetch (default: the job's usual end)")
