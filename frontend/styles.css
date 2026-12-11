@@ -1944,3 +1944,14 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .cons-good .cons-dot { background: #2e9e5b; }
 .pill.ok { background: #e3f4e9; color: #1f7a45; }
 .pill.bad { background: #fde8e8; color: #b42323; }
+
+/* Reply service: outlet picker */
+.rs-pick { margin-bottom: 12px; }
+.rs-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 0 6px; flex-wrap: wrap; }
+.rs-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 4px; background: #fff; }
+.rs-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-weight: 400; }
+.rs-item:hover { background: #f5f7fb; }
+.rs-item input { margin-top: 3px; }
+.rs-item.muted { cursor: default; }
+.rs-paste { margin-top: 8px; }
+.rs-paste textarea { width: 100%; margin-top: 6px; }

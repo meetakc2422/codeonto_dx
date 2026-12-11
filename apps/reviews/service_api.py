@@ -19,7 +19,8 @@ def _staff(request):
 def _outlets() -> dict[str, dict]:
     """Every mapped Zomato outlet by res ID, so a row can show which outlet it is (for reading only)."""
     rows = BrandOutlet.objects.filter(is_active=True, zomato__isnull=False).select_related("brand__client")
-    return {o.zomato_id: {"name": f"{o.brand.name} · {o.area or o.outlet_name}", "city": o.city, "client": o.brand.client.name} for o in rows}
+    return {o.zomato_id: {"name": f"{o.brand.name} · {o.area or o.outlet_name}", "city": o.city, "client": o.brand.client.name,
+                          "brand": o.brand.name, "place": o.area or o.outlet_name} for o in rows}
 
 
 def _row(r: ReplyService, outlets: dict) -> dict:
@@ -53,7 +54,11 @@ def reply_service(request):
                 "enabled_by": request.user.get_username()})
             saved.append(_row(row, outlets))
         return Response({"saved": saved}, status=201)
-    return Response({"rows": [_row(r, outlets) for r in ReplyService.objects.all()]})
+    rows = list(ReplyService.objects.all())
+    listed = {r.res_id for r in rows}
+    choices = sorted(({"res_id": k, **v, "listed": k in listed} for k, v in outlets.items()),
+                     key=lambda o: (o["client"].lower(), o["brand"].lower(), o["place"].lower()))
+    return Response({"rows": [_row(r, outlets) for r in rows], "outlets": choices})  # outlets: what the picker offers
 
 
 @api_view(["DELETE"])

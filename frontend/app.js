@@ -3084,10 +3084,18 @@ async function renderReplyService(page) {
   const d = await api("/staff/reply-service");
   const MODE = { manual: "Manual only (no automatic replies)", ai: "Automatic AI replies" };
   page.innerHTML = `<div class="page-head"><h2>Reply service</h2>
-      <p class="muted">The <b>Send to Zomato</b> button on the Reviews page works for everyone who can edit an outlet. This page controls the <b>automatic replies</b>: <b>an outlet is answered automatically only if its res ID is listed below and switched on.</b> The collector on the Windows server sends everything, every 3 hours.</p></div>
+      <p class="muted">The <b>Send to Zomato</b> button on the Reviews page works for everyone who can edit an outlet. This page controls the <b>automatic replies</b>: <b>an outlet is answered automatically only if its res ID is listed below and switched on.</b> The collector on the Windows server answers new reviews right after each review fetch (every 2 hours) and sends queued replies every 15 minutes.</p></div>
     <div class="card"><div class="card-head"><h3>Switch on automatic replies</h3></div>
-      <label class="rs-wide">Zomato res IDs (one per line, or separated by commas)
-        <textarea id="rsIds" rows="3" placeholder="12345678&#10;23456789"></textarea></label>
+      <div class="rs-pick">
+        <div class="rs-form">
+          <label>Client<select id="rsClient"><option value="">All clients</option>${[...new Set(d.outlets.map((o) => o.client))].map((c) => `<option>${esc(c)}</option>`).join("")}</select></label>
+          <label>Brand<select id="rsBrand"></select></label>
+          <label>Find<input id="rsSearch" type="search" placeholder="Area, outlet or res ID…"></label>
+        </div>
+        <div class="rs-bar"><span id="rsCount" class="muted"></span><span><button class="btn light" id="rsAll" type="button">Select all shown</button> <button class="btn light" id="rsNone" type="button">Clear</button></span></div>
+        <div id="rsList" class="rs-list"></div>
+        <details class="rs-paste"><summary class="muted">Or paste res IDs</summary><textarea id="rsIds" rows="2" placeholder="22860943, 22394547"></textarea></details>
+      </div>
       <div class="rs-form">
         <label>Most automatic replies a day, per outlet<input id="rsMax" type="number" min="1" max="500" value="60"></label>
         <label class="check" style="align-self:end"><input id="rsHold" type="checkbox" checked> Leave food-safety, refund and legal reviews for a person</label>
@@ -3095,10 +3103,35 @@ async function renderReplyService(page) {
       <label class="rs-wide">Extra wording rules for the AI (optional), e.g. a contact number or signature
         <textarea id="rsNotes" rows="2" placeholder="Sign off as Team Carvel. For ratings below 3, ask the guest to call 9XXXXXXXXX."></textarea></label>
       <div class="btn-row"><button class="btn blue" id="rsSave">Switch on</button></div>
-      <p class="muted" style="margin:8px 0 0">Every res ID must already be mapped to an outlet on Brands &amp; Outlets. The collector writes a reply with Gemini for each new unreplied review (up to 3 days old) at these outlets, and holds the risky ones for a person.</p></div>
+      <p class="muted" style="margin:8px 0 0">Only outlets mapped on Brands &amp; Outlets can be picked. The collector writes a reply with Gemini for each new unreplied review (up to 3 days old) at these outlets, and holds the risky ones for a person.</p></div>
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Who has it <span class="muted">${d.rows.length} outlet${d.rows.length === 1 ? "" : "s"}</span></h3><input id="rsFind" type="search" placeholder="Find a res ID or outlet…" style="max-width:240px"></div>
       <div id="rsTable"></div></div>`;
   const rows = new Map(d.rows.map((r) => [String(r.id), r]));
+  const picked = new Set();
+  const shown = () => {
+    const c = $("#rsClient").value, b = $("#rsBrand").value, q = ($("#rsSearch").value || "").toLowerCase();
+    return d.outlets.filter((o) => (!c || o.client === c) && (!b || o.brand === b) && (!q || [o.res_id, o.place, o.brand, o.city].some((v) => (v || "").toLowerCase().includes(q))));
+  };
+  const fillBrands = () => {
+    const c = $("#rsClient").value, keep = $("#rsBrand").value;
+    const brands = [...new Set(d.outlets.filter((o) => !c || o.client === c).map((o) => o.brand))];
+    $("#rsBrand").innerHTML = `<option value="">All brands</option>${brands.map((x) => `<option ${x === keep ? "selected" : ""}>${esc(x)}</option>`).join("")}`;
+  };
+  const drawPick = () => {
+    const list = shown();
+    $("#rsList").innerHTML = list.length ? list.map((o) => `<label class="rs-item ${o.listed ? "muted" : ""}"><input type="checkbox" data-rs-pick="${esc(o.res_id)}" ${picked.has(o.res_id) ? "checked" : ""} ${o.listed ? "disabled" : ""}>
+        <span><b>${esc(o.brand)}</b> · ${esc(o.place)}${o.city ? `, ${esc(o.city)}` : ""}<br><span class="muted">${esc(o.client)} · res ID ${esc(o.res_id)}${o.listed ? " · already listed below" : ""}</span></span></label>`).join("")
+      : `<p class="muted">${d.outlets.length ? "No outlet matches." : "No Zomato outlets are mapped yet: map them on Brands &amp; Outlets first."}</p>`;
+    $("#rsCount").textContent = `${picked.size} selected · ${list.length} shown`;
+    page.querySelectorAll("[data-rs-pick]").forEach((x) => x.addEventListener("change", () => { x.checked ? picked.add(x.dataset.rsPick) : picked.delete(x.dataset.rsPick); $("#rsCount").textContent = `${picked.size} selected · ${shown().length} shown`; }));
+  };
+  fillBrands();
+  drawPick();
+  $("#rsClient").addEventListener("change", () => { fillBrands(); drawPick(); });
+  $("#rsBrand").addEventListener("change", drawPick);
+  $("#rsSearch").addEventListener("input", drawPick);
+  $("#rsAll").addEventListener("click", () => { shown().filter((o) => !o.listed).forEach((o) => picked.add(o.res_id)); drawPick(); });
+  $("#rsNone").addEventListener("click", () => { picked.clear(); drawPick(); });
   const draw = () => {
     const q = ($("#rsFind").value || "").toLowerCase();
     const list = d.rows.filter((r) => !q || [r.res_id, r.outlet, r.client, r.city].some((v) => (v || "").toLowerCase().includes(q)));
@@ -3126,8 +3159,8 @@ async function renderReplyService(page) {
   };
   $("#rsFind").addEventListener("input", draw);
   $("#rsSave").addEventListener("click", () => {
-    const ids = $("#rsIds").value.split(/[\s,;]+/).filter(Boolean);
-    if (!ids.length) return toast("Enter at least one res ID");
+    const ids = [...new Set([...picked, ...$("#rsIds").value.split(/[\s,;]+/).filter(Boolean)])];
+    if (!ids.length) return toast("Pick at least one outlet");
     if (!confirm(`Switch on AUTOMATIC replies for ${ids.length} outlet${ids.length === 1 ? "" : "s"}? The collector will write and send replies on its own for their new reviews.`)) return;
     save({ res_ids: ids, mode: "ai", max_per_day: Number($("#rsMax").value) || 60, hold_risky: $("#rsHold").checked, instructions: $("#rsNotes").value, is_active: true },
       `Automatic replies on for ${ids.length} outlet${ids.length === 1 ? "" : "s"}`);
@@ -3198,7 +3231,7 @@ async function renderActivityUser(page, id) {
   const d = await api(`/staff/activity/users/${id}`, { days: actState.days });
   const u = d.user, total = d.sessions.reduce((n, s) => n + s.minutes, 0);
   page.innerHTML = `<div class="page-head"><h2><a href="#/activity" class="muted">User activity</a> / ${esc(u.username)}</h2>
-      <p class="muted">${[u.name, u.client, u.is_staff ? "SocialSpork staff" : ""].filter(Boolean).map(esc).join(" · ")}</p></div>
+      <p class="muted">${[u.name, u.client, u.is_staff ? "Compass staff" : ""].filter(Boolean).map(esc).join(" · ")}</p></div>
     <div class="card"><div class="act-pick">${actDaysPick()}</div>
       <div class="act-tiles"><div class="act-tile"><span class="muted">Visits</span><b>${d.sessions.length}</b></div>
         <div class="act-tile"><span class="muted">Time in use</span><b>${actMins(total)}</b></div>
@@ -5484,7 +5517,7 @@ async function showMarketRestaurant(outletId, resId, track, refresh = false, tar
   });
 }
 
-// SocialSpork staff: every outlet of the brand this restaurant belongs to (Zomato), as a filterable table that can be downloaded
+// Compass staff: every outlet of the brand this restaurant belongs to (Zomato), as a filterable table that can be downloaded
 async function showAllOutlets(outletId, r, box, track, keep = {}) {
   const holder = box.querySelector("#zOutlets");
   if (!holder) return;
