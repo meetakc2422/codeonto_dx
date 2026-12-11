@@ -66,9 +66,9 @@ OPEN_SORRY = [
 ]
 CLOSE_HAPPY = {
     "dine": ["hope to see them again soon", "invite them to try something new next time (never name a dish they did not write)",
-             "say the team looks forward to their next visit", "no closing line: one or two warm sentences are enough"],
+             "say the team looks forward to their next visit", "say the team would be glad to serve them again"],
     "delivery": ["hope they order again soon", "invite them to try something new next time (never name a dish they did not write)",
-                 "say you look forward to their next order", "no closing line: one or two warm sentences are enough"],
+                 "say you look forward to their next order", "say the team would be glad to serve them again"],
 }
 CLOSE_SORRY = [
     "say the team has been told and you hope they will give you another try",
@@ -92,7 +92,7 @@ _HANDLE = re.compile(r"\d|_|@|^(guest|anonymous|customer|user|zomato)$", re.I)
 
 def first_name(raw: str) -> str:
     """The customer's first name as a person would write it, or "" when what they typed is a handle or only a title."""
-    words = [w.strip(".,") for w in (raw or "").split()]
+    words = [w.strip(".,") for w in re.split(r"[\s.]+", raw or "")]  # "Amit.training" -> Amit
     while words and words[0].lower() in _TITLES:
         words = words[1:]
     first = words[0] if words else ""
@@ -108,7 +108,8 @@ BANNED = ("glad you enjoyed, glad to hear, wonderful to hear, so happy to read, 
           "accept completely, shortcomings, rest of your week, restful week, week ahead, evening ahead, to juicy perfection, from scratch, "
           "for praising, thank you for choosing us, for thanking us, our team will be pleased to hear it, it is great to hear, "
           "it is wonderful, worked out for you, good service like, this is not the experience, passed this on to the kitchen and service team, "
-          "inconvenience, exceptional, thrilled, delighted, truly appreciate, we value your feedback, your next delivery order, chuffed, mad, we love that you, smiling, made our day, over the moon, hit the spot, hit home, so nice that")
+          "inconvenience, exceptional, thrilled, delighted, truly appreciate, we value your feedback, your next delivery order, chuffed, mad, we love that you, smiling, made our day, over the moon, hit the spot, hit home, so nice that, thank you for mentioning, thanks for mentioning, "
+          "thanks for noting, thank you for noting, we note your, means a lot to our team, stood out for you, hit the mark, take note of, means a great deal, work hard to keep, standards high, dine-in visit, dining room, stood out")
 BANNED_RX = re.compile("|".join(re.escape(p.strip()) for p in BANNED.split(",")), re.I)
 
 
@@ -159,11 +160,13 @@ Decide from what they WROTE, not only the stars:
   answering, not responding), do NOT say it happened: say sorry that they had that experience.
 - They only praise: {happy_open}. Then {happy_close}. No apology. Mention at most TWO things they liked, never the whole list.
   If they name someone who served them, mention that person by name (only a person, never a dish).
-- No text, only a rating: one or two short lines about the rating.
+- No text, only a rating: two sentences about the rating.
 
 Rules:
 - {greet}. Use the name at most once.
-- 1 to 3 short sentences, 12-45 words. A short review gets a short reply.
+- 2 or 3 sentences, about 30-50 words: a proper, complete reply even when the review is one line. Thank them, respond to what they
+  wrote with a little warmth (what it means to the team, what you aim for), then the closing idea. Add no new facts and no filler:
+  never mention "dine-in visit", "dining room" or "standards", and do not reuse any sentence idea from RECENT REPLIES.
 - Only what they actually wrote: never invent dishes, people or details.
 - Speak as the restaurant ("we", "our team"), never "I".
 - Never offer refunds, discounts or compensation, never ask them to contact you (unless the extra rules give a number), and never promise a specific change.
@@ -188,7 +191,7 @@ def tidy(text: str) -> str:
     """One line, no exclamation marks, and a lower-case word after the greeting ("Hello Deeksha, We are" -> "we are")."""
     text = re.sub(r"\s*\n+\s*", " ", text.strip())
     text = re.sub(r"\s*!+", ".", text)  # no exclamation marks: they read as chatty in a restaurant's reply
-    return re.sub(r"^((?:(?:Hi|Hello|Dear|Thank you,?) )?[^,.!?]{1,40}, )(We|Our|Thank|Thanks|It|This|Sorry|Providing|Good|Great|Your|The|Please|Lovely|Nice|Glad|So|That|Sorry)\b",
+    return re.sub(r"^((?:(?:Hi|Hello|Dear|Thank you,?) )?[^,.!?]{1,40}, )(We|Our|Thank|Thanks|It|This|Sorry|Providing|Good|Great|Your|The|Please|Lovely|Nice|Glad|So|That|Sorry|Appreciating|Knowing|Hearing|Stepping|Reading)\b",
                   lambda m: m.group(1) + m.group(2).lower(), text)
 
 
