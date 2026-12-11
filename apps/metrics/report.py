@@ -582,17 +582,45 @@ def brand_report_xlsx(request, brand_id):
     return resp
 
 
+MAX_EDIT_CHARS = 1500  # one paragraph, step or note: enough for a report, not a dump
+
+
+def apply_text_edits(data: dict, edits) -> None:
+    """Put the person's own wording in place of the written overview and next steps, from the export box:
+    {"overview": [paragraph, ...], "recommendations": [{"title", "detail", "level"}, ...], "note": "..."}. A key left out keeps
+    the automatic text; an empty list removes that part. The text is the person's own, so it is escaped: it can't change the PDF's
+    markup. The note goes at the end of the overview, which is made for it when there is none."""
+    from xml.sax.saxutils import escape
+
+    if not isinstance(edits, dict):
+        return
+    clean = lambda v: escape(str(v or "").strip()[:MAX_EDIT_CHARS]).replace("\n", "<br/>")
+    # only the parts that are in the report: a part left out of it stays out, edited or not
+    if isinstance(edits.get("overview"), list) and "overview" in data:
+        data["overview"] = [clean(x) for x in edits["overview"] if str(x or "").strip()][:20]
+    if isinstance(edits.get("recommendations"), list) and "recommendations" in data:
+        data["recommendations"] = [{"title": clean(x.get("title")), "detail": clean(x.get("detail")),
+                                    "level": x.get("level") if x.get("level") in ("High", "Medium", "Low") else "Medium"}
+                                   for x in edits["recommendations"] if isinstance(x, dict) and (str(x.get("title") or "").strip() or str(x.get("detail") or "").strip())][:12]
+    note = str(edits.get("note") or "").strip()
+    if note and ("overview" in data or "recommendations" in data):
+        data["overview"] = [*(data.get("overview") or []), f"<b>Note:</b> {clean(note)}"]
+
+
 def _pdf_bytes(request, brand_id):
-    """(pdf bytes, start, end) for the same filters the PDF download takes. Raises ValueError on bad dates."""
+    """(pdf bytes, start, end) for the same filters the PDF download takes. Raises ValueError on bad dates.
+    A POST may carry the person's edits to the written text ({"text": {...}}, see apply_text_edits)."""
     from .report_pdf import build_compact_pdf, build_pdf
 
     data = build(request, brand_id)
+    if getattr(request, "method", "GET") == "POST":  # the daily report builds the PDF with a stand-in request that has no method
+        apply_text_edits(data, (request.data or {}).get("text"))
     data["tables"] = request.query_params.get("tables") == "1"
     p = data["period"]
     return (build_compact_pdf(data) if request.query_params.get("layout") == "compact" else build_pdf(data)), p["start"], p["end"]
 
 
-@api_view(["GET"])
+@api_view(["GET", "POST"])
 def brand_report_pdf(request, brand_id):
     try:
         pdf, start, end = _pdf_bytes(request, brand_id)

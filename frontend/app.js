@@ -607,7 +607,7 @@ function addPerfTabs(page, route) {
 }
 
 // ---------- Export reports: pick the modules and the dates, check the data, download Excel or PDF ----------
-const expState = { start: "", end: "", order: null, preset: "", tables: false, compact: false };
+const expState = { start: "", end: "", order: null, preset: "", tables: false, compact: false, text: null };  // text: the person's own wording for the written part, null = automatic
 const exSvg = (d, c = "currentColor") => `<svg class="ex-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const EX_ICON = {
   pdf: exSvg('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>'),
@@ -641,6 +641,7 @@ async function renderReport(page) {
     <div id="exCheck" class="rp-data">Checking the data…</div>
     <label class="ex-tables"><input type="checkbox" id="exCompact" ${expState.compact ? "checked" : ""}><span><b>Short report (3 pages)</b><small class="muted">Overview and next steps, Zomato and Swiggy side by side with weekdays against weekends, then payouts. Ignores the section list below.</small></span></label>
     <label class="ex-tables"><input type="checkbox" id="exTables" ${expState.tables ? "checked" : ""}><span><b>Include the detailed tables in the PDF</b><small class="muted">Off: the picture pages only. On: the picture pages plus every number, outlet by outlet.</small></span></label>
+    <details class="ex-edit" id="exEdit"${expState.text ? " open" : ""}><summary><b>Edit the written text</b><small class="muted">Change or remove lines of the overview and next steps, add your own, or add a note. Applies to the PDF.</small></summary><div id="exEditBody"></div></details>
     <div class="ex-actions">
       <div class="ex-group"><span class="ex-glabel">Download</span><button class="btn light ex-btn" id="exPdf">${EX_ICON.pdf}PDF</button><button class="btn light ex-btn" id="exXlsx">${EX_ICON.xlsx}Excel</button></div>
       <div class="ex-group"><span class="ex-glabel">Share the PDF</span><button class="btn light ex-btn" id="exWa">${EX_ICON.wa}WhatsApp</button><button class="btn light ex-btn" id="exMail">${EX_ICON.mail}Email</button><button class="btn light ex-btn" id="exMore" title="AirDrop, Messages and other apps">${EX_ICON.more}More</button></div>
@@ -671,7 +672,11 @@ async function renderReport(page) {
     return [state.config?.brand?.name, outlet, plat, "Performance report", period].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|]/g, "");
   };
   const fileName = () => `${fileBase()}.pdf`;
-  const sig = () => JSON.stringify([expState.start, expState.end, state.locationId, state.platform, expState.order, expState.tables, expState.compact]);
+  const sig = () => JSON.stringify([expState.start, expState.end, state.locationId, state.platform, expState.order, expState.tables, expState.compact, expState.text]);
+  // with edited text the PDF is asked for by POST: the wording travels in the body, too long for an address
+  const pdfFetch = (url) => (expState.text
+    ? apiFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: expState.text }) })
+    : apiFetch(url));
   const pdfUrl = () => {  // modules is always sent: an empty list means "none", not "all"
     const url = new URL(`${API}/brands/${state.brandId}/report/pdf`, location.origin);
     const f = exportFilters();
@@ -692,7 +697,7 @@ async function renderReport(page) {
   // ---- the PDF, built once per set of choices and reused by the preview, Download and Share ----
   const getPdf = async () => {
     if (prevBlob && prevSig === sig()) return prevBlob;
-    const res = await apiFetch(pdfUrl());
+    const res = await pdfFetch(pdfUrl());
     if (!res.ok) throw userError("The file couldn't be made right now. Please try again in a moment.");
     return res.blob();
   };
@@ -704,7 +709,7 @@ async function renderReport(page) {
       if (!okToExport()) { busy.textContent = expState.order.length ? "Pick a start date that is on or before the end date." : "Nothing is picked yet: drag a section into the report."; busy.classList.add("show"); st.textContent = ""; return; }
       busy.textContent = "Building the preview…"; busy.classList.add("show"); st.textContent = "updating";
       try {
-        const res = await apiFetch(pdfUrl());
+        const res = await pdfFetch(pdfUrl());
         if (!res.ok) throw new Error("preview failed");
         const blob = await res.blob();
         if (seq !== prevSeq || !$("#exFrame")) return;  // a newer choice has been made since
@@ -777,6 +782,58 @@ async function renderReport(page) {
   $e.onchange = () => setDates(expState.start, $e.value);
   $("#exTables").onchange = (e) => { expState.tables = e.target.checked; refreshPreview(); };
   $("#exCompact").onchange = (e) => { expState.compact = e.target.checked; refreshPreview(); };
+  // ---- the written text, in the person's own words: loaded from the automatic text the first time the panel opens ----
+  const lvls = ["High", "Medium", "Low"];
+  const drawEdit = () => {
+    const t = expState.text, body = $("#exEditBody");
+    if (!body || !t) return;
+    body.innerHTML = `<div class="ex-ed-part"><div class="ex-ed-h">Overview <small class="muted">one paragraph per box</small></div>
+        ${t.overview.map((x, i) => `<div class="ex-ed-row"><textarea rows="3" data-ov="${i}">${esc(x)}</textarea><button type="button" class="ex-x" data-ov-del="${i}" title="Remove this paragraph" aria-label="Remove this paragraph">×</button></div>`).join("")}
+        <button type="button" class="link-btn" id="exOvAdd">+ Add a paragraph</button></div>
+      <div class="ex-ed-part"><div class="ex-ed-h">Recommended next steps</div>
+        ${t.recommendations.map((x, i) => `<div class="ex-ed-rec"><div class="ex-ed-row"><input type="text" data-rt="${i}" value="${esc(x.title)}" placeholder="Step"><select data-rl="${i}">${lvls.map((l) => `<option${l === x.level ? " selected" : ""}>${l}</option>`).join("")}</select><button type="button" class="ex-x" data-rec-del="${i}" title="Remove this step" aria-label="Remove this step">×</button></div><textarea rows="2" data-rd="${i}" placeholder="What to do and why">${esc(x.detail)}</textarea></div>`).join("")}
+        <button type="button" class="link-btn" id="exRecAdd">+ Add a step</button></div>
+      <div class="ex-ed-part"><div class="ex-ed-h">Note <small class="muted">printed at the end of the overview</small></div><textarea rows="2" id="exNote" placeholder="e.g. Diwali week: the outlet was shut on 1 Nov">${esc(t.note || "")}</textarea></div>
+      <p class="muted ex-ed-foot">Your wording replaces the automatic text in the PDF. Changed the dates or outlets? <button type="button" class="link-btn" id="exEdReset">Go back to the automatic text</button></p>`;
+  };
+  const loadEdit = async () => {
+    const body = $("#exEditBody");
+    body.innerHTML = `<p class="muted">Loading the text…</p>`;
+    try {
+      // the same dates, outlets and sections as the PDF: the next steps are worked out from the sections in the report
+      const q = Object.fromEntries(pdfUrl().searchParams); delete q.tables; delete q.layout;
+      const d = await api(`/brands/${state.brandId}/report`, q);
+      const plain = (x) => String(x || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+      expState.text = { overview: (d.overview || []).map(plain), recommendations: (d.recommendations || []).map((x) => ({ title: plain(x.title), detail: plain(x.detail), level: x.level || "Medium" })), note: "" };
+      drawEdit(); refreshPreview();
+    } catch (e) { body.innerHTML = `<p class="muted">The text couldn't be loaded right now. Close this and open it again.</p>`; }
+  };
+  $("#exEdit").addEventListener("toggle", () => { if ($("#exEdit").open && !expState.text) loadEdit(); });
+  if (expState.text) drawEdit();
+  let edTimer = null;
+  const edited = () => { clearTimeout(edTimer); edTimer = setTimeout(refreshPreview, 700); };
+  $("#exEditBody").addEventListener("input", (e) => {
+    const t = expState.text, el = e.target, d = el.dataset;
+    if (!t) return;
+    if (d.ov != null) t.overview[+d.ov] = el.value;
+    else if (d.rt != null) t.recommendations[+d.rt].title = el.value;
+    else if (d.rd != null) t.recommendations[+d.rd].detail = el.value;
+    else if (el.id === "exNote") t.note = el.value;
+    else return;
+    edited();
+  });
+  $("#exEditBody").addEventListener("change", (e) => { const d = e.target.dataset; if (d.rl != null && expState.text) { expState.text.recommendations[+d.rl].level = e.target.value; edited(); } });
+  $("#exEditBody").addEventListener("click", (e) => {
+    const t = expState.text, b = e.target.closest?.("button");
+    if (!t || !b) return;
+    if (b.dataset.ovDel != null) t.overview.splice(+b.dataset.ovDel, 1);
+    else if (b.dataset.recDel != null) t.recommendations.splice(+b.dataset.recDel, 1);
+    else if (b.id === "exOvAdd") t.overview.push("");
+    else if (b.id === "exRecAdd") t.recommendations.push({ title: "", detail: "", level: "Medium" });
+    else if (b.id === "exEdReset") { expState.text = null; loadEdit(); return; }
+    else return;
+    drawEdit(); edited();
+  });
   // ---- Download ----
   const saveBlob = (blob, name) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
   const download = (kind) => async (e) => {
@@ -819,7 +876,7 @@ async function renderReport(page) {
         try {
           const url = pdfUrl(); url.pathname = url.pathname.replace(/\/report\/pdf$/, "/report/share");
           url.searchParams.set("name", name);  // the readable file name is kept on the server, so the link itself stays short
-          const res = await apiFetch(url, { method: "POST" });
+          const res = await apiFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(expState.text ? { text: expState.text } : {}) });
           if (res.ok) link = location.origin + (await res.json()).path;
         } catch (e) { /* falls back to downloading the file below */ }
         if (link) {

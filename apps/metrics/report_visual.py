@@ -204,7 +204,7 @@ def _payouts(d, r, x, y, w, h):
     pairs = [("Net order value", tot.get("net_order_value"), P.BLUE), ("GST collected", tot.get("gst"), colors.HexColor("#8A94A6")), ("Platform fees", tot.get("fees"), P.RED),
              ("Deductions", tot.get("deductions"), colors.HexColor("#E8A09D")), ("Payout", tot.get("payout"), P.GREEN)]
     pairs = [p for p in pairs if p[1]]
-    _card(d, x, y, w, h, "Payouts from order statements")
+    _card(d, x, y, w, h, (sec or {}).get("title") or "Payouts from order statements")  # says when Zomato's monthly statement is used
     if not pairs:
         _text(d, x + 10, y + h / 2 - 6, "No payout statements in this period", 8, color=MUTE)
         return
