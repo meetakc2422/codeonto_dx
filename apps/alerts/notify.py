@@ -187,8 +187,8 @@ def _compose(kind: str, items: list[dict], who: str, now) -> dict:
             "subject": f"{LABEL[kind]} · {len(items)} · {who}"}
 
 
-def _whatsapp(to: str, template: str, params: list[str]) -> str | None:
-    """None when sent, else the error."""
+def _whatsapp(to: str, template: str, params: list[str], url_suffix: str | None = None) -> str | None:
+    """None when sent, else the error. url_suffix fills the template's link button (its address ends in {{1}})."""
     pid, token = _cfg("WHATSAPP_PHONE_NUMBER_ID"), _cfg("WHATSAPP_BEARER_TOKEN")
     if not (pid and token):
         return "WhatsApp isn't set up on this server (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_BEARER_TOKEN)"
@@ -197,7 +197,8 @@ def _whatsapp(to: str, template: str, params: list[str]) -> str | None:
         to = "91" + to
     body = {"messaging_product": "whatsapp", "to": to, "type": "template",
             "template": {"name": template, "language": {"code": _cfg("WHATSAPP_TEMPLATE_LANG", "en")},
-                         "components": [{"type": "body", "parameters": [{"type": "text", "text": _flat(p, 1000) or "-"} for p in params]}]}}
+                         "components": [{"type": "body", "parameters": [{"type": "text", "text": _flat(p, 1000) or "-"} for p in params]}]
+                         + ([{"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": url_suffix}]}] if url_suffix else [])}}
     try:
         r = requests.post(f"{_cfg('WHATSAPP_API_BASE', 'https://graph.facebook.com/v20.0')}/{pid}/messages", json=body, timeout=15,
                           headers={"Authorization": f"Bearer {token}"})

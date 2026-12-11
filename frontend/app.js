@@ -3221,7 +3221,7 @@ const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Goi
 async function renderConsult(page) {
   const tabs = [["messages", "Messages"], ["advice", "Did it work?"], ["settings", "Who gets it"]];
   page.innerHTML = `<div class="page-head"><h2>Consultations</h2>
-      <p class="muted">Each switched-on client gets a short daily message on WhatsApp and a full one by email: the 3 things most worth acting on, worked out from their figures by the playbook's rules. It goes out on its own each morning once yesterday's figures are in; a failed send is retried. Every number comes from the database; nothing is written by AI. Staff only.</p></div>
+      <p class="muted">Each switched-on client gets a short daily message on WhatsApp and a full one by email: the 3 things most worth acting on, worked out from their figures by the playbook's rules, with a link to a page where they can listen in English or Hindi (the link works for 7 days). It goes out on its own each morning once yesterday's figures are in; a failed send is retried. Every number comes from the database; nothing is written by AI. Staff only.</p></div>
     <div class="card"><div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${consultState.tab === k ? "blue" : "light"}" data-cons-tab="${k}">${l}</button>`).join("")}</div><span id="consPick"></span></div>
     <div id="consBody"><p class="muted">Loading…</p></div></div>`;
   page.querySelectorAll("[data-cons-tab]").forEach((b) => b.addEventListener("click", () => { consultState.tab = b.dataset.consTab; renderConsult(page); }));
@@ -3245,7 +3245,8 @@ async function renderConsult(page) {
 function consultCard(c) {
   return `<div class="cons-card">
     <div class="cons-head"><b>${esc(c.client)}</b><span class="pill ${c.status === "sent" ? "ok" : c.status === "failed" ? "bad" : ""}">${esc(CONSULT_STATUS[c.status] || c.status)}</span>
-      <span class="muted">${c.sent_at ? `sent ${timeAgo(c.sent_at)}` : `built ${timeAgo(c.created_at)}`}${c.status === "failed" ? ` · tried ${c.tries} time${c.tries === 1 ? "" : "s"}` : ""}</span></div>
+      <span class="muted">${c.sent_at ? `sent ${timeAgo(c.sent_at)}` : `built ${timeAgo(c.created_at)}`}${c.status === "failed" ? ` · tried ${c.tries} time${c.tries === 1 ? "" : "s"}` : ""}</span>
+      ${c.link ? (c.link_live ? `<a class="btn light" href="${esc(c.link)}" target="_blank" rel="noopener">Open owner's page</a>` : '<span class="muted">Owner\'s page expired</span>') : ""}</div>
     ${c.error ? `<p class="ov-bad">${esc(c.error)}</p>` : ""}${c.missing ? `<p class="muted">Figures still missing when built: ${esc(c.missing)}</p>` : ""}
     <div class="cons-cols"><div><h4 class="act-sub">WhatsApp</h4><pre class="cons-msg">${esc(c.text)}</pre></div>
       <div><h4 class="act-sub">Everything found (${c.findings.length})</h4>${c.findings.length ? `<ul class="cons-list">${c.findings.map((f) => `<li class="cons-${f.level}">
@@ -3267,10 +3268,11 @@ async function consultAdvice() {
 async function consultSettings(page) {
   const d = await api("/staff/consultations/settings");
   $("#consBody").innerHTML = `<p class="muted">Switched-on clients get the message every morning, with no one approving it. Empty WhatsApp or email = the client's contact phone or email.</p>
-    <div class="table-wrap"><table class="ov-table"><thead><tr><th>Client</th><th>On</th><th>WhatsApp</th><th>Email</th><th></th></tr></thead><tbody>
+    <div class="table-wrap"><table class="ov-table"><thead><tr><th>Client</th><th>On</th><th>WhatsApp</th><th>Email</th><th>Voice note</th><th></th></tr></thead><tbody>
     ${d.clients.map((c) => `<tr data-cons-client="${c.client}"><td><b>${esc(c.name)}</b></td><td><input type="checkbox" data-f="is_active" ${c.is_active ? "checked" : ""}></td>
       <td><input data-f="whatsapp" value="${esc(c.whatsapp)}" placeholder="${esc(c.contact_phone || "no contact phone")}"></td>
       <td><input data-f="email" value="${esc(c.email)}" placeholder="${esc(c.contact_email || "no contact email")}"></td>
+      <td><select data-f="voice"><option value="en" ${c.voice === "en" ? "selected" : ""}>English first</option><option value="hi" ${c.voice === "hi" ? "selected" : ""}>Hindi first</option></select></td>
       <td><button class="btn light" data-cons-save>Save</button></td></tr>`).join("")}
     </tbody></table></div>`;
   $("#consBody").querySelectorAll("[data-cons-save]").forEach((b) => b.addEventListener("click", async () => {

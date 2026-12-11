@@ -40,6 +40,7 @@ from apps.competition import api as competition
 from apps.competition import head_to_head, market_api, market_export, photos
 from apps.activity import api as activity
 from apps.consult import api as consult
+from apps.consult import page as consult_page
 
 def mobile_web(request, path=""):
     """The phone app's web build (frontend/m, built from mobile/ with `expo export --platform web`) at /m. Real files are served
@@ -210,6 +211,8 @@ urlpatterns = [
     *[path(f"api/{p.pattern}", p.callback) for p in api],
     path("r/<str:token>/<str:name>", report.shared_report),  # an older shared report link (the code, then a name)
     path("r/<str:token>", report.shared_report),  # a shared report link: no login, long random address, expires
+    path("c/<str:token>", consult_page.page),  # an owner's daily consultation: no login, long random address, 7 days
+    path("c/<str:token>/audio/<str:lang>", consult_page.audio),
     re_path(r"^m(?:/(?P<path>.*))?$", mobile_web),
     # Dashboard (static SPA)
     path("", serve, {"path": "index.html", "document_root": settings.FRONTEND_DIR}),

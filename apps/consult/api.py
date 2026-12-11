@@ -17,7 +17,8 @@ from .models import Advice, Consultation, ConsultSetting
 def _c(c: Consultation) -> dict:
     return {"id": c.id, "client_id": c.client_id, "client": c.client.name, "day": c.day.isoformat(), "status": c.status,
             "header": c.header, "text": c.text, "email_text": c.email_text, "findings": c.findings, "missing": c.missing,
-            "created_at": c.created_at, "sent_at": c.sent_at, "error": c.error, "tries": c.tries}
+            "created_at": c.created_at, "sent_at": c.sent_at, "error": c.error, "tries": c.tries,
+            "link": f"/c/{c.token}" if c.token else "", "link_live": bool(c.token) and service.is_live(c)}
 
 
 @api_view(["GET"])
@@ -55,12 +56,14 @@ def build(request):
 @api_view(["GET", "PUT"])
 @permission_classes([IsStaff])
 def settings_view(request):
-    """GET: every active client and its setting. PUT {client, is_active, whatsapp, email}."""
+    """GET: every active client and its setting. PUT {client, is_active, whatsapp, email, voice}."""
     if request.method == "PUT":
         client = get_object_or_404(Client, id=request.data.get("client"))
         s, _ = ConsultSetting.objects.get_or_create(client=client)
         if "is_active" in request.data:
             s.is_active = bool(request.data["is_active"])
+        if request.data.get("voice") in ("en", "hi"):
+            s.voice = request.data["voice"]
         for f in ("whatsapp", "email"):
             if f in request.data:
                 setattr(s, f, str(request.data[f] or "").strip())
@@ -71,7 +74,7 @@ def settings_view(request):
     for c in Client.objects.filter(is_active=True, is_demo=False).order_by("name"):
         s = by_client.get(c.id)
         rows.append({"client": c.id, "name": c.name, "is_active": bool(s and s.is_active),
-                     "whatsapp": s.whatsapp if s else "", "email": s.email if s else "",
+                     "whatsapp": s.whatsapp if s else "", "email": s.email if s else "", "voice": s.voice if s else "en",
                      "contact_phone": c.contact_phone, "contact_email": c.contact_email})
     return Response({"clients": rows})
 

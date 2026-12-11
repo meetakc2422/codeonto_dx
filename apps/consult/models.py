@@ -8,6 +8,8 @@ class ConsultSetting(models.Model):
     is_active = models.BooleanField(default=False)
     whatsapp = models.CharField(max_length=30, blank=True, help_text="Owner's WhatsApp number; empty = the client's contact phone")
     email = models.EmailField(blank=True, help_text="Empty = the client's contact email")
+    VOICE_CHOICES = [("en", "English"), ("hi", "Hindi")]
+    voice = models.CharField(max_length=2, choices=VOICE_CHOICES, default="en", help_text="The voice note's language played first on the owner's page")
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -30,6 +32,8 @@ class Consultation(models.Model):
     day = models.DateField(help_text="The day the figures are for (yesterday when built)")
     status = models.CharField(max_length=10, choices=STATUS, default="preview")
     header = models.CharField(max_length=300)
+    header_hi = models.CharField(max_length=300, blank=True)
+    token = models.CharField(max_length=40, unique=True, null=True, blank=True, help_text="The owner's page is /c/<token>, for LINK_DAYS after sending")
     findings = models.JSONField(default=list, help_text="Every finding, ranked, as shown to staff and in the email")
     whatsapp_params = models.JSONField(default=list, help_text="The template's parameters: header, then one line per top finding")
     text = models.TextField(help_text="The short message as the owner reads it")

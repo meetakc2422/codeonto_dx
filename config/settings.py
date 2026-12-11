@@ -130,6 +130,12 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 FRONTEND_DIR = BASE_DIR / "frontend"
 SHARED_REPORTS_DIR = env("SHARED_REPORTS_DIR", str(BASE_DIR / "shared_reports"))  # PDFs behind shared report links
+CONSULT_AUDIO_DIR = env("CONSULT_AUDIO_DIR", str(BASE_DIR / "consult_audio"))  # voice notes for the owner's consultation page, deleted after 7 days
+CONSULT_TTS = env("CONSULT_TTS", "gemini")  # who speaks the voice notes: gemini, or off (the page then shows text only)
+CONSULT_TTS_MODEL = env("CONSULT_TTS_MODEL", "gemini-3.8-flash-lite-tts")  # Google retires models: on a 404, set a current *-tts model in .env
+CONSULT_TTS_VOICE = env("CONSULT_TTS_VOICE", "Kore")
+WHATSAPP_TEMPLATE_CONSULT = env("WHATSAPP_TEMPLATE_CONSULT", "daily_consultation")  # sent as daily_consultation_0 ... _3 (findings in the message)
+WHATSAPP_BUSINESS_NUMBER = env("WHATSAPP_BUSINESS_NUMBER", "")  # our WhatsApp number (digits), for the page's "Ask a question" and "Call me" buttons
 
 REST_FRAMEWORK = {
     # Same login as Django admin (session cookie); every API call needs a logged-in user,
@@ -207,6 +213,7 @@ SWIGGY_APP_SESSION_FILE = env("SWIGGY_APP_SESSION_FILE", str(BASE_DIR / "session
 # WhatsApp alerts (Meta Cloud API) sent by `manage.py send_alerts`; templates are the ones approved for the business account
 WHATSAPP_PHONE_NUMBER_ID = env("WHATSAPP_PHONE_NUMBER_ID", "")
 WHATSAPP_BEARER_TOKEN = env("WHATSAPP_BEARER_TOKEN", "")
+WHATSAPP_BUSINESS_ACCOUNT_ID = env("WHATSAPP_BUSINESS_ACCOUNT_ID", "")  # the WABA id (WhatsApp Manager -> Overview), for submitting templates
 WHATSAPP_TEMPLATE_LANG = env("WHATSAPP_TEMPLATE_LANG", "en")
 WHATSAPP_TEMPLATE_DAILY_REPORT = env("WHATSAPP_TEMPLATE_DAILY_REPORT", "daily_sales_report")
 SITE_URL = env("SITE_URL", "https://compass.codeonto.com")  # used for links sent outside the site

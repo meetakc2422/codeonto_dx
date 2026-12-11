@@ -67,6 +67,13 @@ class Finding:
     followup: dict = field(default_factory=dict)
     key: str = ""
     brands: list = field(default_factory=list)  # a shared kitchen: every brand it hit
+    title: str = ""  # a few words for the WhatsApp summary, e.g. "Discounts too high"
+    hi_problem: str = ""  # the same, in simple spoken Hindi, for the Hindi voice note
+    hi_action: str = ""
+
+    @property
+    def hi_when(self) -> str:
+        return {"Today": "आज", "This week": "इस हफ़्ते"}.get(self.when, self.when)
 
     @property
     def rank(self) -> float:
@@ -93,6 +100,17 @@ def minutes(m: float) -> str:
     if not h:
         return f"{r} minutes"
     return f"{h} hour{'s' if h > 1 else ''}" + (f" {r} minutes" if r else "")
+
+
+def hi_minutes(m: float) -> str:
+    m = int(round(m))
+    h, r = divmod(m, 60)
+    if not h:
+        return f"{r} मिनट"
+    return f"{h} {'घंटा' if h == 1 else 'घंटे'}" + (f" {r} मिनट" if r else "")
+
+
+HI_MEAL = {"lunch": "लंच", "dinner": "डिनर", "breakfast": "नाश्ते", "snacks": "स्नैक्स", "evening snacks": "शाम के स्नैक्स"}
 
 
 def n(v: float) -> str:
@@ -183,18 +201,26 @@ def orders_fell(data: Data) -> list[Finding]:
             stages.append((conv / b_conv, "ordered"))
         drop, stage = min(stages) if stages else (1, None)
         problem = f"{n(today)} orders yesterday, usually {n(base)}."
+        hi = f"कल {n(today)} ऑर्डर आए, आम तौर पर {n(base)}।"
         if stage == "seen" and drop <= STAGE_DROP:
             problem += f" Fewer people saw you in the app: {n(imp)}, usually {n(b_imp)}."
+            hi += f" ऐप में कम लोगों ने आपको देखा: {n(imp)}, आम तौर पर {n(b_imp)}।"
             action = "check you were online all day and your rating. If both are fine, try a small ad."
+            hi_action = "देखें कि आप पूरे दिन ऑनलाइन थे और आपकी रेटिंग ठीक है। अगर दोनों ठीक हैं, तो एक छोटा ऐड चलाकर देखें।"
         elif stage == "opened" and drop <= STAGE_DROP:
             problem += f" People saw you, but only {n(mv)} opened your menu, usually {n(b_mv)}."
+            hi += f" लोगों ने आपको देखा, पर सिर्फ़ {n(mv)} ने मेन्यू खोला, आम तौर पर {n(b_mv)}।"
             action = "compare your cover photo, offer and delivery time with places near you."
+            hi_action = "अपनी कवर फ़ोटो, ऑफ़र और डिलीवरी टाइम को आस-पास की जगहों से मिलाकर देखें।"
         elif stage == "ordered" and drop <= STAGE_DROP:
             problem += f" Out of 100 people who opened your menu, {conv:.0f} ordered. Usually {b_conv:.0f}."
+            hi += f" मेन्यू खोलने वाले हर 100 लोगों में से {conv:.0f} ने ऑर्डर किया। आम तौर पर {b_conv:.0f}।"
             action = "check your top dishes are in stock, and their photos and prices."
+            hi_action = "देखें कि आपकी टॉप डिश स्टॉक में हैं, और उनकी फ़ोटो और दाम ठीक हैं।"
         else:
             action = "check you were online all day and your best sellers were in stock."
-        out.append(Finding("F1", o, p, problem, action, rupees=(base - today) * aov,
+            hi_action = "देखें कि आप पूरे दिन ऑनलाइन थे और आपकी बेस्ट सेलर डिश स्टॉक में थीं।"
+        out.append(Finding("F1", o, p, problem, action, rupees=(base - today) * aov, title="Fewer orders", hi_problem=hi, hi_action=hi_action,
                            facts={"orders": today, "usual": base, "stage": stage, "aov": aov},
                            followup={"type": "metric", "kpi": "delivered_orders", "base": base, "target": 0.9, "direction": "up", "days": 7, "weekday": True}))
     return out
@@ -228,7 +254,9 @@ def offline(data: Data) -> list[Finding]:
         brands = sorted({i[0].brand.name for i in items})
         shared = len(brands) > 1
         problem = f"{PLATFORM_NAME[p]} was off for {minutes(total)} (from {times})" + (f" for {len(brands)} brands: {', '.join(brands)}." if shared else ".")
+        hi = f"{PLATFORM_NAME[p]} {hi_minutes(total)} तक बंद रहा ({times} से)" + (f", {len(brands)} ब्रांड के लिए: {', '.join(brands)}।" if shared else "।")
         out.append(Finding("O7" if shared else "O1", o, p, problem, "keep the tablet on and charged, and check the internet before lunch and dinner.",
+                           title="Store offline", hi_problem=hi, hi_action="टैबलेट चालू और चार्ज रखें, और लंच और डिनर से पहले इंटरनेट चेक करें।",
                            rupees=sum(i[3] for i in items), facts={"minutes": total, "outlets": [i[0].id for i in items]}, brands=brands,
                            followup={"type": "offline", "outlets": [i[0].id for i in items], "platform": p, "days": 7}))
     return out
@@ -262,8 +290,11 @@ def top_seller_out(data: Data) -> list[Finding]:
     for (oid, p, name), (mins, s, pos) in worst.items():
         when = f" at {s.mealtime.lower()}" if s.mealtime else ""
         meal = s.mealtime.lower() if s.mealtime else "service"
+        hi_meal = HI_MEAL.get(meal, meal)
         out.append(Finding("O2", outlets[oid], p, f"{s.item_name}, one of your top {O2_TOP} dishes, was out of stock for {minutes(mins)}{when}.",
-                           f"check {s.item_name} stock before {meal}.", key=f"O2:{oid}:{p}:{name}",
+                           f"check {s.item_name} stock before {meal}.", key=f"O2:{oid}:{p}:{name}", title=f"{s.item_name} ran out",
+                           hi_problem=f"{s.item_name}, आपकी टॉप {O2_TOP} डिश में से एक, " + (f"{hi_meal} में " if s.mealtime else "") + f"{hi_minutes(mins)} तक स्टॉक में नहीं थी।",
+                           hi_action=f"{hi_meal} से पहले {s.item_name} का स्टॉक चेक करें।",
                            facts={"item": s.item_name, "minutes": mins, "position": pos},
                            followup={"type": "stockout", "outlet": oid, "platform": p, "item": name, "days": 7}))
     return out
@@ -289,7 +320,9 @@ def deeper_discount(data: Data) -> list[Finding]:
         per7, per14 = o7 / 7, o14 / 14
         if d7 >= d14 * D1_UP and d7 - d14 >= D1_MIN_RS and abs(per7 / per14 - 1) <= D1_FLAT:
             out.append(Finding("D1", o, p, f"You now give about {rs(d7)} off per order (it was {rs(d14)}), but orders stayed the same: {per7:.0f} a day, before {per14:.0f}.",
-                               "go back to the smaller offer.", rupees=(d7 - d14) * o7, when="This week",
+                               "go back to the smaller offer.", rupees=(d7 - d14) * o7, when="This week", title="Bigger discount, same orders",
+                               hi_problem=f"अब आप हर ऑर्डर पर लगभग {rs(d7)} की छूट देते हैं (पहले {rs(d14)}), पर ऑर्डर उतने ही रहे: रोज़ {per7:.0f}, पहले {per14:.0f}।",
+                               hi_action="पुराना छोटा ऑफ़र वापस लगाएँ।",
                                facts={"per_order": d7, "before": d14, "orders_day": per7},
                                followup={"type": "dpo", "base": d14, "orders_day": per14, "target": 1.05, "direction": "down", "days": 7}))
     return out
@@ -307,6 +340,8 @@ def discount_share(data: Data) -> list[Finding]:
         aov = sales / orders
         out.append(Finding("D2", o, p, f"{rs(given / sales * 100)} of every ₹100 of sales went on discounts in the last 7 days ({rs(given)} in all).",
                            f"set the offer's minimum order a little above your average bill of {rs(aov)}.", rupees=given - sales * D2_SHARE, when="This week",
+                           title="Discounts too high", hi_problem=f"पिछले 7 दिनों में बिक्री के हर ₹100 में से {rs(given / sales * 100)} छूट में गए (कुल {rs(given)})।",
+                           hi_action=f"ऑफ़र का मिनिमम ऑर्डर अपने औसत बिल {rs(aov)} से थोड़ा ऊपर रखें।",
                            facts={"given": given, "sales": sales, "aov": aov},
                            followup={"type": "share", "kpi": "discount_given", "base": given / sales, "target": D2_SHARE, "direction": "down", "days": 14}))
     return out
@@ -327,14 +362,19 @@ def ads(data: Data) -> list[Finding]:
             roi = got / spend
             best = max(((r, bo) for (bid, bp), (r, bo) in rois.items() if bp == p and bid != o.id and r >= 5), default=None, key=lambda x: x[0])
             action = f"cut the ad budget here and move it to {label(best[1], data)}, where ads bring {rs(best[0] * 100)} for every ₹100." if best else "pause or cut the ad budget here."
+            hi_action = f"यहाँ ऐड का बजट कम करें और {label(best[1], data)} में लगाएँ, जहाँ हर ₹100 पर {rs(best[0] * 100)} की बिक्री आती है।" if best else "यहाँ ऐड का बजट रोकें या कम करें।"
             out.append(Finding("A1", o, p, f"Ads: {rs(spend)} spent in 7 days brought {rs(got)} of sales, {rs(roi * 100)} for every ₹100.", action,
+                               title="Ads not paying back", hi_action=hi_action,
+                               hi_problem=f"ऐड: 7 दिनों में {rs(spend)} खर्च हुए और {rs(got)} की बिक्री आई, यानी हर ₹100 पर {rs(roi * 100)}।",
                                rupees=spend * (1 - roi / A1_ROI), when="This week", facts={"spend": spend, "ad_sales": got},
                                followup={"type": "roi", "base": roi, "target": A1_ROI, "direction": "up", "days": 7}))
         spend14, got14 = data.total(o, p, "ad_spend", s14, e7), data.total(o, p, "ad_sales", s14, e7)
         sales14 = data.sales_total(o, p, s14, e7)
         if spend14 >= A1_MIN_SPEND and got14 / spend14 >= A3_ROI and sales14 and spend14 / sales14 < A3_MAX_SHARE:
             out.append(Finding("A3", o, p, f"Ads are working: {rs(spend14)} in 2 weeks brought {rs(got14)} of sales, {rs(got14 / spend14 * 100)} for every ₹100.",
-                               "raise the ad budget by a quarter for 2 weeks and watch the return.", level="good", when="This week",
+                               "raise the ad budget by a quarter for 2 weeks and watch the return.", level="good", when="This week", title="Ads working well",
+                               hi_problem=f"ऐड अच्छा चल रहा है: 2 हफ़्तों में {rs(spend14)} से {rs(got14)} की बिक्री आई, यानी हर ₹100 पर {rs(got14 / spend14 * 100)}।",
+                               hi_action="2 हफ़्तों के लिए ऐड का बजट एक चौथाई बढ़ाएँ और नतीजा देखें।",
                                facts={"spend": spend14, "ad_sales": got14},
                                followup={"type": "roi", "base": got14 / spend14, "target": 4.0, "direction": "up", "days": 14}))
     return out
@@ -349,6 +389,8 @@ def cancellations(data: Data) -> list[Finding]:
         if loss >= O6_MIN_LOSS and sales and loss >= sales * O6_SHARE:
             out.append(Finding("O6", o, p, f"Cancelled orders lost {rs(loss)} in the last 7 days.",
                                "switch off dishes that run out, and check the kitchen at peak hours.", rupees=loss, when="This week",
+                               title="Cancellations costing money", hi_problem=f"पिछले 7 दिनों में कैंसल ऑर्डर से {rs(loss)} का नुकसान हुआ।",
+                               hi_action="जो डिश खत्म हो जाएँ उन्हें बंद करें, और पीक टाइम पर किचन चेक करें।",
                                facts={"loss": loss, "sales": sales},
                                followup={"type": "metric", "kpi": "cancellation_loss", "base": loss / 7, "target": 0.5, "direction": "down", "days": 7}))
     return out
@@ -365,7 +407,9 @@ def slow_kitchen(data: Data) -> list[Finding]:
         now, before = data.wavg(o, p, "avg_prep_time", s7, e7), data.wavg(o, p, "avg_prep_time", s28, e28)
         if now and before and now >= before * O4_SLOWER and now - before >= O4_MIN_SECONDS:
             out.append(Finding("O4", o, p, f"Food took {now / 60:.0f} minutes to get ready in the last 7 days. Usually {before / 60:.0f}.",
-                               "add a hand at the busiest hour, or pause slow dishes at peak.", level="watch", when="This week",
+                               "add a hand at the busiest hour, or pause slow dishes at peak.", level="watch", when="This week", title="Kitchen slower",
+                               hi_problem=f"पिछले 7 दिनों में खाना तैयार होने में {now / 60:.0f} मिनट लगे। आम तौर पर {before / 60:.0f}।",
+                               hi_action="सबसे व्यस्त घंटे में एक हाथ और लगाएँ, या पीक टाइम पर धीमी डिश रोकें।",
                                facts={"seconds": now, "usual": before},
                                followup={"type": "metric", "kpi": "avg_prep_time", "base": before, "target": 1.1, "direction": "down", "days": 7}))
     return out
@@ -383,7 +427,8 @@ def smaller_bills(data: Data) -> list[Finding]:
         a7, a28 = data.sales_total(o, p, s7, e7) / o7, data.sales_total(o, p, s28, e28) / o28
         if a28 and a7 <= a28 * F6_DROP:
             out.append(Finding("F6", o, p, f"The average bill was {rs(a7)} in the last 7 days. Usually {rs(a28)}.",
-                               "add a combo of your two best sellers.", rupees=(a28 - a7) * o7, level="watch", when="This week",
+                               "add a combo of your two best sellers.", rupees=(a28 - a7) * o7, level="watch", when="This week", title="Smaller average bill",
+                               hi_problem=f"पिछले 7 दिनों में औसत बिल {rs(a7)} रहा। आम तौर पर {rs(a28)}।", hi_action="अपनी दो बेस्ट सेलर डिश का एक कॉम्बो जोड़ें।",
                                facts={"aov": a7, "usual": a28},
                                followup={"type": "aov", "base": a28, "target": 0.95, "direction": "up", "days": 14}))
     return out
@@ -401,7 +446,9 @@ def rating(data: Data) -> list[Finding]:
         now, then = s[max(recent)], s[max(old)]
         if then - now >= R1_DROP - 1e-9 or (now < 4.0 <= then):
             out.append(Finding("R1", o, p, f"Your {PLATFORM_NAME[p]} rating fell from {then:.1f} to {now:.1f} stars in 4 weeks.",
-                               "read this week's low-star reviews and fix the most common complaint.", level="act" if now < 4 else "watch",
+                               "read this week's low-star reviews and fix the most common complaint.", level="act" if now < 4 else "watch", title="Rating slipping",
+                               hi_problem=f"आपकी {PLATFORM_NAME[p]} रेटिंग 4 हफ़्तों में {then:.1f} से गिरकर {now:.1f} स्टार हो गई।",
+                               hi_action="इस हफ़्ते के कम स्टार वाले रिव्यू पढ़ें और सबसे आम शिकायत ठीक करें।",
                                when="This week", facts={"now": now, "then": then},
                                followup={"type": "metric", "kpi": "listing_rating", "base": now, "target": 1.0, "direction": "up", "days": 14, "last": True}))
     return out

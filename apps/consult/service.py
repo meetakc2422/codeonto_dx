@@ -9,7 +9,9 @@ The message is written by code from the findings, so every number in it is one t
 """
 
 import logging
+import secrets
 from collections import defaultdict
+from pathlib import Path
 from datetime import date, time, timedelta
 
 from django.core.mail import send_mail
@@ -23,28 +25,50 @@ from apps.outlets.models import BrandOutlet
 from apps.stockouts.models import StockOut
 from apps.uptime.models import OfflineEpisode
 
-from . import rules
+from . import rules, templates
 from .models import Advice, Consultation, ConsultSetting
 
 log = logging.getLogger(__name__)
 SEND_FROM, WAIT_UNTIL, SEND_UNTIL = time(8), time(11), time(20)
 TOP = 3
+LINK_DAYS = 7  # the owner's page and its voice notes are gone a week after sending
 
 
 # ---------- writing ----------
+
+GREETING = "Greetings from SocialSpork."
+DOT = {"act": "🔴", "watch": "🟡", "good": "🟢"}
+HI_WEEKDAY = ["सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"]
+
 
 def _day(d: date) -> str:
     return f"{d:%a} {d.day} {d:%b}"
 
 
+def link(c: Consultation) -> str:
+    return _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + f"/c/{c.token}"
+
+
+def where(f: rules.Finding, data: rules.Data) -> str:
+    return f"Kitchen at {(f.outlet.area or f.outlet.outlet_name).strip()}" if f.rule == "O7" else rules.label(f.outlet, data)
+
+
 def line(f: rules.Finding, data: rules.Data, more: int = 0) -> str:
-    """One finding as one WhatsApp line: where, what happened, what to do."""
-    where = f"Kitchen at {(f.outlet.area or f.outlet.outlet_name).strip()}" if f.rule == "O7" else rules.label(f.outlet, data)
-    also = f" The same at {more} more outlet{'s' if more > 1 else ''}: see your email." if more else ""
-    return f"{where} ({rules.PLATFORM_NAME[f.platform]}): {f.problem} {f.when}: {f.action}{also}"
+    """One finding in full: where, what happened, what to do."""
+    also = f" The same at {more} more outlet{'s' if more > 1 else ''}." if more else ""
+    return f"{where(f, data)} ({rules.PLATFORM_NAME[f.platform]}): {f.problem} {f.when}: {f.action}{also}"
 
 
-def headline(data: rules.Data) -> str:
+def short(f: rules.Finding, data: rules.Data, more: int = 0) -> str:
+    """One finding as a WhatsApp summary line: a colour mark, a few words, and where."""
+    place = where(f, data)
+    at = f"the {place[0].lower() + place[1:]}" if f.rule == "O7" else place
+    also = f" and {more} more outlet{'s' if more > 1 else ''}" if more else ""
+    return f"{DOT[f.level]} {f.title} at {at} ({rules.PLATFORM_NAME[f.platform]}){also}"
+
+
+def headlines(data: rules.Data) -> tuple[str, str]:
+    """Yesterday's sales against a usual day of the same weekday, in English and Hindi."""
     total = usual = 0.0
     have_usual = True
     for o, p in data.pairs():
@@ -53,17 +77,20 @@ def headline(data: rules.Data) -> str:
         if u is None:
             have_usual = False
         usual += u or 0
-    out = f"Yesterday ({_day(data.day)}): sales {rules.rs(total)}."
+    en = f"Yesterday ({_day(data.day)}): sales {rules.rs(total)}."
+    hi = f"कल ({data.day.day} {data.day:%b}) की बिक्री: {rules.rs(total)}।"
     if have_usual and usual:
-        out += f" A usual {data.day:%A}: {rules.rs(usual)}."
-    return out
+        en += f" A usual {data.day:%A}: {rules.rs(usual)}."
+        hi += f" आम {HI_WEEKDAY[data.day.weekday()]} को: {rules.rs(usual)}।"
+    return en, hi
 
 
 def _as_dict(f: rules.Finding, data: rules.Data, repeat: bool = False) -> dict:
-    return {"key": f.key, "rule": f.rule, "outlet_id": f.outlet.id, "outlet": rules.label(f.outlet, data),
+    return {"key": f.key, "rule": f.rule, "outlet_id": f.outlet.id, "outlet": rules.label(f.outlet, data), "where": where(f, data),
             "brand": f.outlet.brand.name, "brands": f.brands, "platform": f.platform, "problem": f.problem, "action": f.action,
             "when": f.when, "level": f.level, "rupees": round(f.rupees) if f.rupees is not None else None, "line": line(f, data),
-            "repeat": repeat, "facts": f.facts}
+            "title": f.title, "hi_problem": f.hi_problem, "hi_action": f.hi_action, "hi_when": f.hi_when,
+            "repeat": repeat, "top": False, "more": 0, "facts": f.facts}
 
 
 def earlier_advice(client, day: date) -> list[Advice]:
@@ -71,12 +98,12 @@ def earlier_advice(client, day: date) -> list[Advice]:
                 .select_related("outlet__brand").order_by("-checked_at"))
 
 
-def email_text(client, header: str, top: list[dict], everything: list[dict], earlier: list[Advice], missing: str) -> str:
-    out = [header, ""]
-    if missing:
-        out += [f"Some figures were not in yet: {missing}.", ""]
+def email_text(c: Consultation, top: list[dict], everything: list[dict], earlier: list[Advice]) -> str:
+    out = [GREETING, c.header, "", f"Listen and see the details: {link(c)} (this link works for {LINK_DAYS} days)", ""]
+    if c.missing:
+        out += [f"Some figures were not in yet: {c.missing}.", ""]
     out += ["MOST IMPORTANT TODAY"] + ([f"{i}. {f['line']}" for i, f in enumerate(top, 1)] or ["Nothing needs action today."]) + [""]
-    rest = [f for f in everything if f["key"] not in {t["key"] for t in top}]
+    rest = [f for f in everything if not f["top"]]
     if rest:
         out.append("EVERYTHING ELSE WE FOUND")
         by_brand = defaultdict(list)
@@ -150,20 +177,19 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
         everything.append(d)
         if repeat:
             continue
-        if any(t.rule == f.rule for t, _ in top):  # one line per kind of problem; the rest of that kind go to the email
+        if any(t.rule == f.rule for t, _ in top):  # one line per kind of problem; the rest of that kind are on the page and in the email
             more[f.rule] += 1
         elif len(top) < TOP:
             top.append((f, d))
     for f, d in top:
-        d["line"] = line(f, data, more[f.rule])
-    header = headline(data)
-    lines = [d["line"] for _, d in top]
-    text = "\n".join([header, ""] + ([f"{i}. {x}" for i, x in enumerate(lines, 1)] or ["Nothing needs action today. Everything was in line with a usual day."])
-                     + (["", f"(Some figures were not in yet: {missing}.)"] if missing else []) + ["", "Full detail in your email. Reply here with any question."])
-    c = existing or Consultation(client=client, day=day)
-    c.header, c.findings, c.text, c.missing = header, everything, text, missing
-    c.whatsapp_params = [header] + (lines + ["-"] * TOP)[:TOP] if lines else [header, "Nothing needs action today.", "-", "-"]
-    c.email_text = email_text(client, header, [d for _, d in top], everything, earlier_advice(client, day), missing)
+        d["top"], d["more"], d["line"] = True, more[f.rule], line(f, data, more[f.rule])
+    shorts = [short(f, data, more[f.rule]) for f, _ in top]
+    c = existing or Consultation(client=client, day=day, token=secrets.token_urlsafe(24))
+    c.header, c.header_hi = headlines(data)
+    c.findings, c.missing = everything, missing
+    c.whatsapp_params = [c.header] + shorts if shorts else [c.header]
+    c.text = templates.render(c.whatsapp_params)  # exactly what the owner sees on WhatsApp
+    c.email_text = email_text(c, [d for _, d in top], everything, earlier_advice(client, day))
     c.save()
     c.advice.all().delete()
     for f, d in top:
@@ -175,13 +201,18 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
 
 # ---------- sending ----------
 
+def template(c: Consultation) -> str:
+    """One approved template per number of findings (Meta refuses empty parameters): daily_consultation_0 ... _3."""
+    return f"{_cfg('WHATSAPP_TEMPLATE_CONSULT', 'daily_consultation')}_{len(c.whatsapp_params) - 1}"
+
+
 def send(c: Consultation) -> str | None:
     """Send by WhatsApp and email. None when at least one went, else the errors."""
     setting = ConsultSetting.objects.filter(client=c.client).first()
     phone, mail = (setting.phone(), setting.mail()) if setting else (c.client.contact_phone.strip(), c.client.contact_email.strip())
     errors, sent = [], False
     if phone:
-        err = _whatsapp(phone, _cfg("WHATSAPP_TEMPLATE_CONSULT", "daily_consultation"), c.whatsapp_params)
+        err = _whatsapp(phone, template(c), c.whatsapp_params, url_suffix=c.token)
         AlertDelivery.objects.create(client=c.client, kind="consult", ref=f"consult:{c.id}", channel="whatsapp", address=phone,
                                      status="failed" if err else "sent", summary=c.header, error=err or "")
         errors += [f"WhatsApp: {err}"] if err else []
@@ -202,6 +233,33 @@ def send(c: Consultation) -> str | None:
     c.sent_at = djtz.now() if sent else None
     c.save()
     return None if sent else c.error
+
+
+# ---------- the owner's page: 7 days, then gone ----------
+
+def expires_at(c: Consultation):
+    return (c.sent_at or c.created_at) + timedelta(days=LINK_DAYS)
+
+
+def is_live(c: Consultation) -> bool:
+    return djtz.now() < expires_at(c)
+
+
+def clean_audio(now=None) -> int:
+    """Delete voice notes older than LINK_DAYS. Their links have expired, so nobody can play them any more."""
+    root = Path(_cfg("CONSULT_AUDIO_DIR", ""))
+    if not root.is_dir():
+        return 0
+    cutoff = (now or djtz.now()).timestamp() - LINK_DAYS * 86400
+    gone = 0
+    for f in root.glob("*.wav"):
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+                gone += 1
+        except OSError:
+            pass
+    return gone
 
 
 # ---------- follow-up ----------
@@ -298,6 +356,7 @@ def run(now=None, dry_run: bool = False) -> list[str]:
     day = now.date() - timedelta(days=1)
     said = []
     if not dry_run:
+        clean_audio()
         n = followups(now.date())
         if n:
             said.append(f"checked {n} earlier advice")

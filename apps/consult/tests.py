@@ -129,9 +129,11 @@ class BuildTests(Base):
         c.status = "sent"
         c.save()
         self.assertIn("Yesterday (Mon 16 Nov): sales ₹18,000. A usual Monday: ₹25,000.", c.text)
-        self.assertIn("1. Sector 104 (Zomato): 36 orders yesterday", c.text)
-        self.assertEqual(c.whatsapp_params[0], c.header)
-        self.assertEqual(len(c.whatsapp_params), 4)
+        self.assertEqual(c.whatsapp_params, [c.header, "🔴 Fewer orders at Sector 104 (Zomato)"])
+        self.assertEqual(service.template(c), "daily_consultation_1")
+        self.assertIn("1. Sector 104 (Zomato): 36 orders yesterday", c.email_text)
+        self.assertIn(f"/c/{c.token}", c.email_text)
+        self.assertEqual(c.header_hi, "कल (16 Nov) की बिक्री: ₹18,000। आम सोमवार को: ₹25,000।")
         self.assertEqual(c.advice.count(), 1)
         # the next day, the same drop is not told again unless it is worse
         nxt = DAY + timedelta(days=1)
@@ -141,15 +143,15 @@ class BuildTests(Base):
         c2 = service.build(self.client_row, nxt)
         f1 = [f for f in c2.findings if f["rule"] == "F1"]
         self.assertTrue(f1 and f1[0]["repeat"])
-        self.assertNotIn("36 orders yesterday", c2.text)
+        self.assertNotIn("Fewer orders", c2.text)
 
     def test_one_line_per_kind_of_problem(self):
         for o in (self.o1, self.o2):
             self.steady(o)
             self.today(o, orders=30, sales=15000)
         c = service.build(self.client_row, DAY)
-        self.assertEqual(c.text.count("orders yesterday"), 1)
-        self.assertIn("The same at 1 more outlet: see your email.", c.text)
+        self.assertEqual(c.text.count("Fewer orders"), 1)
+        self.assertIn("and 1 more outlet", c.text)
         self.assertEqual(c.email_text.count("orders yesterday"), 2)
 
     def test_sent_consultation_is_not_rebuilt(self):
@@ -169,6 +171,7 @@ class BuildTests(Base):
         wa.assert_called_once()
         self.assertEqual(wa.call_args[0][0], "9999999999")
         self.assertEqual(wa.call_args[0][2], c.whatsapp_params)
+        self.assertEqual(wa.call_args[1]["url_suffix"], c.token)
         c.refresh_from_db()
         self.assertEqual(c.status, "sent")
         from django.core import mail
@@ -194,7 +197,7 @@ class BuildTests(Base):
             self.assertIn("C: waiting (Swiggy 1 of 1 outlets)", service.run(now=datetime(2026, 11, 17, 9, 0, tzinfo=IST)))
             wa.assert_not_called()
             self.assertIn("C: sent", service.run(now=datetime(2026, 11, 17, 11, 30, tzinfo=IST)))
-        self.assertIn("Some figures were not in yet: Swiggy 1 of 1 outlets.", Consultation.objects.get().text)
+        self.assertIn("Some figures were not in yet: Swiggy 1 of 1 outlets.", Consultation.objects.get().email_text)
 
     def test_failed_send_is_retried_then_given_up(self):
         ConsultSetting.objects.create(client=self.client_row, is_active=True, email="")
@@ -270,3 +273,86 @@ class ApiTests(Base):
         self.assertEqual(wa.call_args[0][0], "9888888888")
         self.assertEqual(Consultation.objects.get().status, "sent")
         self.assertEqual(Advice.objects.count(), 1)
+
+
+class OwnerPageTests(Base):
+    def setUp(self):
+        from django.test import Client as Browser
+        self.web = Browser()
+        self.steady(self.o1)
+        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        self.c = service.build(self.client_row, DAY)
+
+    def sent(self, days_ago=0):
+        from django.utils import timezone
+        self.c.status, self.c.sent_at = "sent", timezone.now() - timedelta(days=days_ago)
+        self.c.save()
+
+    def test_preview_is_staff_only(self):
+        self.assertEqual(self.web.get(f"/c/{self.c.token}").status_code, 404)
+        staff = get_user_model().objects.create_user("staff", password="x", is_staff=True)
+        self.web.force_login(staff)
+        r = self.web.get(f"/c/{self.c.token}")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Preview:")
+
+    def test_sent_page_shows_findings_and_no_login_needed(self):
+        self.sent()
+        r = self.web.get(f"/c/{self.c.token}")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Greetings from SocialSpork.")
+        self.assertContains(r, "36 orders yesterday, usually 50.")
+        self.assertContains(r, "हिंदी में सुनें")
+        self.assertEqual(r["X-Robots-Tag"], "noindex, nofollow")
+        self.assertEqual(self.web.get("/c/not-a-real-token").status_code, 404)
+
+    def test_expires_after_7_days(self):
+        self.sent(days_ago=8)
+        r = self.web.get(f"/c/{self.c.token}")
+        self.assertEqual(r.status_code, 410)
+        self.assertNotContains(r, "36 orders", status_code=410)
+        self.assertEqual(self.web.get(f"/c/{self.c.token}/audio/en").status_code, 410)
+
+    def test_voice_note_made_once_then_reused(self):
+        import tempfile
+        from django.test import override_settings
+        from . import page
+        self.sent()
+        with override_settings(CONSULT_AUDIO_DIR=tempfile.mkdtemp()), patch.object(page, "speak", return_value=(b"\x00\x00" * 2400, 24000)) as speak:
+            r = self.web.get(f"/c/{self.c.token}/audio/hi")
+            self.assertEqual((r.status_code, r["Content-Type"]), (200, "audio/wav"))
+            self.web.get(f"/c/{self.c.token}/audio/hi")
+            speak.assert_called_once()
+            said = speak.call_args[0][0]
+            self.assertIn("कल 36 ऑर्डर आए, आम तौर पर 50।", said)
+            self.assertIn("18,000 रुपये", said)
+            self.assertNotIn("₹", said)
+
+    def test_voice_failure_leaves_the_page_working(self):
+        import tempfile
+        from django.test import override_settings
+        from . import page
+        self.sent()
+        with override_settings(CONSULT_AUDIO_DIR=tempfile.mkdtemp()), patch.object(page, "speak", side_effect=RuntimeError("no key")):
+            self.assertEqual(self.web.get(f"/c/{self.c.token}/audio/en").status_code, 503)
+        self.assertEqual(self.web.get(f"/c/{self.c.token}").status_code, 200)
+
+    def test_old_voice_notes_are_deleted(self):
+        import os
+        import tempfile
+        import time as _t
+        from pathlib import Path
+        from django.test import override_settings
+        root = Path(tempfile.mkdtemp())
+        old, new = root / "a-en.wav", root / "b-en.wav"
+        old.write_bytes(b"x")
+        new.write_bytes(b"x")
+        os.utime(old, (_t.time() - 8 * 86400,) * 2)
+        with override_settings(CONSULT_AUDIO_DIR=str(root)):
+            self.assertEqual(service.clean_audio(), 1)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+
+    def test_amounts_are_spoken(self):
+        from . import page
+        self.assertEqual(page.speakable("sales ₹1.84 L, usually ₹6,400", "en"), "sales 1.84 lakh rupees, usually 6,400 rupees")
