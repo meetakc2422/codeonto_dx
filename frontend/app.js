@@ -5253,6 +5253,7 @@ async function showMarketRestaurant(outletId, resId, track, refresh = false, tar
     <div class="card-head"><h3>${esc(r.name)}${zIdTag(r.res_id)} ${r.is_us ? '<em class="comp-you">You</em>' : ""}${r.orders_12m ? ` <small class="muted">${esc(r.orders_12m)} orders in 12 months</small>` : ""}</h3>
       <span class="btn-row"><small class="muted">menu read ${r.menu_refreshed_at ? timeAgo(r.menu_refreshed_at) : ""}</small>
         <button class="btn light" id="zRefresh">Refresh</button>
+        ${state.me?.is_staff && state.compTab === "zomato" ? '<button class="btn light" id="zAllOutlets" title="Every outlet of this brand on Zomato">All outlets</button>' : ""}
         ${r.is_us ? "" : `<a class="btn light" href="${API}${zBase(outletId)}/export?res_ids=${encodeURIComponent(r.res_id)}" download>${r.has_us ? "Export vs us" : "Export"}</a>`}
         ${(r.items || []).length ? `<a class="btn light" href="${API}${zBase(outletId)}/restaurants/${encodeURIComponent(r.res_id)}/menu-export" download title="Every item with its prices, offer, veg, stock and photo link, as an Excel file">Download menu</a>` : ""}
         ${(r.items || []).some((i) => i.image) ? `<a class="btn light" href="${API}${zBase(outletId)}/restaurants/${encodeURIComponent(r.res_id)}/images" download>Download photos</a>` : ""}
@@ -5266,6 +5267,7 @@ async function showMarketRestaurant(outletId, resId, track, refresh = false, tar
         <div class="ov-tile-value">${ins.photo_pct ?? "—"}<small class="muted">% photos</small></div>
         <span class="ov-tile-sub">${(ins.no_photo || []).length} items without a photo · ${(ins.no_desc || []).length} without a description (${ins.desc_pct ?? "—"}% described)</span></div>
     </div>
+    <div id="zOutlets"></div>
     <div class="grid cols-2-even">
       <div><h4 class="comp-h">Offers running now</h4>${(r.offers || []).length ? r.offers.map((o) => `<div class="comp-line">${esc(o.text)}${o.code ? ` <code>${esc(o.code)}</code>` : ""}</div>`).join("") : '<p class="muted">No offers.</p>'}
         ${(r.combos || []).length ? `<h4 class="comp-h">Combos customers order</h4>${r.combos.map((c) => `<div class="comp-line">${esc(c.name)} <b>${esc(c.price)}</b> <small class="muted">${esc(c.ordered_by)}</small></div>`).join("")}` : ""}</div>
@@ -5304,11 +5306,59 @@ async function showMarketRestaurant(outletId, resId, track, refresh = false, tar
   </div>`;
   $("#zRefresh").addEventListener("click", () => showMarketRestaurant(outletId, resId, track, true, target));
   $("#zH2H")?.addEventListener("click", () => openHeadToHead(outletId, [r.res_id], r.name));
+  $("#zAllOutlets")?.addEventListener("click", () => showAllOutlets(outletId, r, box, track));
   photoEditor(outletId, r);
   $("#zTrackThis")?.addEventListener("click", (e) => {
     const b = e.currentTarget; b.disabled = true; b.textContent = "Adding…";
     Promise.resolve(track(r, true)).then((ok) => { if (ok) b.textContent = "Comparing ✓"; else { b.disabled = false; b.textContent = "Compare"; } });
   });
+}
+
+// SocialSpork staff: every outlet of the brand this restaurant belongs to (Zomato), as a filterable table that can be downloaded
+async function showAllOutlets(outletId, r, box, track) {
+  const holder = box.querySelector("#zOutlets");
+  if (!holder) return;
+  holder.innerHTML = `<div class="card" style="margin:12px 0"><p class="muted">Reading every ${esc(r.name)} outlet from ${zName()}…</p></div>`;
+  const spot = zPeek(outletId)?.spot;
+  let d;
+  try { d = await api(`${zBase(outletId)}/restaurants/${encodeURIComponent(r.res_id)}/outlets`, spot ? { spot: JSON.stringify(spot) } : {}); }
+  catch (e) { holder.innerHTML = `<div class="card" style="margin:12px 0"><p class="login-error">${esc(userMessage(e))}</p></div>`; return; }
+  const all = d.outlets || [];
+  const delivering = all.filter((o) => !o.status).length;
+  const cities = [...new Set(all.map((o) => o.city).filter(Boolean))].sort();
+  const draw = () => {
+    const q = (holder.querySelector("#zOutQ")?.value || "").trim().toLowerCase(), city = holder.querySelector("#zOutCity")?.value || "";
+    const rows = all.filter((o) => (!city || o.city === city) && (!q || `${o.area} ${o.city} ${o.res_id}`.toLowerCase().includes(q)));
+    holder.querySelector("#zOutBody").innerHTML = rows.map((o) => `<tr>
+      <td>${esc(o.area)}</td><td>${esc(o.city)}</td><td class="num">${o.rating != null ? o.rating.toFixed(1) : "—"}</td>
+      <td>${o.status ? `<span class="muted">${esc(o.status)}</span>` : `${esc(o.delivery_time)}${o.distance_km != null ? ` · ${o.distance_km} km` : ""}`}</td>
+      <td><small class="muted">${esc(o.res_id)}</small></td><td><button class="btn light" data-zout="${esc(o.res_id)}">Open</button></td></tr>`).join("")
+      || `<tr><td colspan="6" class="muted">No outlet matches.</td></tr>`;
+    holder.querySelector("#zOutCount").textContent = `${rows.length} of ${all.length}`;
+    holder.querySelectorAll("[data-zout]").forEach((b) => b.addEventListener("click", () => showMarketRestaurant(outletId, b.dataset.zout, track, false, box)));
+  };
+  holder.innerHTML = `<div class="card" style="margin:12px 0">
+    <div class="card-head"><h3>All ${esc(d.name || r.name)} outlets <small class="muted">${all.length} in total · ${delivering} deliver to this outlet's area${d.read_at ? ` · read ${timeAgo(d.read_at)}` : ""}</small></h3>
+      <span class="btn-row"><input id="zOutQ" type="search" placeholder="Search area or id" style="height:32px">
+        <select id="zOutCity"><option value="">All cities</option>${cities.map((c) => `<option>${esc(c)}</option>`).join("")}</select>
+        <small class="muted" id="zOutCount"></small>
+        <button class="btn light" id="zOutCsv" type="button">Download CSV</button><button class="btn light" id="zOutRefresh" type="button">Refresh</button></span></div>
+    <div class="cp-scroll" style="max-height:420px"><table class="ov-table"><thead><tr><th>Area</th><th>City</th><th class="num">Rating</th><th>Delivery to this outlet</th><th>Res ID</th><th></th></tr></thead><tbody id="zOutBody"></tbody></table></div></div>`;
+  holder.querySelector("#zOutQ").addEventListener("input", draw);
+  holder.querySelector("#zOutCity").addEventListener("change", draw);
+  holder.querySelector("#zOutRefresh").addEventListener("click", async () => {
+    try { await api(`${zBase(outletId)}/restaurants/${encodeURIComponent(r.res_id)}/outlets`, { refresh: 1, ...(spot ? { spot: JSON.stringify(spot) } : {}) }); } catch (e) { /* the redraw below shows the error */ }
+    showAllOutlets(outletId, r, box, track);
+  });
+  holder.querySelector("#zOutCsv").addEventListener("click", () => {
+    const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = ["Res ID,Area,City,Rating,Delivery to this outlet,Delivery time,Distance km", ...all.map((o) => [o.res_id, o.area, o.city, o.rating, o.status || "Delivers", o.delivery_time, o.distance_km].map(cell).join(","))].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
+    a.download = `${(d.name || r.name).replace(/[^\w]+/g, "-")}-outlets.csv`;
+    a.click(); URL.revokeObjectURL(a.href);
+  });
+  draw();
 }
 
 async function renderGoogleComp(page) {

@@ -616,6 +616,35 @@ def restaurant(request, brand_id, outlet_id, platform, res_id):
                      "items": sorted(r.items, key=lambda i: (i["category"], -(i.get("popularity") or i.get("reorder_score") or 0)))})
 
 
+OUTLETS_FRESH = 24 * 3600  # a brand's outlets rarely change; this also keeps Zomato from being asked twice
+
+
+@api_view(["GET"])
+def restaurant_outlets(request, brand_id, outlet_id, platform, res_id):
+    """Every outlet of the brand a restaurant belongs to, with each one's area, rating and whether it delivers to this outlet's spot.
+    SocialSpork staff only for now. Kept a day; ?refresh=1 reads it again."""
+    if not is_staff(request.user):
+        return Response({"detail": "Not available."}, status=403)
+    m = _market(platform)
+    if not hasattr(m, "chain_outlets"):
+        return Response({"detail": f"Listing all outlets isn't available on {m.name} yet.", "outlets": []})
+    outlet = _outlet(request, brand_id, outlet_id)
+    place = _spot(request, outlet, m)
+    if not place:
+        return Response({"detail": f"Set the outlet's {m.name} location first."}, status=400)
+    from django.core.cache import cache
+    key = f"chain_outlets:{m.code}:{res_id}:{place.get('lat')}:{place.get('lng')}"
+    got = None if request.query_params.get("refresh") else cache.get(key)
+    if got is None:
+        try:
+            got = m.chain_outlets(place, res_id)
+        except m.Error as e:
+            return _error(e, request)
+        got["read_at"] = timezone.now().isoformat(timespec="seconds")
+        cache.set(key, got, OUTLETS_FRESH)
+    return Response(got)
+
+
 @api_view(["POST"])
 def track(request, brand_id, outlet_id, platform):
     """{res_id, tracked, distance_km?, delivery_time?}: start or stop comparing with a restaurant on this app."""

@@ -18,6 +18,8 @@ class Zomato:
     def linked_id(outlet):
         return outlet.zomato_id
 
+    chain_outlets = staticmethod(zomato.chain_outlets)
+
     @staticmethod
     def spot_from_pin(lat, lng, title="", address=""):
         raw = {"entity_latitude": lat, "entity_longitude": lng, "user_defined_latitude": lat, "user_defined_longitude": lng,

@@ -437,6 +437,80 @@ def orders_12m(snippets) -> str:
     return next((found for found in map(orders_12m, values) if found), "")
 
 
+def _chain_id(menu: dict) -> str | None:
+    """The brand's id in a restaurant page (the same id the page's own 'All delivery outlets' link uses)."""
+    hit = re.search(r'chain_id\\*"\s*:\s*\\*"?(\d+)', json.dumps(menu))
+    return hit.group(1) if hit else None
+
+
+def _chain_filter(chain_id: str) -> str:
+    return base64.b64encode(json.dumps([json.dumps({"chain_id": int(chain_id)}, separators=(",", ":")),
+                                        json.dumps({"context": "delivery"}, separators=(",", ":"))]).encode()).decode()
+
+
+def _outlet_row(item: dict) -> dict | None:
+    """One outlet of a brand from the app's 'all outlets' list: {res_id, area, city, rating, delivery_time, distance_km, status}.
+    The card reads: area, "35–40 mins • 1.7 km" (or a reason it is not delivering here), the brand's one overall rating, then
+    "For you" and this outlet's own rating. status is '' when the outlet delivers to the spot, else Zomato's reason."""
+    hit = re.search(r"zomato://order/(\d+)", json.dumps(item)) or re.search(r"chain_page_(\d+)", json.dumps(item))
+    texts = list(_texts(item))
+    if not hit or not texts:
+        return None
+    area, _, city = texts[0].rpartition(",")
+    row = {"res_id": hit.group(1), "area": (area or texts[0]).strip(), "city": city.strip() if area else "", "rating": None,
+           "delivery_time": "", "distance_km": None, "status": ""}
+    for_you = False
+    for t in texts[1:]:
+        if "mins" in t and "km" in t:
+            when, _, far = t.partition("•")
+            row["delivery_time"] = when.strip()
+            try:
+                row["distance_km"] = float(far.replace("km", "").strip())
+            except ValueError:
+                pass
+        elif t == "For you":
+            for_you = True
+        elif for_you and re.fullmatch(r"\d\.\d", t):
+            row["rating"] = float(t)
+        elif not re.fullmatch(r"\d\.\d|-", t) and not row["status"]:
+            row["status"] = t
+    return row
+
+
+def parse_chain_outlets(resp: dict) -> list[dict]:
+    """The outlets in a search answer for a brand: the first few as cards, the rest inside the 'See all' button."""
+    cards = []
+    for item in resp.get("results", []):
+        kind = (item.get("layout_config") or {}).get("snippet_type", "")
+        if kind == "v4_image_text_snippet_type_2":
+            cards.append(item)
+        elif kind == "action_snippet_type_2":
+            for act in (((item.get(kind) or {}).get("button") or {}).get("click_action") or {}).get("action_list") or []:
+                if act.get("type") == "add_snippets":
+                    cards.extend((act.get("add_snippets") or {}).get("items") or [])
+    rows = [_outlet_row(c) for c in cards]
+    seen, out = set(), []
+    for r in rows:
+        if r and r["res_id"] not in seen:
+            seen.add(r["res_id"])
+            out.append(r)
+    return out
+
+
+def chain_outlets(place: dict, res_id: str) -> dict:
+    """Every outlet of the brand that restaurant `res_id` belongs to, as the app lists them from `place`: two calls (the
+    restaurant's page for the brand id, then the list). {chain_id, name, outlets}."""
+    menu = menu_raw(place, res_id)
+    chain = _chain_id(menu)
+    if not chain:
+        raise ZomatoAppError("Zomato didn't say which brand this restaurant belongs to.")
+    name = (menu.get("meta_data") or {}).get("name", "")
+    time.sleep(0.7)
+    raw: list = []
+    search_restaurants(place, name or "restaurant", search={"deeplink_filters": _chain_filter(chain)}, raw_out=raw)
+    return {"chain_id": chain, "name": name, "outlets": parse_chain_outlets(raw[0] if raw else {})}
+
+
 def menu_once(place: dict, res_id: str) -> dict:
     """A restaurant's page as plain data: {res_id, name, rating, votes, offers, combos, items}. Each item:
     {id, name, category, section, price, min_price, max_price, veg, tags, reorder_score, popularity, in_stock, has_photo, desc}.
