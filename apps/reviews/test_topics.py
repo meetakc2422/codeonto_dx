@@ -105,3 +105,18 @@ class TopicFilterTests(TestCase):
         self.assertEqual(sum(l["r"] for l in links if l["platform"] == "zomato"), 3)  # three reviews, not four rows
         self.assertEqual(sum(l["n"] for l in links if l["topic"] == "taste"), 2)
         self.assertEqual(sum(l["n"] for l in links), 4)
+
+    def test_dine_in_reviews_are_marked(self):
+        """A Zomato review saved with its full record and no order ID is a dine-in review; deliveries and old rows are not."""
+        from datetime import datetime, timezone
+        from apps.masters.models import Industry, Platform
+        from apps.outlets.models import Brand, BrandOutlet, Client
+        from .api import is_dine_in
+        from .models import Review
+        outlet = BrandOutlet.objects.create(brand=Brand.objects.create(client=Client.objects.create(name="C"), name="B", industry=Industry.objects.get(code="restaurant")), outlet_name="O")
+        make = lambda i, raw, p="zomato": Review.objects.create(outlet=outlet, platform=Platform.objects.get(pk=p), external_review_id=str(i), body="x", rating=5,
+                                                              reviewed_at=datetime.now(timezone.utc), raw=raw)
+        self.assertTrue(is_dine_in(make(1, {"review_id": 1, "review_info": {"rating": 5}})))
+        self.assertFalse(is_dine_in(make(2, {"review_id": 2, "review_info": {"rating": 5}, "order_id": 8864519341})))
+        self.assertFalse(is_dine_in(make(3, None)))
+        self.assertFalse(is_dine_in(make(4, {"review_info": {}}, "swiggy")))

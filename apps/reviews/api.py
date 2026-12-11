@@ -27,9 +27,16 @@ def _contact_hint(r: Review, allowed: bool) -> dict | None:
     return {"hint": c.hint} if c and c.shared and c.hint else None
 
 
+def is_dine_in(r: Review) -> bool:
+    """A Zomato review left after a visit, not a delivery: its full record (saved since we keep one) has no order ID.
+    Older rows saved without the record, and other apps' reviews, count as not dine-in."""
+    raw = r.raw if isinstance(r.raw, dict) else None
+    return r.platform_id == "zomato" and bool(raw) and "review_info" in raw and not raw.get("order_id")
+
+
 def _review_json(r: Review, allowed: bool = False, modes=None) -> dict:
     latest = r.replies.all()[0].body if r.replies.all() else None
-    return {"contact": _contact_hint(r, allowed), "order_id": (r.raw or {}).get("order_id") if allowed and isinstance(r.raw, dict) else None,
+    return {"contact": _contact_hint(r, allowed), "dine_in": is_dine_in(r), "order_id": (r.raw or {}).get("order_id") if allowed and isinstance(r.raw, dict) else None,
             "id": r.id, "rating": float(r.rating) if r.rating is not None else None, "title": r.title,
             "body": r.body, "author_name": r.author_name, "reviewed_at": r.reviewed_at, "sentiment": r.sentiment,
             "reply_status": r.reply_status, "platform": r.platform_id, "outlet_id": r.outlet_id,

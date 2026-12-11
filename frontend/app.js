@@ -1701,13 +1701,15 @@ async function loadReviews(reset) {
   $("#moreBtn").style.display = rows.length < 50 ? "none" : "";
 }
 
+// a Zomato review left after a visit (no order behind it), so a 1-star about "service" is read as table service, not delivery
+const DINE_TAG = (r) => (r.dine_in ? ` <span class="dine-tag" title="Left after a dine-in visit, not a delivery order">Dine-in</span>` : "");
 function reviewTableRow(r) {
   const outlet = r.outlet_name.split(" · ").slice(1).join(" · ") || r.outlet_name;
   const tone = r.rating == null ? "" : r.rating <= 2 ? "neg" : r.rating < 4 ? "mid" : "pos";
   return `<tr class="cp-row" data-id="${r.id}">
     <td class="nowrap" title="${esc(new Date(r.reviewed_at).toLocaleString("en-IN"))}">${timeAgo(r.reviewed_at)}</td>
     <td class="cp-ellip" title="${esc(r.outlet_name)}">${esc(outlet)}</td>
-    <td><img class="pill-icon" src="assets/${esc(r.platform)}.png" alt="${esc(r.platform)}" title="${esc(r.platform)}"></td>
+    <td class="nowrap"><img class="pill-icon" src="assets/${esc(r.platform)}.png" alt="${esc(r.platform)}" title="${esc(r.platform)}">${DINE_TAG(r)}</td>
     <td><span class="rv-chip ${tone}">${r.rating != null ? `${r.rating} ★` : "—"}</span></td>
     <td class="rv-text ${r.body ? "" : "muted"}" title="${esc(r.body)}">${r.body ? esc(r.body) : "Rating only"}</td>
     <td class="cp-ellip">${esc(r.author_name || "Anonymous")}${r.contact ? ` <span title="Shared their number">📞</span>` : ""}</td>
@@ -1848,7 +1850,7 @@ function bindReviewTable(list) {
 function reviewRow(r) {
   return `<div class="review" data-id="${r.id}">
     <div class="review-head">
-      <span class="review-author">${esc(r.author_name || "Anonymous")}</span>${stars(r.rating)}${platformPill(r.platform)}
+      <span class="review-author">${esc(r.author_name || "Anonymous")}</span>${stars(r.rating)}${platformPill(r.platform)}${DINE_TAG(r)}
       <span class="status ${r.reply_status}">${r.reply_status}</span>
       <span class="review-meta">${esc(r.outlet_name)} · ${timeAgo(r.reviewed_at)}</span>
     </div>
