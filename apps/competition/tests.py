@@ -209,6 +209,29 @@ class SuggestedCompetitorsTests(__import__("django.test", fromlist=["SimpleTestC
         self.assertEqual([c["name"] for c in got], ["B", "C", "A"])  # B and C serve both; B is closer
         self.assertEqual(got[0]["cuisines"], ["Biryani", "Mughlai"])
 
+    def test_only_places_sharing_a_cuisine_tag_are_kept(self):
+        """The Coffee list holds anywhere that sells coffee: a momo shop or a juice bar is left out by its own tags, a café tagged Cafe is kept."""
+        from .market_api import pick_suggestions
+        found = {"Coffee": [self._r("m", "Momo Shop"), self._r("j", "Juice Bar"), self._r("c", "Cafe"), self._r("u", "Unread")],
+                 "Shake": [self._r("s", "Shake Bar"), self._r("x", "Not checked")]}
+        tags = {"m": ["Chinese", "Momos"], "j": ["Juices", "Beverages", "North Indian"], "c": ["Cafe", "Desserts"], "u": None, "s": ["Shakes"]}
+        got = pick_suggestions(found, None, set(), cuisines_of=tags, our_cuisines=["Coffee", "Tea", "Shake"], limit=10)
+        self.assertEqual(sorted(c["name"] for c in got), ["Cafe", "Shake Bar", "Unread"])  # unread tags aren't held against it; unchecked ones are left out
+        self.assertEqual(next(c for c in got if c["name"] == "Cafe")["own_cuisines"], ["Cafe", "Desserts"])
+
+    def test_without_the_check_nothing_is_left_out_for_cuisine(self):
+        from .market_api import pick_suggestions
+        found = {"Coffee": [self._r("m", "Momo Shop")]}
+        self.assertEqual(len(pick_suggestions(found, None, set())), 1)
+        self.assertEqual(len(pick_suggestions(found, None, set(), cuisines_of=None, our_cuisines=["Coffee"])), 1)
+
+    def test_shares_cuisine_counts_synonyms_only(self):
+        from .market_api import shares_cuisine
+        self.assertTrue(shares_cuisine(["Coffee"], ["Café"]))
+        self.assertTrue(shares_cuisine(["Shake"], ["Milkshakes"]))
+        self.assertFalse(shares_cuisine(["Coffee", "Tea", "Shake"], ["Juices", "Beverages"]))
+        self.assertFalse(shares_cuisine(["Coffee"], []))
+
     def test_leaves_out_ourselves_tracked_ones_and_poorly_rated(self):
         from .market_api import pick_suggestions
         found = {"Burger": [self._r("us", "Us"), self._r("t", "Tracked"), self._r("bad", "Bad", rating=2.1), self._r("ok", "Fine"), self._r("n", "Unrated", rating=None)]}

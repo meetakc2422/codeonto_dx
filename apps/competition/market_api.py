@@ -276,15 +276,16 @@ def price_number(text) -> int | None:
 
 
 def _add_costs(m, place, rows) -> None:
-    """Sets cost_text and cost on each row from the restaurant's info page (one call each, side by side). What was read before is reused for a
-    week; a restaurant whose page doesn't answer simply has no cost, and is neither favoured nor held back for it."""
+    """Sets cost_text, cost and own_cuisines (the restaurant's own cuisine tags) on each row from its info page (one call each, side by side).
+    What was read before is reused for a week; a restaurant whose page doesn't answer simply has neither, and is neither favoured nor held back for it."""
     from concurrent.futures import ThreadPoolExecutor
     saved = {r.res_id: r for r in MarketRestaurant.objects.filter(platform=m.code, res_id__in=[x["res_id"] for x in rows])}
     todo = []
     for row in rows:
         info = (saved[row["res_id"]].info or {}) if row["res_id"] in saved else {}
-        if info.get("cost_text") and _fresh(info.get("profile_at")):
-            row["cost_text"], row["cost"] = info["cost_text"], price_number(info["cost_text"])
+        if (info.get("cost_text") or info.get("cuisines")) and _fresh(info.get("profile_at")):
+            row["cost_text"], row["cost"] = info.get("cost_text", ""), price_number(info.get("cost_text"))
+            row["own_cuisines"] = info.get("cuisines") or []
         else:
             todo.append(row)
     if not todo or not hasattr(m, "profile"):
@@ -305,11 +306,13 @@ def _add_costs(m, place, rows) -> None:
                   "open_text": p["open_text"], "timings": p["timings"], "profile_at": timezone.now().isoformat()}
         r.save(update_fields=["info"])
         row["cost_text"], row["cost"] = p["cost_text"], price_number(p["cost_text"])
+        row["own_cuisines"] = p.get("cuisines") or []
 
 
 SEARCH_SHOWN = 10  # restaurants a search shows at a time, on either app
 MORE_KEPT = 30 * 60  # seconds "Show more" can carry on from a search
 NEARBY_KM = 5  # a competitor farther than this is only suggested when too few are closer
+SUGGEST_POOL = 20  # restaurants whose own cuisine tags are checked before suggesting; read once, kept a week
 RANK_FRESH = 30 * 60  # seconds a cuisine's ranking is kept (half an hour: ad slots move through the day), so reopening the page does not search again
 
 
@@ -332,14 +335,36 @@ def _ranked_cached(m, outlet, place, tag):
     return _ranked_checked(m, outlet, place, tag)[:2]
 
 
+# Tags that mean the same thing, so a café tagged "Cafe" still matches one tagged "Coffee". Only true synonyms: Beverages, Juices or Tea are
+# kept apart, so a juice bar or a thali place that also sells tea is not taken for a café.
+CUISINE_SAME = [{"coffee", "cafe", "café"}, {"shake", "shakes", "milkshake", "milkshakes"}, {"juices", "juice"}, {"desserts", "dessert"},
+                {"ice cream", "ice creams"}, {"bakery", "bakery items"}, {"pizza", "pizzas"}, {"burger", "burgers"}, {"momos", "momo"},
+                {"rolls", "roll", "rolls & wraps", "wraps"}, {"sandwich", "sandwiches"}, {"biryani", "biryanis"}]
+_SAME = {t: min(group) for group in CUISINE_SAME for t in group}
+
+
+def cuisine_key(tag: str) -> str:
+    t = " ".join((tag or "").lower().split())
+    return _SAME.get(t, t)
+
+
+def shares_cuisine(ours, theirs) -> bool:
+    """Whether two cuisine tag lists have a tag in common, synonyms counted as the same tag."""
+    return bool({cuisine_key(t) for t in ours or []} & {cuisine_key(t) for t in theirs or []})
+
+
 def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: int = 4, ads: bool | None = None,
-                     cost_of: dict | None = None, our_cost: int | None = None) -> list[dict]:
+                     cost_of: dict | None = None, our_cost: int | None = None, cuisines_of: dict | None = None,
+                     our_cuisines: list | None = None) -> list[dict]:
     """The nearby restaurants most like this outlet: those within a few km first, and among them the ones that show up for the most of
     its cuisines, then the closest, then the ones the app lists first. `found_by_tag` is {cuisine: [restaurant, ...]} in the app's own order. Skips the outlet itself, ones
     already tracked and ads without a name.
     ads=None keeps everything; ads=False only restaurants that appear organically in at least one list (flagged also_ad when they pay for a slot in another);
     ads=True only the ones that show up purely as ads, that is, who is paying for visibility on this food.
-    cost_of {res_id: price} with our_cost: one whose price is far from ours (outside SIMILAR_PRICE) comes after the similarly priced; unknown prices are neutral."""
+    cost_of {res_id: price} with our_cost: one whose price is far from ours (outside SIMILAR_PRICE) comes after the similarly priced; unknown prices are neutral.
+    cuisines_of {res_id: [its own cuisine tags], or None when they couldn't be read} with our_cuisines: only restaurants that were checked are kept,
+    and of those only ones sharing a cuisine tag with ours (shares_cuisine), or whose tags couldn't be read. An app's list for a cuisine includes
+    anywhere that sells the item (a momo shop with coffee on its menu is in the Coffee list), so the list alone doesn't say it is the same kind of place."""
     seen: dict[str, dict] = {}
     for tag, found in found_by_tag.items():
         for pos, r in enumerate(found, start=1):
@@ -352,6 +377,10 @@ def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: 
             c["best_rank"] = min(c["best_rank"], pos)
             c["ad_hits" if r.get("is_ad") else "organic_hits"] += 1
     good = [c for c in seen.values() if c["rating"] is None or c["rating"] >= 3.0]
+    if cuisines_of is not None and our_cuisines:
+        good = [c for c in good if c["res_id"] in cuisines_of and (cuisines_of[c["res_id"]] is None or shares_cuisine(our_cuisines, cuisines_of[c["res_id"]]))]
+    for c in good:
+        c["own_cuisines"] = ((cuisines_of or {}).get(c["res_id"]) or [])[:3]
     for c in good:
         c["is_ad"] = c["organic_hits"] == 0 and c["ad_hits"] > 0
         c["also_ad"] = c["organic_hits"] > 0 and c["ad_hits"] > 0
@@ -381,7 +410,7 @@ def pick_swiggy_suggestions(rows: list, brand: str, tracked: set, ours: str | No
     ours_row = next((r for r in own if r["res_id"] == ours), None) or (own[0] if own else None)
     our_cost_text = (ours_row or {}).get("cost_for_two", "")
     our_cost = price_number(our_cost_text)
-    mine = {c.lower() for c in our_cuisines}
+    mine = {cuisine_key(c) for c in our_cuisines}
     picks = []
     for pos, r in enumerate(rows):
         if r in own or r["res_id"] == ours or r["res_id"] in tracked or not r.get("name"):
@@ -390,7 +419,7 @@ def pick_swiggy_suggestions(rows: list, brand: str, tracked: set, ours: str | No
             continue
         if r.get("distance_km") is not None and r["distance_km"] > NEARBY_KM:
             continue
-        theirs = {c.lower() for c in (r.get("cuisines") or [])}
+        theirs = {cuisine_key(c) for c in (r.get("cuisines") or [])}
         if mine and theirs and not mine & theirs:
             continue
         price = price_number(r.get("cost_for_two"))
@@ -450,19 +479,18 @@ def suggested(request, brand_id, outlet_id, platform):
             found_by_tag[tag] = _ranked_cached(m, outlet, place, tag)[1]
         except m.Error as e:
             return _error(e, request)
-    # prices: only worth the extra lookups when we know our own price. The pool is the best few by the usual order; their prices come from
-    # their info pages (kept for a week), then the final picks put the similarly priced first.
-    cost_of, cost_text = {}, {}
-    if our_cost:
-        pool = pick_suggestions(found_by_tag, ours, tracked, limit=14)
-        try:
-            _add_costs(m, place, pool)
-        except Exception:  # noqa: BLE001  prices are a refinement: never cost the page its competitors
-            pass
-        cost_of = {c["res_id"]: c.get("cost") for c in pool if c.get("cost")}
-        cost_text = {c["res_id"]: c.get("cost_text", "") for c in pool}
-    picks = {"suggestions": pick_suggestions(found_by_tag, ours, tracked, ads=False, cost_of=cost_of, our_cost=our_cost),
-             "advertisers": pick_suggestions(found_by_tag, ours, tracked, ads=True, cost_of=cost_of, our_cost=our_cost)}
+    # The pool is the best SUGGEST_POOL by the usual order. Each one's info page (kept for a week) gives its own cuisine tags and price: the
+    # final picks keep only places sharing a cuisine tag with ours, and put the similarly priced first.
+    pool = pick_suggestions(found_by_tag, ours, tracked, limit=SUGGEST_POOL)
+    try:
+        _add_costs(m, place, pool)
+        cuisines_of = {c["res_id"]: c.get("own_cuisines") or None for c in pool}  # None: its tags couldn't be read, so it isn't held back
+    except Exception:  # noqa: BLE001  the check is a refinement: never cost the page its competitors
+        cuisines_of = None
+    cost_of = {c["res_id"]: c.get("cost") for c in pool if c.get("cost")} if our_cost else {}
+    cost_text = {c["res_id"]: c.get("cost_text", "") for c in pool}
+    picks = {"suggestions": pick_suggestions(found_by_tag, ours, tracked, ads=False, cost_of=cost_of, our_cost=our_cost, cuisines_of=cuisines_of, our_cuisines=tags),
+             "advertisers": pick_suggestions(found_by_tag, ours, tracked, ads=True, cost_of=cost_of, our_cost=our_cost, cuisines_of=cuisines_of, our_cuisines=tags)}
     for group in picks.values():
         for c in group:
             c["cost_text"] = cost_text.get(c["res_id"], "")
