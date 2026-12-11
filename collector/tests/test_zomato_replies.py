@@ -47,10 +47,10 @@ class ReplyRulesTests(unittest.TestCase):
 
     def test_stilted_and_copied_replies_are_rejected(self):
         self.assertFalse(replies.valid_reply("Hi Rohit, knowing the food was great brings encouragement to our team. We hope to see you again."))
-        self.assertFalse(replies.valid_reply("Hi Rohit, thank you. Good to know the biryani was to your liking, and we will share this with the kitchen."))
-        self.assertTrue(replies.valid_reply("Hi Rohit, we are really happy the food was to your liking. Hope to see you again soon."))
+        self.assertFalse(replies.valid_reply("Hi Ravi, thank you for taking the time to write. Good to know the biryani was to your liking, and we will share your words with the kitchen team."))
+        self.assertTrue(replies.valid_reply("Hi Rohit, we are really happy the food was to your liking, and the cooks will be pleased to read this. Hope to see you again soon."))
         self.assertFalse(replies.valid_reply("Dear Shriya, thank you for the food, the service, and the blueberry smoothie. Do come again."))
-        self.assertTrue(replies.valid_reply("We are sorry the meatballs were made of chicken. The kitchen has been told about it."))
+        self.assertTrue(replies.valid_reply("We are sorry the meatballs were made of chicken and the sauce was not right. The kitchen has been told about it, and we hope you try us again."))
 
     def test_word_after_the_greeting_is_lower_case(self):
         self.assertEqual(replies.tidy("Hello Deeksha, We are sorry.\nTruly."), "Hello Deeksha, we are sorry. Truly.")

@@ -54,34 +54,33 @@ FOOD_FAULT = re.compile(r"(^|[^a-z])(tast|fresh|stale|missing|wrong|quantity|por
 # model replies: each prompt shows a random few, so the AI copies the quality and plain manner, never one fixed wording.
 # These are what a good manager writes: thank them, answer what they wrote in plain words, close simply.
 HAPPY_EXAMPLES = [
-    ('5 stars, "Superb biryani"', "Hi Rahul, thank you. Good to know the biryani was to your liking, and we will share this with the kitchen."),
-    ('5 stars, "Loved the hazelnut latte and Priya was so sweet"', "Meera, thank you. We will pass your kind words on to Priya, and it is good to know the hazelnut latte was to your liking."),
-    ('5 stars, "The croissants are so flaky, and the cold brew is perfect"', "Thanks a lot, Kabir. Our bakers will be happy to hear about the croissants. Do come by again."),
-    ('5 stars, "Lovely evening, great music and food"', "Dear Anjali, thank you for the lovely review. We are happy the evening went well, and we look forward to having you back."),
-    ('5 stars, "Hot and well packed" (delivery)', "Thank you, Varun. Arriving hot and well packed is exactly how every order should reach you."),
-    ('5 stars, "Good"', "Thank you, Neha. We hope to serve you again soon."),
-    ('5 stars, "Deepak at the counter was very helpful"', "Hi Tanya, we will make sure Deepak gets your message. Thank you for taking the time to write."),
-    ('4 stars, "Nice place but the AC was too cold"', "Sana, thank you. Happy you liked the place, and we have passed your point about the AC on to the team."),
-    ('5 stars, no text', "Thank you for the five-star rating, Harsh."),
-    ('5 stars, "Best dosa in the area, will come again"', "Thank you, Lakshmi. That is a lovely thing to read about our dosa, and we will be happy to see you again."),
-    ('5 stars, "Quick delivery and the paneer tikka was great" (delivery)', "Hi Mohit, thank you. Good to know the paneer tikka was a hit, and we look forward to your next order."),
+    ('5 stars, "Superb biryani"', "Hi Rahul, thank you for taking the time to write. Good to know the biryani was to your liking, and we will share your words with the kitchen team. We hope to serve you again soon."),
+    ('5 stars, "Loved the hazelnut latte and Priya was so sweet"', "Meera, thank you so much. We will pass your kind words on to Priya, and it is good to know the hazelnut latte was to your liking as well. Do come by again whenever you are nearby."),
+    ('5 stars, "The croissants are so flaky, and the cold brew is perfect"', "Thanks a lot, Kabir. Our bakers will be happy to hear what you said about the croissants, and we are glad the cold brew was just right for you. We look forward to seeing you again."),
+    ('5 stars, "Lovely evening, great music and food"', "Dear Anjali, thank you for the lovely review. We are happy the food and the evening went well for you, and we appreciate you taking a moment to tell us. Hope to have you back soon."),
+    ('5 stars, "Hot and well packed" (delivery)', "Thank you, Varun. Arriving hot and well packed is exactly how every order should reach you, and we are glad this one did. We hope you enjoy your next order from us just as much."),
+    ('5 stars, "Good"', "Thank you, Neha, for the kind rating and review. We are glad you had a good experience with us, and our team would be happy to serve you again soon."),
+    ('5 stars, "Deepak at the counter was very helpful"', "Hi Tanya, thank you for taking the time to write. We will make sure Deepak gets your message, as helpful service is what we want every guest to have. We hope to see you again."),
+    ('4 stars, "Nice place but the AC was too cold"', "Sana, thank you for the review. We are happy you liked the place, and we have passed your point about the AC on to the team so that your next visit is more comfortable."),
+    ('5 stars, no text', "Thank you for the five-star rating, Harsh. We are glad you had a good experience with us, and our team looks forward to serving you again soon."),
+    ('5 stars, "Best dosa in the area, will come again"', "Thank you, Lakshmi. That is a lovely thing to read about our dosa, and we will share it with the kitchen. We will be happy to see you again whenever you are in the area."),
+    ('5 stars, "Quick delivery and the paneer tikka was great" (delivery)', "Hi Mohit, thank you for the review. Good to know the paneer tikka was a hit and that the order reached you quickly. We look forward to your next order."),
 ]
 SORRY_EXAMPLES = [
-    ('2 stars, "Paneer was rubbery and the gravy too salty"', "Hi Anil, we are sorry about the paneer and the gravy. That is not how the dish should taste, and the kitchen has been told."),
-    ('1 star, "Hummus quantity was so less" (delivery)', "Akansha, we are sorry the hummus portion was so small, and we understand the disappointment. We hope your next order makes up for it."),
-    ('3 stars, "Food was average"', "Dear Ishika, we are sorry the food did not live up to your expectations. We would be glad to serve you a better meal next time."),
-    ('1 star, "the cake was hard and stale" (delivery)', "Hi Rishi, we are really sorry about the cake. It should reach you soft and fresh, and we are checking with the kitchen how this happened."),
-    ('3 stars, no text', "Thank you for the rating, Pooja. If anything could have been better, we would like to know."),
-    ('2 stars, "Waited 40 minutes for our food"', "Dear Arjun, sorry for the long wait. That is not the pace we want, and we have shared it with the floor team."),
-    ('3 stars, "Fries were soggy"', "Thanks for telling us, Ritu, and sorry about the fries. They should be crisp, and the kitchen will look at this."),
+    ('2 stars, "Paneer was rubbery and the gravy too salty"', "Hi Anil, we are sorry about the paneer and the gravy. That is not how the dish should taste, and the kitchen has been told about it. We hope you will give us another chance to serve you better."),
+    ('1 star, "Hummus quantity was so less" (delivery)', "Akansha, we are sorry the hummus portion was so small, and we understand the disappointment. We have shared this with the kitchen, and we hope your next order makes up for it."),
+    ('3 stars, "Food was average"', "Dear Ishika, thank you for the honest review, and we are sorry the food did not live up to your expectations. We have shared your feedback with the kitchen and would be glad to serve you a better meal next time."),
+    ('1 star, "the cake was hard and stale" (delivery)', "Hi Rishi, we are really sorry about the cake. It should reach you soft and fresh, and we are checking with the kitchen how this happened. We hope you will give us another try."),
+    ('3 stars, no text', "Thank you for the rating, Pooja. If anything could have been better during your visit, we would really like to know, and we hope to give you a better experience next time."),
+    ('2 stars, "Waited 40 minutes for our food"', "Dear Arjun, we are sorry for the long wait. That is not the pace we want for any table, and we have shared it with the floor team. We hope your next visit is a quicker and better one."),
+    ('3 stars, "Fries were soggy"', "Thanks for telling us, Ritu, and sorry about the fries. They should be crisp every time, and the kitchen will look into this. We hope to make it up to you on your next order."),
 ]
 # how the reply ends, one picked per reply in code, so they don't all end "we hope to see you again soon"
 CLOSINGS = {
     "dine": ["end with a short invitation in your own words, such as asking them to come by again",
-             "end with no invitation at all: finish on what they wrote", "end by saying the team looks forward to their next visit",
-             "end with no invitation at all: finish on what they wrote"],
-    "delivery": ["end by hoping they order again, in your own words", "end with no invitation at all: finish on what they wrote",
-                 "end by saying you look forward to their next order", "end with no invitation at all: finish on what they wrote"],
+             "end by saying the team looks forward to their next visit", "end by saying you hope to serve them again"],
+    "delivery": ["end by hoping they order again, in your own words", "end by saying you look forward to their next order",
+                 "end by hoping their next order is just as good"],
 }
 # opening shapes, one picked per reply in code, so replies don't all begin "Thank you, X. We are glad"
 OPENING_STYLES = [
@@ -178,7 +177,7 @@ How to reply:
 - {greet}.
 - {closing}. Never say "send another order to your door" or "host you".
 - Never name the restaurant (customers often misspell it). Do not start the second sentence with "We are glad" if a recent reply does.
-- 2 or 3 sentences, 15-45 words. Only what they wrote: never invent dishes, people or details, and never state how the food is
+- 3 sentences, 30-50 words: as full as the examples, even for a one-word review. Only what they wrote: never invent dishes, people or details, and never state how the food is
   made or served (not "brewed fresh each day", "made from scratch", "our signature"). Speak as "we", never "I".
 - Never write fancy or roundabout lines such as "knowing that ... brings encouragement" or "hearing that ... is heartening";
   no exclamation marks, no slang, no jokes, never describe how anyone feels ("Akshay will be smiling").
@@ -217,7 +216,7 @@ def valid_reply(text: str) -> bool:
     """Complete, the right length, at most 3 sentence ends (a name like "Arjun M." has one), and none of the banned stock phrases."""
     words = len(text.split())
     sentences = len(re.findall(r"[.!?]+(\s|$)", text))
-    return bool(text) and text[-1] in ".!?" and 8 <= words <= 80 and sentences <= 3 and not BANNED_RX.search(text) and not STILTED.search(text) and not copies_example(text) and not LIST3.search(text)
+    return bool(text) and text[-1] in ".!?" and 22 <= words <= 80 and sentences <= 3 and not BANNED_RX.search(text) and not STILTED.search(text) and not copies_example(text) and not LIST3.search(text)
 
 
 _last_gemini = 0.0
