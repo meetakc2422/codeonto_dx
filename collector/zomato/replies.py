@@ -38,24 +38,35 @@ RETRY_AFTER_HOURS = cfg.integer("REPLY_RETRY_AFTER_HOURS", 6)      # a failed re
 # reviews an automatic reply must never answer when the row says to hold risky ones
 RISKY = re.compile(r"stomach|food poison|vomit|puk(e|ing)|diarrh|hospital|infection|insect|cockroach|hair|worm|fungus|mould|mold|"
                    r"allerg|sick|refund|money back|legal|lawyer|consumer court|fssai|police|complain(t)? to", re.I)
-TRANSIT = re.compile(r"late|delay|cold|took too long|spill|leak|damaged|crushed|squashed|messy|rider|delivery (boy|guy|partner|person)|"
-                     r"rough handling|tampered|box (open|damaged)", re.I)
-OPENINGS = [
-    "Put {name}'s name naturally in the middle or end of the first sentence instead of starting with a greeting, then add a warm closing sentence.",
-    "Start with 'Hi {name},' and react directly to the specific food or service detail they mentioned, then a warm closing sentence.",
-    "Start with '{name},' followed by a genuine reaction to their review, and finish with a complete second sentence.",
-    "Start with 'Hello {name},' and write 2 complete, flowing sentences.",
-    "Start by reacting to what they ordered or experienced in the first sentence, then thank {name} and invite them back in the second.",
-    "Start with 'Dear {name},' and write 2 warm, personal sentences in a restaurant-manager voice.",
+TRANSIT = re.compile(r"(^|[^a-z])(late|delay|cold|took too long|spill|leak|damaged|crushed|squashed|messy|rider|delivery (boy|guy|partner|person)|"
+                     r"rough handling|tampered|box (open|damaged))", re.I)  # whole words only: "plates" is not "late"
+OPENINGS = ["Hi {name},", "Hello {name},", "Dear {name},", "{name},"]  # how the reply starts, picked at random
+SORRY_ENDS = [  # a complaint's second sentence, picked at random so replies differ (the model may adjust a word to fit)
+    "We have shared this with the outlet team, and we hope you will give us another try.",
+    "This is not the experience we want any guest to have, and we would value another chance to serve you.",
+    "Our team is looking into it, and we hope your next meal with us goes the way it should.",
+    "Thank you for telling us so clearly, and we hope to serve you properly next time.",
+    "We have passed this on to the kitchen and service team, and we would be glad to have you back.",
+    "Your feedback has reached the team here, and we hope to make your next meal a good one.",
+    "We are sorry to have let you down this time, and we hope you will give us another chance.",
 ]
-VIBES = [
-    "Write 2 complete, well-rounded sentences (25-42 words) that feel warm, polished and complete.",
-    "Sound like a passionate head chef who cares about flavours and prep (2 complete sentences, 25-40 words).",
-    "Sound like a friendly, down-to-earth floor manager talking to a valued guest (2 complete sentences).",
-    "Write with warm, relaxed, conversational energy, with a specific acknowledgment and a proper closing sentence.",
+SORRY_STARTS = ["We apologise that", "We are sorry to hear that", "It is disappointing to hear that", "We regret that", "Sorry that",
+                "We are really sorry that"]
+# the food itself was criticised: then the delivery line is never offered, even if the order was also late or cold
+FOOD_FAULT = re.compile(r"(^|[^a-z])(tast|fresh|stale|missing|wrong|quantity|portion|size|raw|oily|burnt|bland|salty|undercook|overcook|smell|rotten)", re.I)
+HAPPY_ENDS = [  # a happy review's second sentence
+    "Our team will be pleased to hear it, and we look forward to serving you again.",
+    "We hope you will try another dish from our menu next time.",
+    "We have shared your words with the team, and we hope to see you again.",
+    "It means a lot to the people who made it, and we hope to serve you again.",
+    "Thank you for choosing us, and we look forward to your next order.",
 ]
 BANNED = ("glad you enjoyed, glad to hear, wonderful to hear, so happy to read, made our day, your kind words, always striving to improve, "
-          "is important to us, thank you for sharing your thoughts, always looking to")
+          "is important to us, thank you for sharing your thoughts, always looking to, breaks the heart, with precision, flavor-packed, "
+          "flavour-packed, piping-hot, piping hot, welcome you back, very soon, culinary crew, missed the mark, hits the spot, much better, "
+          "letting us know about this, this delivery order, this delivery experience, this dine-in experience, notes your feedback, "
+          "accept completely, shortcomings, rest of your week, restful week, week ahead, evening ahead, to juicy perfection, from scratch")
+BANNED_RX = re.compile("|".join(re.escape(p.strip()) for p in BANNED.split(",")), re.I)
 
 
 def config(account: str) -> dict:
@@ -72,38 +83,60 @@ def is_dine_in(order_id) -> bool:
 
 def build_prompt(review: dict, instructions: str, recent: str) -> str:
     name = (review.get("author_name") or "Guest").strip() or "Guest"
-    directive = f"{random.choice(OPENINGS).format(name=name)} {random.choice(VIBES)}"
     dine = is_dine_in(review.get("order_id"))
+    stars = float(review.get("rating") or 0)
+    kind = f"""Decide from what they WROTE, not only the stars:
+- If they raise ANY problem (even with 4 or 5 stars), it is a complaint. Sentence 1: apologise sincerely for that specific problem, in
+  their terms, starting it with "{random.choice(SORRY_STARTS)}" (after the greeting); if they also praised something, thank them for it in
+  the same sentence. Sentence 2 (use it as written, changing a word only if it would not fit): "{random.choice(SORRY_ENDS)}"
+  Do not argue, give excuses or describe how the kitchen cooks. If they accuse the staff or the restaurant (favouritism, rudeness,
+  not answering the phone, not responding), do NOT state that it happened: apologise that they felt that way or had that experience.
+- If they only praise, it is a happy review. Sentence 1: thank them for exactly what they praised. Sentence 2 (use it as written, changing a word only if it would not fit): "{random.choice(HAPPY_ENDS)}"
+  No apology. Never thank them for liking something they did not say they liked."""
     transit = ""
-    if not dine and TRANSIT.search(review.get("body") or ""):
-        transit = ("\nThe customer mentions delivery or transit trouble (delay, spill, cold food, rough handling). Do NOT accept blame for "
-                   "the kitchen. Politely say the kitchen packs every order securely and transit and handling are managed by Zomato's "
-                   "delivery partners. Stay empathetic, never defensive.")
+    if not dine and TRANSIT.search(review.get("body") or "") and not FOOD_FAULT.search(review.get("body") or ""):
+        transit = ("\n- The review mentions delivery trouble. ONLY IF the problem is the journey itself (late arrival, spilled or leaking, "
+                   "cold on arrival, rough handling) and NOT the taste, freshness, missing or wrong items, or the restaurant not "
+                   "responding, you may add that the kitchen packs every order securely and transit is handled by Zomato's delivery "
+                   "partners. Otherwise do not mention delivery partners.")
+    place = ("\n- This was a DELIVERY order: never mention a table, the dining room, visiting, walking in or hosting them."
+             if not dine else "")
     extra = f"\nExtra rules from the restaurant (follow them exactly):\n{instructions.strip()}\n" if instructions.strip() else ""
-    return f"""You are a real human restaurant manager replying to a customer review for a {'dine-in visit' if dine else 'food delivery order'}.
+    return f"""You are the manager of a restaurant, replying on Zomato to a customer review of a {'dine-in visit' if dine else 'delivery order'}.
+
+{kind}
 
 Rules:
-1. VARIANCE DIRECTIVE (must follow): {directive}
-2. Write 2 complete, natural sentences (25-45 words in total): the first about their specific feedback, the second a warm closing. Never cut off.
-3. Mention the specific details they wrote (a dish, a drink, a staff member) instead of generic filler.
-4. Always speak as the restaurant: "we", "our team", "us". Never "I".
-5. Never ask the customer to contact us (unless the extra rules give a number to use) and never mention refunds, discounts or compensation.
-6. Banned overused phrases: {BANNED}.
-7. Make the sentence structure completely different from every reply listed under RECENT REPLIES.
-{extra}{transit}
----
+- Start with exactly "{random.choice(OPENINGS + (["Thank you, {name},"] if stars >= 4 else [])).format(name=name)}" and use their name nowhere else.
+- EXACTLY 2 sentences, 25-45 words in total. Simple, sincere, everyday English, as a polite Indian restaurant manager would write. No flowery or dramatic words.
+- Refer to what they actually wrote (the dish, the drink, the staff member, the problem). Never invent details they did not write.
+- Speak to them as "you"; speak as the restaurant ("we", "our team"), never "I". Never mention their name in the middle of a sentence.
+- Never offer refunds, discounts or compensation, never ask them to contact you (unless the extra rules give a number), and never promise a specific change.
+- Do not wish them a good day, week or evening. Do not add a sign-off or team name; it is added separately.
+- Banned phrases: {BANNED}.
+- Word it differently from every reply under RECENT REPLIES.{place}{transit}
+{extra}---
 Rating: {review.get('rating')} / 5
-Customer Name: {name}
+Customer name: {name}
 Review: "{review.get('body') or '[No review text provided]'}"
 ---
 
-RECENT REPLIES (do not reuse any opening, structure or phrasing):
+RECENT REPLIES:
 {recent}"""
 
 
+def tidy(text: str) -> str:
+    """One line, and a lower-case word after the greeting ("Hello Deeksha, We are" -> "we are")."""
+    text = re.sub(r"\s*\n+\s*", " ", text.strip())
+    return re.sub(r"^((?:(?:Hi|Hello|Dear|Thank you,?) )?[^,.!?]{1,40}, )(We|Our|Thank|It|This|Sorry)\b",
+                  lambda m: m.group(1) + m.group(2).lower(), text)
+
+
 def valid_reply(text: str) -> bool:
+    """Complete, the right length, at most 3 sentence ends (a name like "Arjun M." has one), and none of the banned stock phrases."""
     words = len(text.split())
-    return bool(text) and text[-1] in ".!?" and 8 <= words <= 80
+    sentences = len(re.findall(r"[.!?]+(\s|$)", text))
+    return bool(text) and text[-1] in ".!?" and 8 <= words <= 80 and sentences <= 3 and not BANNED_RX.search(text)
 
 
 _last_gemini = 0.0
@@ -114,7 +147,16 @@ class GeminiStop(Exception):
 
 
 def gemini(prompt: str) -> str | None:
-    """One Gemini call. None = this review failed (try later); raises GeminiStop when no more calls should be made."""
+    """A reply from Gemini, asking a second time if Gemini is busy or the first reply breaks the rules. None = this review failed
+    (it is tried again next run); raises GeminiStop when no more calls should be made."""
+    for attempt in range(2):
+        text = _gemini_once(prompt)
+        if text:
+            return text
+    return None
+
+
+def _gemini_once(prompt: str) -> str | None:
     import requests
 
     global _last_gemini
@@ -141,8 +183,14 @@ def gemini(prompt: str) -> str | None:
         text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
     except Exception:  # noqa: BLE001
         return None
-    text = re.sub(r"\s*\n+\s*", " ", text)
+    text = tidy(text)
     return text if valid_reply(text) else None
+
+
+def with_sign_off(text: str, sign_off: str, brand: str) -> str:
+    """The reply with the outlet's sign-off on its own lines ({brand} = the brand name); Zomato keeps line breaks."""
+    sign_off = sign_off.replace("{brand}", (brand or "").strip()).strip()
+    return f"{text}\n\n{sign_off}" if sign_off else text
 
 
 def _session(cookies: dict):
@@ -219,7 +267,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
 
 def _run(accounts: list[str]) -> bool:
     with db.transaction() as cur:
-        cur.execute("SELECT id, res_id, mode, hold_risky, instructions, max_per_day FROM reply_service WHERE is_active AND platform = 'zomato'")
+        cur.execute("SELECT id, res_id, mode, hold_risky, instructions, max_per_day, sign_off FROM reply_service WHERE is_active AND platform = 'zomato'")
         rules = cur.fetchall()
         cur.execute("SELECT count(*) AS n FROM review_replies rp JOIN reviews r ON r.id = rp.review_id WHERE rp.status = 'approved' AND r.platform = 'zomato'")
         waiting = cur.fetchone()["n"]
@@ -227,7 +275,7 @@ def _run(accounts: list[str]) -> bool:
             log.info("zomato replies: no queued replies and no outlet in automatic mode: nothing to do")
             return True
         accs = {a: db.get_account(cur, "zomato", a) for a in accounts}
-        cur.execute("""SELECT bo.id AS outlet_id, bo.zomato_res_id AS res_id, z.account_id, b.client_id
+        cur.execute("""SELECT bo.id AS outlet_id, bo.zomato_res_id AS res_id, z.account_id, b.client_id, b.name AS brand
                        FROM brand_outlets bo JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id JOIN brands b ON b.id = bo.brand_id
                        WHERE bo.is_active AND z.is_active""")
         stores = {s["outlet_id"]: s for s in cur.fetchall()}
@@ -322,11 +370,12 @@ def _run(accounts: list[str]) -> bool:
                 break
             if not text:
                 continue
+            body = with_sign_off(text, rule.get("sign_off") or "", store["brand"])
             with db.transaction() as cur:
                 cur.execute("INSERT INTO review_replies (review_id, body, source, status, error, created_at) VALUES (%s, %s, 'ai', 'approved', '', now()) RETURNING id",
-                            (rv["id"], text))
+                            (rv["id"], body))
                 reply_id = cur.fetchone()["id"]
-            if send(reply_id, rv["id"], store, rv["external_review_id"], text):
+            if send(reply_id, rv["id"], store, rv["external_review_id"], body):
                 recent = f"- {text}\n{recent}"
             if posted + failed >= MAX_PER_RUN:
                 break

@@ -85,6 +85,7 @@ class ReplyService(models.Model):
     The collector (zomato/replies.py, on the Windows server) does the actual posting."""
 
     MODES = [("manual", "Send button only"), ("ai", "Automatic AI replies")]
+    SIGN_OFF = "Warm regards,\nTeam {brand}"
 
     platform = models.CharField(max_length=10, default="zomato")
     res_id = models.CharField(max_length=32, help_text="The outlet's Zomato res ID")
@@ -92,6 +93,8 @@ class ReplyService(models.Model):
     hold_risky = models.BooleanField(default=True, help_text="AI mode: leave food-safety, refund and legal reviews for a person")
     instructions = models.TextField(blank=True, help_text="AI mode: extra wording rules, e.g. a contact number or a signature")
     max_per_day = models.PositiveSmallIntegerField(default=60, help_text="Most automatic replies for this outlet per day")
+    sign_off = models.CharField(max_length=200, blank=True, default=SIGN_OFF,
+                                help_text="AI mode: added under every automatic reply; {brand} becomes the brand name. Empty = no sign-off")
     is_active = models.BooleanField(default=True)
     enabled_by = models.CharField(max_length=150, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

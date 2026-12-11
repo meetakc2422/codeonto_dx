@@ -3100,8 +3100,10 @@ async function renderReplyService(page) {
         <label>Most automatic replies a day, per outlet<input id="rsMax" type="number" min="1" max="500" value="60"></label>
         <label class="check" style="align-self:end"><input id="rsHold" type="checkbox" checked> Leave food-safety, refund and legal reviews for a person</label>
       </div>
-      <label class="rs-wide">Extra wording rules for the AI (optional), e.g. a contact number or signature
-        <textarea id="rsNotes" rows="2" placeholder="Sign off as Team Carvel. For ratings below 3, ask the guest to call 9XXXXXXXXX."></textarea></label>
+      <label class="rs-wide">Sign-off, added under every automatic reply ({brand} becomes the brand name; leave empty for none)
+        <textarea id="rsSign" rows="2">Warm regards,&#10;Team {brand}</textarea></label>
+      <label class="rs-wide">Extra wording rules for the AI (optional), e.g. a contact number
+        <textarea id="rsNotes" rows="2" placeholder="For ratings below 3, ask the guest to call 9XXXXXXXXX."></textarea></label>
       <div class="btn-row"><button class="btn blue" id="rsSave">Switch on</button></div>
       <p class="muted" style="margin:8px 0 0">Only outlets mapped on Brands &amp; Outlets can be picked. The collector writes a reply with Gemini for each new unreplied review (up to 3 days old) at these outlets, and holds the risky ones for a person.</p></div>
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Who has it <span class="muted">${d.rows.length} outlet${d.rows.length === 1 ? "" : "s"}</span></h3><input id="rsFind" type="search" placeholder="Find a res ID or outlet…" style="max-width:240px"></div>
@@ -3138,7 +3140,7 @@ async function renderReplyService(page) {
     $("#rsTable").innerHTML = list.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Res ID</th><th>Outlet</th><th>How</th><th class="num">Daily cap</th><th>Risky reviews</th><th>Status</th><th>Set by</th><th></th></tr></thead><tbody>
       ${list.map((r) => `<tr class="${r.is_active ? "" : "muted"}"><td class="nowrap"><b>${esc(r.res_id)}</b></td>
         <td>${r.mapped ? `${esc(r.outlet)}<br><span class="muted">${esc(r.client)}${r.city ? ` · ${esc(r.city)}` : ""}</span>` : '<span class="ov-bad">Not mapped to an outlet</span>'}</td>
-        <td>${esc(MODE[r.mode] || r.mode)}</td><td class="num">${r.mode === "ai" ? r.max_per_day : "—"}</td>
+        <td>${esc(MODE[r.mode] || r.mode)}${r.mode === "ai" ? `<br><span class="muted">${r.sign_off ? `signs off “${esc(r.sign_off.replace(/\n/g, " "))}”` : "no sign-off"}</span>` : ""}</td><td class="num">${r.mode === "ai" ? r.max_per_day : "—"}</td>
         <td>${r.mode === "ai" ? (r.hold_risky ? "held for a person" : "answered") : "—"}</td>
         <td>${r.is_active ? '<span class="status replied">On</span>' : '<span class="status pending">Off</span>'}</td>
         <td class="muted">${esc(r.enabled_by || "")}<br>${timeAgo(r.updated_at)}</td>
@@ -3146,7 +3148,7 @@ async function renderReplyService(page) {
       </tbody></table></div>` : `<p class="muted">${d.rows.length ? "No match." : "No outlets yet, so no automatic replies are being sent for anyone."}</p>`;
     page.querySelectorAll("[data-rs-toggle]").forEach((b) => b.addEventListener("click", () => {
       const r = rows.get(b.dataset.rsToggle);
-      save({ res_ids: [r.res_id], mode: r.mode, max_per_day: r.max_per_day, hold_risky: r.hold_risky, instructions: r.instructions, is_active: !r.is_active, allow_unmapped: true },
+      save({ res_ids: [r.res_id], mode: r.mode, max_per_day: r.max_per_day, hold_risky: r.hold_risky, instructions: r.instructions, sign_off: r.sign_off, is_active: !r.is_active, allow_unmapped: true },
         r.is_active ? "Turned off: nothing more will be sent" : "Turned on");
     }));
     page.querySelectorAll("[data-rs-del]").forEach((b) => b.addEventListener("click", async () => {
@@ -3162,7 +3164,7 @@ async function renderReplyService(page) {
     const ids = [...new Set([...picked, ...$("#rsIds").value.split(/[\s,;]+/).filter(Boolean)])];
     if (!ids.length) return toast("Pick at least one outlet");
     if (!confirm(`Switch on AUTOMATIC replies for ${ids.length} outlet${ids.length === 1 ? "" : "s"}? The collector will write and send replies on its own for their new reviews.`)) return;
-    save({ res_ids: ids, mode: "ai", max_per_day: Number($("#rsMax").value) || 60, hold_risky: $("#rsHold").checked, instructions: $("#rsNotes").value, is_active: true },
+    save({ res_ids: ids, mode: "ai", max_per_day: Number($("#rsMax").value) || 60, hold_risky: $("#rsHold").checked, instructions: $("#rsNotes").value, sign_off: $("#rsSign").value, is_active: true },
       `Automatic replies on for ${ids.length} outlet${ids.length === 1 ? "" : "s"}`);
   });
   draw();

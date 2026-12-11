@@ -29,6 +29,9 @@ class ReplyServicePickerTests(TestCase):
         r = self.web.post("/api/staff/reply-service", {"res_ids": ["111", "333"], "mode": "ai", "max_per_day": 60, "hold_risky": True}, format="json")
         self.assertEqual(r.status_code, 201)
         self.assertEqual(set(ReplyService.objects.values_list("res_id", flat=True)), {"111", "222", "333"})
+        self.assertEqual(ReplyService.objects.get(res_id="111").sign_off, "Warm regards,\nTeam {brand}")  # default when not sent
+        self.web.post("/api/staff/reply-service", {"res_ids": ["333"], "mode": "ai", "sign_off": ""}, format="json")
+        self.assertEqual(ReplyService.objects.get(res_id="333").sign_off, "")  # empty = no sign-off
 
     def test_not_for_clients(self):
         self.web.force_authenticate(get_user_model().objects.create_user("c", password="x"))

@@ -1,0 +1,44 @@
+import unittest
+from unittest.mock import patch
+
+from zomato import replies
+
+GOOD = "Thank you for trying our truffle burger, Riya. We are pleased the fries arrived crisp and hope to cook for you again."
+
+
+class ReplyRulesTests(unittest.TestCase):
+    def test_sign_off_on_its_own_lines_with_the_brand(self):
+        self.assertEqual(replies.with_sign_off(GOOD, "Warm regards,\nTeam {brand}", "Louis Burger"), GOOD + "\n\nWarm regards,\nTeam Louis Burger")
+        self.assertEqual(replies.with_sign_off(GOOD, "", "Louis Burger"), GOOD)
+
+    def test_stock_phrases_and_long_replies_are_rejected(self):
+        self.assertTrue(replies.valid_reply(GOOD))
+        self.assertFalse(replies.valid_reply("That cold burger completely breaks the heart of our kitchen crew. We hope to see you again soon."))
+        self.assertFalse(replies.valid_reply(GOOD + " We look forward to it. Have a lovely week ahead."))
+
+    def test_delivery_blame_only_on_whole_words(self):
+        self.assertIsNone(replies.TRANSIT.search("no broccoli, only garlic toast with two pasta plates"))
+        self.assertTrue(replies.TRANSIT.search("delivery was late and the box was crushed"))
+
+    def test_delivery_orders_are_told_not_to_mention_a_table(self):
+        delivery = replies.build_prompt({"author_name": "A", "rating": 2, "body": "burger missing", "order_id": "55"}, "", "")
+        dine = replies.build_prompt({"author_name": "A", "rating": 2, "body": "slow service", "order_id": None}, "", "")
+        self.assertIn("DELIVERY order", delivery)
+        self.assertNotIn("DELIVERY order", dine)
+        self.assertIn("Do not add a sign-off", delivery)
+
+    def test_word_after_the_greeting_is_lower_case(self):
+        self.assertEqual(replies.tidy("Hello Deeksha, We are sorry.\nTruly."), "Hello Deeksha, we are sorry. Truly.")
+        self.assertEqual(replies.tidy("Niharika Sharma, We regret it."), "Niharika Sharma, we regret it.")
+        self.assertEqual(replies.tidy("We apologise, Arini, for it."), "We apologise, Arini, for it.")
+
+    def test_asks_again_once_when_gemini_is_busy(self):
+        with patch.object(replies, "_gemini_once", side_effect=[None, GOOD]) as call:
+            self.assertEqual(replies.gemini("p"), GOOD)
+        self.assertEqual(call.call_count, 2)
+        with patch.object(replies, "_gemini_once", side_effect=[None, None, GOOD]):
+            self.assertIsNone(replies.gemini("p"))
+
+
+if __name__ == "__main__":
+    unittest.main()
