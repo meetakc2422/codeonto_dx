@@ -172,8 +172,6 @@ api = [
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/export", market_export.export),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>", market_api.restaurant),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/outlets", market_api.restaurant_outlets),
-    path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/outlets.xlsx", market_export.chain_outlets_download),
-    path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/figures", market_api.outlet_figures),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/menu-export", market_export.menu_download),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/restaurants/<str:res_id>/head-to-head", head_to_head.head_to_head),
     path("brands/<int:brand_id>/competition/<int:outlet_id>/<str:platform>/head-to-head", head_to_head.head_to_head_many),

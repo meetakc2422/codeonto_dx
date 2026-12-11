@@ -619,76 +619,30 @@ def restaurant(request, brand_id, outlet_id, platform, res_id):
 OUTLETS_FRESH = 24 * 3600  # a brand's outlets rarely change; this also keeps Zomato from being asked twice
 
 
-def _staff_only(request):
-    return None if is_staff(request.user) else Response({"detail": "Not available."}, status=403)
-
-
-def highly_ordered(items: list[dict]) -> list[dict]:
-    """The dishes Zomato marks as highly reordered, strongest first."""
-    hot = [i for i in items or [] if i.get("reorder_score") is not None or "High repeat" in (i.get("tags") or [])]
-    return sorted(hot, key=lambda i: -(i.get("reorder_score") or 0))
-
-
-def _figures(r: MarketRestaurant | None) -> dict:
-    """What a saved menu says about one outlet: its overall rating, 12-month orders and highly ordered dishes. Empty when it was never read."""
-    if not r or not r.menu_refreshed_at:
-        return {}
-    shown = (r.info or {}).get("orders_12m", "")
-    hot = highly_ordered(r.items)
-    return {"orders_12m": shown, "orders_num": zomato.orders_number(shown), "overall_rating": r.rating, "highly_count": len(hot),
-            "top_items": [i["name"] for i in hot[:5]], "read_at": r.menu_refreshed_at.isoformat(timespec="seconds")}
-
-
-def _chain_list(request, brand_id, outlet_id, platform, res_id, refresh=False):
-    """(list, None) for every outlet of the brand a restaurant belongs to, kept a day; (None, response) when it can't be read.
-    Each outlet also carries the figures already saved from its menu, so nothing is fetched for them."""
-    m = _market(platform)
-    if not hasattr(m, "chain_outlets"):
-        return None, Response({"detail": f"Listing all outlets isn't available on {m.name} yet.", "outlets": []})
-    outlet = _outlet(request, brand_id, outlet_id)
-    place = _spot(request, outlet, m)
-    if not place:
-        return None, Response({"detail": f"Set the outlet's {m.name} location first."}, status=400)
-    from django.core.cache import cache
-    key = f"chain_outlets:{m.code}:{res_id}:{place.get('lat')}:{place.get('lng')}"
-    got = None if refresh else cache.get(key)
-    if got is None:
-        try:
-            got = m.chain_outlets(place, res_id)
-        except m.Error as e:
-            return None, _error(e, request)
-        got["read_at"] = timezone.now().isoformat(timespec="seconds")
-        cache.set(key, got, OUTLETS_FRESH)
-    saved = {r.res_id: r for r in MarketRestaurant.objects.filter(platform=m.code, res_id__in=[o["res_id"] for o in got["outlets"]])}
-    got = {**got, "outlets": [{**o, **_figures(saved.get(o["res_id"]))} for o in got["outlets"]]}
-    return got, None
-
-
 @api_view(["GET"])
 def restaurant_outlets(request, brand_id, outlet_id, platform, res_id):
     """Every outlet of the brand a restaurant belongs to, with each one's area, rating and whether it delivers to this outlet's spot.
     SocialSpork staff only for now. Kept a day; ?refresh=1 reads it again."""
-    if (no := _staff_only(request)):
-        return no
-    got, err = _chain_list(request, brand_id, outlet_id, platform, res_id, bool(request.query_params.get("refresh")))
-    return err or Response(got)
-
-
-@api_view(["GET"])
-def outlet_figures(request, brand_id, outlet_id, platform, res_id):
-    """One outlet's 12-month orders, overall rating and highly ordered dishes, reading its menu (kept 6 hours) and saving it. SocialSpork staff only."""
-    if (no := _staff_only(request)):
-        return no
+    if not is_staff(request.user):
+        return Response({"detail": "Not available."}, status=403)
     m = _market(platform)
+    if not hasattr(m, "chain_outlets"):
+        return Response({"detail": f"Listing all outlets isn't available on {m.name} yet.", "outlets": []})
     outlet = _outlet(request, brand_id, outlet_id)
     place = _spot(request, outlet, m)
     if not place:
         return Response({"detail": f"Set the outlet's {m.name} location first."}, status=400)
-    try:
-        r = load_menu(m, res_id, place)
-    except m.Error as e:
-        return _error(e, request)
-    return Response({"res_id": res_id, **(_figures(r) or {"orders_12m": "", "orders_num": None, "highly_count": 0, "top_items": []})})
+    from django.core.cache import cache
+    key = f"chain_outlets:{m.code}:{res_id}:{place.get('lat')}:{place.get('lng')}"
+    got = None if request.query_params.get("refresh") else cache.get(key)
+    if got is None:
+        try:
+            got = m.chain_outlets(place, res_id)
+        except m.Error as e:
+            return _error(e, request)
+        got["read_at"] = timezone.now().isoformat(timespec="seconds")
+        cache.set(key, got, OUTLETS_FRESH)
+    return Response(got)
 
 
 @api_view(["POST"])
