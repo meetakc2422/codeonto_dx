@@ -375,8 +375,27 @@ def _texts(o):
             yield from _texts(v)
 
 
+def _toggle_ratings(o):
+    """Every {on_state_data, off_state_data} pair in the page header: the app shows the rating in two states."""
+    if isinstance(o, dict):
+        if "off_state_data" in o and "on_state_data" in o:
+            yield o
+        for v in o.values():
+            yield from _toggle_ratings(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _toggle_ratings(v)
+
+
 def _overall_rating(top_snippets) -> tuple[float | None, str]:
-    """(4.4, '2.9K+'): the number right after the 'Overall rating (2.9K+)' label (the one before it is 'for you')."""
+    """(4.4, '2.9K+'): the restaurant's overall rating and how many ratings it has, when the page says so.
+    The header's rating toggles between two views: the one tagged 'For you' (a rating personalised to the logged-in
+    person, not the restaurant's) and the other, which is the overall rating. The overall one is read here.
+    Older pages instead had an 'Overall rating (2.9K+)' label, which is still understood."""
+    for t in _toggle_ratings(top_snippets):
+        num = _text((t["off_state_data"] or {}).get("title"))
+        if re.fullmatch(r"\d\.\d", num or "") and "for you" not in _text(((t["off_state_data"] or {}).get("bottom_button"))).lower():
+            return float(num), ""
     texts = list(_texts(top_snippets))
     for i, t in enumerate(texts):
         if t.startswith("Overall rating"):
