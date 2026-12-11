@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from apps.billing.access import require_page
 from apps.outlets.access import get_brand, in_scope, outlet_ids
 from apps.outlets.models import BrandOutlet
+from apps.payouts.dining_api import has_report_bills
 from apps.payouts.dining_cycles_api import has_cycles
 
 import re
@@ -55,7 +56,7 @@ def _past(rid, start, end):
 def brand_dining(request, brand_id):
     brand = get_brand(request.user, brand_id)
     if request.query_params.get("summary"):  # the sidebar only needs to know whether to show the link
-        return Response({"has_dining": _dining_outlets(request, brand_id).exists(), "has_dining_payouts": has_cycles(request.user, brand_id)})
+        return Response({"has_dining": _dining_outlets(request, brand_id).exists(), "has_dining_payouts": has_cycles(request.user, brand_id) or has_report_bills(request.user, brand_id)})
     require_page(request.user, brand.client, "dining")
     return Response(_dining_data(request, brand_id))
 

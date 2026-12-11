@@ -2798,8 +2798,33 @@ function payoutDetails(sections) {
       ${s.items.map((i) => `<div class="muted" style="display:flex;justify-content:space-between;gap:12px;margin-top:4px"><span>${esc(i.label)}</span><span>${show(i.type, i.value)}</span></div>`).join("")}</div>`).join("")}</div>`;
 }
 
+// One row per outlet and month from Zomato's consolidated dining report, in the columns of the brands' own payout sheets
+function diningMonthlyHtml(m) {
+  if (!m?.rows?.length) return "";
+  const pct = (v) => (v == null ? "—" : `${v.toFixed(2)}%`);
+  const month = (v) => new Date(`${v}T00:00:00`).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+  const xlsx = new URL(`${API}/brands/${state.brandId}/dining/monthly/xlsx`, location.origin);
+  Object.entries(filterParams()).forEach(([k, v]) => { if (v !== "" && v != null) xlsx.searchParams.set(k, v); });
+  const cells = (r) => `<td class="num">${inr.format(r.bills)}</td><td class="num">${rupees(r.gross)}</td><td class="num">${rupees(r.discounts)}</td><td class="num">${pct(r.discount_pct)}</td>
+    <td class="num">${rupees(r.net)}</td><td class="num">${rupees(r.ads_tax)}</td><td class="num">${rupees(r.ads)}</td><td class="num">${pct(r.ads_pct)}</td>
+    <td class="num">${rupees(r.commission)}</td><td class="num">${rupees(r.tax_on_commission)}</td><td class="num"><b>${rupees(r.bank_credit)}</b></td>
+    <td class="num">${pct(r.net_payout_pct)}</td><td class="num">${pct(r.gross_payout_pct)}</td>`;
+  return `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>By month</h3>
+      <small class="muted">from Zomato’s consolidated dining report, by bill date${m.updated ? ` · read ${shortDate(m.updated)}` : ""}</small>
+      <a class="btn light" style="margin-left:auto" href="${xlsx}">Download Excel</a></div>
+    <div class="table-wrap"><table class="ov-table"><thead><tr><th>Subzone</th><th>Month</th><th>Platform</th><th class="num">Bills</th><th class="num">Gross sales</th><th class="num">Discounts</th><th class="num">Discount %</th>
+      <th class="num">Net sales (gross − discount)</th><th class="num">Ads + tax</th><th class="num">Ads</th><th class="num">Ads % of net</th><th class="num">Commission</th><th class="num">Tax on comm.</th>
+      <th class="num">Bank credit</th><th class="num">Payout % of net</th><th class="num">Payout % of gross</th></tr></thead><tbody>
+      ${m.rows.map((r) => `<tr><td><b>${esc(r.outlet)}</b>${r.res_id ? `<br><small class="muted">${esc(r.res_id)}</small>` : ""}</td><td>${month(r.month)}</td><td>${esc(r.platform)}</td>${cells(r)}</tr>`).join("")}
+      <tr class="an-net"><td colspan="3"><b>Total</b></td>${cells(m.total)}</tr></tbody></table></div>
+    <p class="muted" style="margin:8px 0 0;font-size:12.5px">Net sales is the bill less Zomato’s instant discount, which commission is charged on. Ads are the month’s ad charges less ad credits; “Ads” is that without the 18% GST. Bank credit is what the bills earned after commission and its tax, less the ads. Zomato’s “advance reverse” lines are left out: they only take back money it paid on the same bills in advance.</p></div>`;
+}
+
 async function renderDiningPayouts(page) {
-  const d = await api(`/brands/${state.brandId}/dining/cycles`, filterParams());
+  const [d, monthly] = await Promise.all([
+    api(`/brands/${state.brandId}/dining/cycles`, filterParams()),
+    api(`/brands/${state.brandId}/dining/monthly`, filterParams()).catch(() => null),
+  ]);
   const s = d.summary;
   const label = { PAID: "Paid", "CARRIED FORWARD": "Carried forward" };
   const day = (v) => (v ? shortDate(v) : "");
@@ -2815,6 +2840,7 @@ async function renderDiningPayouts(page) {
       ${tile("Paid out on payouts", s.payout, s.advance_reversed ? "does not include money paid earlier as advance" : "payout amounts")}
     </div>
     ${s.incomplete ? `<p class="muted" style="margin:0 0 16px">${plural(s.incomplete, "payout")} did not add up exactly; marked “check” below.</p>` : ""}
+    ${diningMonthlyHtml(monthly)}
     <div class="card" style="margin-bottom:16px"><div class="card-head"><h3>By outlet</h3><small class="muted">by payout date</small></div>
       <div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th class="num">Payouts</th><th class="num">Orders</th><th class="num">Billed</th><th class="num">Commission</th><th class="num">Earned</th><th class="num">Ads</th><th class="num">Other</th><th class="num">Paid out</th></tr></thead><tbody>
       ${d.outlets.map((o) => `<tr><td><b>${esc(o.name)}</b></td><td class="num">${inr.format(o.cycles)}</td><td class="num">${inr.format(o.orders)}</td><td class="num">${rupees(o.bill)}</td><td class="num">${rupees(o.commission)}</td><td class="num">${rupees(o.net)}</td><td class="num">${rupees(o.ads)}</td><td class="num">${rupees(o.other)}</td><td class="num">${rupees(o.payout)}</td></tr>`).join("") || '<tr><td colspan="9" class="muted">No dining payouts in these dates.</td></tr>'}</tbody></table></div></div>

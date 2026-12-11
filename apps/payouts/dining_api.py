@@ -90,3 +90,120 @@ def brand_dining_payouts(request, brand_id):
     ads_block = {"deducted": deducted, "credited": credited, "net": round(deducted + credited, 2), "lines": ads.count(), "campaigns": campaigns,
                  "after_ads": round(_f(qs.aggregate(x=Sum("net_receivable"))["x"]) + deducted + credited, 2)}
     return Response({"has_dining": bool(outlets), "ads": ads_block, "summary": totals(qs), "by_status": dict(by_status), "outlets": rows, "settlements": settlements, "recent": recent})
+
+
+# ---- Monthly summary: one row per outlet and month, as the brands' own payout sheets lay it out ----
+GST = Decimal("1.18")  # Zomato charges 18% GST on ads; its ad lines are the amount with the tax
+ADVANCE_REVERSE = "ADVANCE_REVERSE"  # Zomato paid each bill's money in advance, then takes it back on the settlement: not an ad, and nets to zero
+
+
+def has_report_bills(user, brand_id) -> bool:
+    """Bills from the consolidated report for one of this brand's outlets the user can see (shows the Dining side of Reconciliation)."""
+    return Tx.objects.filter(outlet__in=in_scope(BrandOutlet.objects.filter(brand_id=brand_id, is_active=True), user, "id")).exists()
+
+
+def _pct(part, whole):
+    return round(float(part) / float(whole) * 100, 2) if whole else None
+
+
+def _monthly(request, brand_id) -> dict:
+    """Bills from Zomato's consolidated dining report (zomato.dining_payouts), added up per outlet and calendar month of the bill.
+    Gross = bill amount; Discounts = instant discount; Net = Gross − Discounts (what commission is charged on); Ads + Tax = the
+    ad lines of the month (charges less credits); Bank credit = what the bills earned after commission and its tax, less the ads.
+    Payout % of net and of gross = Bank credit ÷ Net and ÷ Gross."""
+    from django.db.models.functions import TruncMonth
+
+    get_brand(request.user, brand_id)
+    outlets = in_scope(BrandOutlet.objects.filter(brand_id=brand_id, is_active=True), request.user, "id")
+    ids = outlet_ids(request.query_params.get("outlet_id"))
+    if ids:
+        outlets = outlets.filter(id__in=ids)
+    outlets = {o.id: o for o in outlets.select_related("brand")}
+    start, end = request.query_params.get("start"), request.query_params.get("end")
+    bills = Tx.objects.filter(outlet_id__in=outlets)
+    ads = Ad.objects.filter(outlet_id__in=outlets).exclude(order_id=ADVANCE_REVERSE)
+    if start:
+        bills, ads = bills.filter(occurred_at__date__gte=start), ads.filter(line_date__gte=start)
+    if end:
+        bills, ads = bills.filter(occurred_at__date__lte=end), ads.filter(line_date__lte=end)
+
+    cells: dict[tuple, dict] = {}
+    blank = lambda: {"bills": 0, "gross": ZERO, "discounts": ZERO, "commission": ZERO, "tax": ZERO, "earned": ZERO, "ads_tax": ZERO}
+    for r in (bills.annotate(m=TruncMonth("occurred_at")).values("outlet_id", "m")
+              .annotate(n=Count("id"), gross=Sum("bill_amount"), disc=Sum("instant_discount"), com=Sum("commission_amount"),
+                        tax=Sum("tax_on_commission"), earned=Sum("net_receivable"))):
+        c = cells.setdefault((r["outlet_id"], r["m"].date()), blank())
+        c.update(bills=r["n"], gross=r["gross"] or ZERO, discounts=r["disc"] or ZERO, commission=r["com"] or ZERO, tax=r["tax"] or ZERO,
+                 earned=r["earned"] or ZERO)
+    for r in ads.annotate(m=TruncMonth("line_date")).values("outlet_id", "m").annotate(x=Sum("amount")):
+        cells.setdefault((r["outlet_id"], r["m"]), blank())["ads_tax"] = -(r["x"] or ZERO)  # charges are negative lines
+
+    def finish(c: dict) -> dict:
+        net = c["gross"] - c["discounts"]
+        bank = c["earned"] - c["ads_tax"]
+        return {"bills": c["bills"], "gross": _f(c["gross"]), "discounts": _f(c["discounts"]), "discount_pct": _pct(c["discounts"], c["gross"]),
+                "net": _f(net), "ads_tax": _f(c["ads_tax"]), "ads": round(float(c["ads_tax"] / GST), 2), "ads_pct": _pct(c["ads_tax"], net),
+                "commission": _f(c["commission"]), "tax_on_commission": _f(c["tax"]), "bank_credit": _f(bank),
+                "net_payout_pct": _pct(bank, net), "gross_payout_pct": _pct(bank, c["gross"])}
+
+    rows, total = [], blank()
+    for (oid, month), c in sorted(cells.items(), key=lambda kv: (outlets[kv[0][0]].brand.name.lower(), outlets[kv[0][0]].display_name.lower(), kv[0][0], kv[0][1])):
+        o = outlets[oid]
+        rows.append({"outlet_id": oid, "brand": o.brand.name, "outlet": o.area or o.outlet_name or o.display_name, "res_id": o.zomato_id or "",
+                     "month": month, "platform": "Zomato dining", **finish(c)})
+        for k in total:
+            total[k] += c[k]
+    last = bills.aggregate(x=Max("updated_at"))["x"]
+    return {"rows": rows, "total": finish(total), "updated": last}
+
+
+@api_view(["GET"])
+def brand_dining_monthly(request, brand_id):
+    return Response(_monthly(request, brand_id))
+
+
+@api_view(["GET"])
+def brand_dining_monthly_xlsx(request, brand_id):
+    """The monthly summary as Excel, in the columns of the brands' payout sheets."""
+    import io
+
+    from django.http import HttpResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    d = _monthly(request, brand_id)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Dining payouts by month"
+    head = ["Brand", "Subzone", "Res ID", "Month", "Platform", "Bills", "Gross Sales", "Discounts", "Discount %", "Net Sales (Gross-Discount)",
+            "Ads+Tax", "Ads", "Ads% from NOV", "Commissions", "Tax on Comm.", "Bank Credit", "NOV Payout%", "GOV Payout %"]
+    ws.append(head)
+    for cell in ws[1]:
+        cell.font, cell.fill = Font(bold=True), PatternFill("solid", fgColor="DDEBF7")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.row_dimensions[1].height = 34
+    pc = lambda v: None if v is None else v / 100
+
+    def line(label_cols, r):
+        ws.append([*label_cols, r["bills"], r["gross"], r["discounts"], pc(r["discount_pct"]), r["net"], r["ads_tax"], r["ads"], pc(r["ads_pct"]),
+                   r["commission"], r["tax_on_commission"], r["bank_credit"], pc(r["net_payout_pct"]), pc(r["gross_payout_pct"])])
+
+    for r in d["rows"]:
+        line([r["brand"], r["outlet"], r["res_id"], r["month"].strftime("%b %Y"), r["platform"]], r)
+    line(["Total", "", "", "", ""], d["total"])
+    for cell in ws[ws.max_row]:
+        cell.font = Font(bold=True)
+    for row in ws.iter_rows(min_row=2):
+        for i, cell in enumerate(row):
+            if head[i].endswith("%") or head[i] == "Ads% from NOV":
+                cell.number_format = "0.00%"
+            elif i >= 6:
+                cell.number_format = "#,##0;[Red]-#,##0"
+    for i, w in enumerate([18, 26, 12, 10, 14, 8] + [13] * 12, 1):
+        ws.column_dimensions[ws.cell(1, i).column_letter].width = w
+    ws.freeze_panes = "F2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = 'attachment; filename="dining-payouts-by-month.xlsx"'
+    return resp

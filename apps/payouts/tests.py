@@ -13,7 +13,7 @@ from apps.assistant.db import scope_value
 from apps.masters.models import Industry
 from apps.outlets.models import Brand, BrandOutlet, Client, ClientUser, ZomatoOutlet
 
-from .models import DiningCycleOrder, DiningPayoutCycle, PayoutCycle, PayoutMonth, PayoutOrder
+from .models import DiningAdLine, DiningCycleOrder, DiningPayoutCycle, DiningPayoutTransaction, PayoutCycle, PayoutMonth, PayoutOrder
 
 User = get_user_model()
 SECRET = "test-scope-secret"
@@ -273,3 +273,68 @@ class DiningCycleApiTests(TestCase):
     def test_a_manager_sees_only_their_outlet(self):
         self.assertEqual([c["id"] for c in self.get(self.manager).json()["cycles"]], [self.mine.pk])
         self.assertEqual(self.get(self.manager, cycle=self.theirs.pk).status_code, 404)
+
+
+class DiningMonthlyTests(TestCase):
+    """The monthly dining summary: one row per outlet and month, in the columns of the brands' payout sheets."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        client = Client.objects.create(name="Dine monthly")
+        cls.brand = Brand.objects.create(client=client, name="Gonzo", industry=Industry.objects.first())
+        cls.a = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Gonzo", area="Rohini")
+        cls.b = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Gonzo", area="Saket")
+        cls.owner, cls.manager = User.objects.create_user("m-owner"), User.objects.create_user("m-manager")
+        ClientUser.objects.create(user=cls.owner, client=client, role="admin")
+        ClientUser.objects.create(user=cls.manager, client=client, role="manager").outlets.set([cls.a])
+        ist = ZoneInfo("Asia/Kolkata")
+
+        def bill(outlet, tx, when, amount, disc, com, tax):
+            DiningPayoutTransaction.objects.create(res_id=str(outlet.pk), outlet=outlet, transaction_id=tx, occurred_at=when, kind="sale",
+                                                   bill_amount=amount, instant_discount=disc, commissionable_amount=amount - disc,
+                                                   commission_amount=com, tax_on_commission=tax, net_receivable=amount - disc - com - tax)
+        # a real walk-in bill: 2385 billed, 357.75 off, 5% commission 101.36 and its 18% tax 18.25, 1907.64 earned
+        bill(cls.a, "t1", datetime(2026, 10, 5, 20, 0, tzinfo=ist), D("2385"), D("357.75"), D("101.36"), D("18.25"))
+        # 00:30 on 1 Nov in India is still 31 Oct in UTC: it belongs to November
+        bill(cls.a, "t2", datetime(2026, 11, 1, 0, 30, tzinfo=ist), D("1000"), D("200"), D("40"), D("7.20"))
+        bill(cls.b, "t3", datetime(2026, 10, 9, 13, 0, tzinfo=ist), D("500"), D("0"), D("25"), D("4.50"))
+        DiningAdLine.objects.create(res_id=str(cls.a.pk), outlet=cls.a, kind="DEDUCTION", campaign_id="c1", order_id="o1", line_date=date(2026, 10, 6), amount=D("-118"))
+        DiningAdLine.objects.create(res_id=str(cls.a.pk), outlet=cls.a, kind="ADDITION", campaign_id="c1", order_id="o2", line_date=date(2026, 10, 7), amount=D("11.80"))
+        # Zomato taking back the advance it paid on a bill: not an ad
+        DiningAdLine.objects.create(res_id=str(cls.a.pk), outlet=cls.a, kind="DEDUCTION", campaign_id="c2", order_id="ADVANCE_REVERSE", line_date=date(2026, 10, 6), amount=D("-1907.64"))
+
+    def get(self, user, tail="monthly", **q):
+        c = APIClient()
+        c.force_login(user)
+        return c.get(f"/api/brands/{self.brand.pk}/dining/{tail}", q)
+
+    def test_one_row_per_outlet_and_month_with_the_sheet_columns(self):
+        d = self.get(self.owner).json()
+        rows = {(r["outlet"], r["month"]): r for r in d["rows"]}
+        self.assertEqual(sorted(rows), [("Rohini", "2026-10-01"), ("Rohini", "2026-11-01"), ("Saket", "2026-10-01")])
+        oct_ = rows[("Rohini", "2026-10-01")]
+        self.assertEqual((oct_["gross"], oct_["discounts"], oct_["net"], oct_["commission"], oct_["tax_on_commission"]), (2385.0, 357.75, 2027.25, 101.36, 18.25))
+        self.assertEqual(oct_["discount_pct"], 15.0)
+        self.assertEqual((oct_["ads_tax"], oct_["ads"]), (106.2, 90.0))  # 118 charged less 11.80 credited; the advance reversal is left out
+        self.assertEqual(oct_["bank_credit"], 1801.44)  # 1907.64 earned less the ads
+        self.assertEqual((oct_["ads_pct"], oct_["net_payout_pct"], oct_["gross_payout_pct"]), (5.24, 88.86, 75.53))
+        self.assertEqual(rows[("Saket", "2026-10-01")]["ads_tax"], 0.0)
+        self.assertEqual(d["total"]["gross"], 3885.0)
+
+    def test_dates_and_outlet_access(self):
+        self.assertEqual([r["month"] for r in self.get(self.owner, start="2026-11-01").json()["rows"]], ["2026-11-01"])
+        self.assertEqual({r["outlet"] for r in self.get(self.manager).json()["rows"]}, {"Rohini"})
+
+    def test_excel_has_the_sheet_columns(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        r = self.get(self.owner, "monthly/xlsx")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual([c.value for c in ws[1]][6:10], ["Gross Sales", "Discounts", "Discount %", "Net Sales (Gross-Discount)"])
+        self.assertEqual(ws.cell(ws.max_row, 1).value, "Total")
