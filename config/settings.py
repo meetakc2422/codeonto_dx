@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     "apps.metrics",
     "apps.competition",
     "apps.activity",
+    "apps.consult",
 ]
 
 MIDDLEWARE = [

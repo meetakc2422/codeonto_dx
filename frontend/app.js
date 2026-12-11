@@ -275,7 +275,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.outlet_limited ? "" : navLink("setup", "Brands & Outlets")}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -448,6 +448,13 @@ async function render() {
       if (routeParam()) await renderActivityUser(page, Number(routeParam()));
       else await renderActivity(page);
     } catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
+    return;
+  }
+  if (route === "consult") {
+    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
+    $("#filters").style.display = "none";
+    try { await renderConsult(page); }
+    catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
   if (route === "reply_service") {
@@ -3203,6 +3210,77 @@ async function renderActivityUser(page, id) {
       </tbody></table></div>` : '<p class="muted">No visits in this period.</p>'}
       <h4 class="act-sub">Sign-in attempts</h4>${actAttemptsTable(d.attempts, false)}</div>`;
   $("#actDays").onchange = (e) => { actState.days = Number(e.target.value); renderActivityUser(page, id); };
+}
+
+// ---------- Consultations (staff): the daily advice each client gets on WhatsApp and email ----------
+const consultState = { tab: "messages", day: "" };
+const CONSULT_STATUS = { preview: "Preview, not sent", sent: "Sent", failed: "Failed" };
+const CONSULT_RESULT = { pending: "Waiting", worked: "Worked", not_yet: "Not yet", unclear: "No clear result" };
+const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Going well" };
+
+async function renderConsult(page) {
+  const tabs = [["messages", "Messages"], ["advice", "Did it work?"], ["settings", "Who gets it"]];
+  page.innerHTML = `<div class="page-head"><h2>Consultations</h2>
+      <p class="muted">Each switched-on client gets a short daily message on WhatsApp and a full one by email: the 3 things most worth acting on, worked out from their figures by the playbook's rules. It goes out on its own each morning once yesterday's figures are in; a failed send is retried. Every number comes from the database; nothing is written by AI. Staff only.</p></div>
+    <div class="card"><div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${consultState.tab === k ? "blue" : "light"}" data-cons-tab="${k}">${l}</button>`).join("")}</div><span id="consPick"></span></div>
+    <div id="consBody"><p class="muted">Loading…</p></div></div>`;
+  page.querySelectorAll("[data-cons-tab]").forEach((b) => b.addEventListener("click", () => { consultState.tab = b.dataset.consTab; renderConsult(page); }));
+  if (consultState.tab === "settings") return consultSettings(page);
+  if (consultState.tab === "advice") return consultAdvice();
+  const d = await api("/staff/consultations", consultState.day ? { day: consultState.day } : {});
+  consultState.day = d.day;
+  const days = d.days.includes(d.day) ? d.days : [d.day, ...d.days];
+  $("#consPick").innerHTML = `<select id="consDay">${days.map((x) => `<option value="${x}" ${x === d.day ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
+    <button class="btn light" id="consBuild">Preview this day</button>`;
+  $("#consDay").onchange = (e) => { consultState.day = e.target.value; renderConsult(page); };
+  $("#consBuild").onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = "Working…";
+    try { const r = await apiJSON("/staff/consultations/build", "POST", { day: d.day }); toast(r.said.join(" · ") || "No client is switched on"); renderConsult(page); }
+    catch (err) { toast(userMessage(err)); e.target.disabled = false; e.target.textContent = "Preview this day"; }
+  };
+  $("#consBody").innerHTML = d.consultations.length ? d.consultations.map(consultCard).join("")
+    : `<p class="muted">No consultations for ${esc(d.day)}. Switch clients on under <b>Who gets it</b>; they are sent each morning once yesterday's figures are in. <b>Preview this day</b> shows what a day's message would say, without sending it.</p>`;
+}
+
+function consultCard(c) {
+  return `<div class="cons-card">
+    <div class="cons-head"><b>${esc(c.client)}</b><span class="pill ${c.status === "sent" ? "ok" : c.status === "failed" ? "bad" : ""}">${esc(CONSULT_STATUS[c.status] || c.status)}</span>
+      <span class="muted">${c.sent_at ? `sent ${timeAgo(c.sent_at)}` : `built ${timeAgo(c.created_at)}`}${c.status === "failed" ? ` · tried ${c.tries} time${c.tries === 1 ? "" : "s"}` : ""}</span></div>
+    ${c.error ? `<p class="ov-bad">${esc(c.error)}</p>` : ""}${c.missing ? `<p class="muted">Figures still missing when built: ${esc(c.missing)}</p>` : ""}
+    <div class="cons-cols"><div><h4 class="act-sub">WhatsApp</h4><pre class="cons-msg">${esc(c.text)}</pre></div>
+      <div><h4 class="act-sub">Everything found (${c.findings.length})</h4>${c.findings.length ? `<ul class="cons-list">${c.findings.map((f) => `<li class="cons-${f.level}">
+        <span class="cons-dot" title="${esc(CONSULT_LEVEL[f.level] || "")}"></span><div><b>${esc(f.outlet)}</b> <span class="muted">${esc(f.platform)} · ${esc(f.rule)}${f.rupees != null ? ` · ₹${Math.round(f.rupees).toLocaleString("en-IN")} at stake` : ""}${f.repeat ? " · told earlier" : ""}</span><br>${esc(f.problem)} <i>${esc(f.when)}: ${esc(f.action)}</i></div></li>`).join("")}</ul>` : '<p class="muted">Nothing crossed a threshold.</p>'}
+        <details><summary class="muted">Email text</summary><pre class="cons-msg">${esc(c.email_text)}</pre></details></div></div></div>`;
+}
+
+async function consultAdvice() {
+  const d = await api("/staff/consultations/advice", { days: 60 });
+  const count = (r) => d.advice.filter((a) => a.result === r).length;
+  $("#consBody").innerHTML = `<div class="act-tiles">${["worked", "not_yet", "unclear", "pending"].map((r) => `<div class="act-tile"><span class="muted">${CONSULT_RESULT[r]}</span><b>${count(r)}</b></div>`).join("")}</div>
+    ${d.advice.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Given</th><th>Client / outlet</th><th>Advice</th><th class="num">₹ at stake</th><th>Result</th></tr></thead><tbody>
+      ${d.advice.map((a) => `<tr><td class="nowrap">${esc(a.given_on)}<br><span class="muted">check ${esc(a.due)}</span></td><td>${esc(a.client)}<br><span class="muted">${esc(a.outlet)} · ${esc(a.platform)}</span></td>
+        <td>${esc(a.problem)}<br><i>${esc(a.action)}</i></td><td class="num">${a.rupees != null ? `₹${Math.round(a.rupees).toLocaleString("en-IN")}` : "—"}</td>
+        <td><span class="pill ${a.result === "worked" ? "ok" : a.result === "not_yet" ? "bad" : ""}">${CONSULT_RESULT[a.result]}</span><br><span class="muted">${esc(a.result_text)}</span></td></tr>`).join("")}
+    </tbody></table></div>` : '<p class="muted">No advice sent in the last 60 days.</p>'}`;
+}
+
+async function consultSettings(page) {
+  const d = await api("/staff/consultations/settings");
+  $("#consBody").innerHTML = `<p class="muted">Switched-on clients get the message every morning, with no one approving it. Empty WhatsApp or email = the client's contact phone or email.</p>
+    <div class="table-wrap"><table class="ov-table"><thead><tr><th>Client</th><th>On</th><th>WhatsApp</th><th>Email</th><th></th></tr></thead><tbody>
+    ${d.clients.map((c) => `<tr data-cons-client="${c.client}"><td><b>${esc(c.name)}</b></td><td><input type="checkbox" data-f="is_active" ${c.is_active ? "checked" : ""}></td>
+      <td><input data-f="whatsapp" value="${esc(c.whatsapp)}" placeholder="${esc(c.contact_phone || "no contact phone")}"></td>
+      <td><input data-f="email" value="${esc(c.email)}" placeholder="${esc(c.contact_email || "no contact email")}"></td>
+      <td><button class="btn light" data-cons-save>Save</button></td></tr>`).join("")}
+    </tbody></table></div>`;
+  $("#consBody").querySelectorAll("[data-cons-save]").forEach((b) => b.addEventListener("click", async () => {
+    const tr = b.closest("tr"), body = { client: Number(tr.dataset.consClient) };
+    tr.querySelectorAll("[data-f]").forEach((i) => { body[i.dataset.f] = i.type === "checkbox" ? i.checked : i.value; });
+    b.disabled = true;
+    try { await apiJSON("/staff/consultations/settings", "PUT", body); toast("Saved"); }
+    catch (err) { toast(userMessage(err)); }
+    b.disabled = false;
+  }));
 }
 
 let sessionsPoll = null;

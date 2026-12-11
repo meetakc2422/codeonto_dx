@@ -1,0 +1,72 @@
+from django.db import models
+
+
+class ConsultSetting(models.Model):
+    """Whether a client gets the daily consultation, and where. Off until staff switch it on."""
+
+    client = models.OneToOneField("outlets.Client", on_delete=models.CASCADE, related_name="consult_setting")
+    is_active = models.BooleanField(default=False)
+    whatsapp = models.CharField(max_length=30, blank=True, help_text="Owner's WhatsApp number; empty = the client's contact phone")
+    email = models.EmailField(blank=True, help_text="Empty = the client's contact email")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "consult_settings"
+
+    def phone(self) -> str:
+        return (self.whatsapp or self.client.contact_phone or "").strip()
+
+    def mail(self) -> str:
+        return (self.email or self.client.contact_email or "").strip()
+
+
+class Consultation(models.Model):
+    """One client's consultation for one day: every finding, the short message built from the top ones, and whether it went
+    out. Sent automatically; a preview is one staff built on the Consultations page, which the daily run rebuilds and sends."""
+
+    STATUS = [("preview", "Preview, not sent"), ("sent", "Sent"), ("failed", "Failed")]
+
+    client = models.ForeignKey("outlets.Client", on_delete=models.CASCADE, related_name="consultations")
+    day = models.DateField(help_text="The day the figures are for (yesterday when built)")
+    status = models.CharField(max_length=10, choices=STATUS, default="preview")
+    header = models.CharField(max_length=300)
+    findings = models.JSONField(default=list, help_text="Every finding, ranked, as shown to staff and in the email")
+    whatsapp_params = models.JSONField(default=list, help_text="The template's parameters: header, then one line per top finding")
+    text = models.TextField(help_text="The short message as the owner reads it")
+    email_text = models.TextField(blank=True)
+    missing = models.CharField(max_length=300, blank=True, help_text="Data that was still missing when it was built")
+    created_at = models.DateTimeField(auto_now_add=True)
+    tries = models.PositiveSmallIntegerField(default=0, help_text="Send attempts; a failed send is retried on the next runs")
+    sent_at = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "consultations"
+        ordering = ["-day", "client__name"]
+        constraints = [models.UniqueConstraint(fields=["client", "day"], name="uniq_consultation_day")]
+
+
+class Advice(models.Model):
+    """One piece of advice given in a consultation, and whether it worked, checked when its follow-up window ends."""
+
+    RESULT = [("pending", "Waiting"), ("worked", "Worked"), ("not_yet", "Not yet"), ("unclear", "No clear result")]
+
+    consultation = models.ForeignKey(Consultation, on_delete=models.CASCADE, related_name="advice")
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    platform = models.CharField(max_length=20)
+    rule = models.CharField(max_length=10)
+    key = models.CharField(max_length=200, help_text="rule:outlet:platform[:item], to keep the same advice from repeating every day")
+    given_on = models.DateField()
+    problem = models.TextField()
+    action = models.TextField()
+    rupees = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    followup = models.JSONField(default=dict)
+    due = models.DateField()
+    result = models.CharField(max_length=10, choices=RESULT, default="pending")
+    result_text = models.TextField(blank=True)
+    checked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "consult_advice"
+        ordering = ["-given_on"]
+        indexes = [models.Index(fields=["key", "given_on"]), models.Index(fields=["result", "due"])]

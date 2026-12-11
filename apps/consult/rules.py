@@ -1,0 +1,430 @@
+"""The consultation playbook's rules: what in a client's data is worth telling the owner, worked out in code.
+
+Every number in a finding comes from the database and is formatted here; nothing is invented and no AI is involved. Each finding
+says what happened (counts and rupees, not percentages), what to do, how much money is at stake, and how to check later whether
+the advice worked. Rule ids match the playbook (F1, O1, D1 ...).
+
+Baselines: daily rules compare a day with the same weekday over the 4 weeks before (the median, needing at least 3 of the 4);
+weekly rules compare the last 7 days with the weeks before them.
+"""
+
+import re
+import statistics
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from apps.alerts.notify import IST
+from apps.insights.models import ItemSalesDaily
+from apps.metrics.models import MetricDaily
+from apps.outlets.models import BrandOutlet
+from apps.stockouts.models import StockOut
+from apps.uptime.models import OfflineEpisode
+
+PLATFORMS = ("zomato", "swiggy")
+PLATFORM_NAME = {"zomato": "Zomato", "swiggy": "Swiggy"}
+SALES_KPI = {"zomato": "gross_revenue", "swiggy": "net_revenue"}  # each app's own sales figure, as the report uses them
+KPIS = ["delivered_orders", "gross_revenue", "net_revenue", "avg_order_value", "impressions", "menu_views", "add_to_cart",
+        "funnel_orders", "menu_to_order_pct", "discount_given", "ad_spend", "ad_sales", "cancellation_loss", "avg_prep_time",
+        "listing_rating"]
+HISTORY_DAYS = 49  # enough for 7 days plus the 6 weeks weekly rules compare with
+
+# Rules with no rupee figure are ranked as if they were worth this much (₹), so a top seller running out at dinner still
+# outranks a small discount finding. Tune with the team.
+RANK = {"O2": 2500, "R1_low": 2000, "R1": 1200, "O4": 900, "A3": 300}
+# How long the same rule on the same outlet stays quiet once told, unless it gets worse (₹ up by WORSE)
+REPEAT_DAYS = {"F1": 3, "O1": 3, "O2": 3}
+REPEAT_DAYS_WEEKLY = 7
+WORSE = 1.25
+
+# thresholds (playbook v1, first guesses)
+F1_DROP, F1_MIN_ORDERS = 0.85, 10
+STAGE_DROP = 0.85
+O1_MIN_MINUTES = 30
+O2_TOP, O2_MIN_MINUTES = 10, 60
+D1_UP, D1_MIN_RS, D1_FLAT = 1.2, 10, 0.05
+D2_SHARE = 0.20
+A1_MIN_SPEND, A1_ROI = 1000, 3.0
+A3_ROI, A3_MAX_SHARE = 6.0, 0.10
+O6_MIN_LOSS, O6_SHARE = 500, 0.01
+O4_SLOWER, O4_MIN_SECONDS, O4_MIN_ORDERS = 1.2, 180, 20
+F6_DROP, F6_MIN_ORDERS = 0.9, 30
+R1_DROP = 0.2
+OPEN_MINUTES = 720  # a typical day's opening hours, to put an offline hour in rupees
+
+
+@dataclass
+class Finding:
+    rule: str
+    outlet: BrandOutlet
+    platform: str
+    problem: str
+    action: str
+    rupees: float | None = None
+    level: str = "act"  # act (red), watch (yellow), good (green)
+    when: str = "Today"  # Today for daily rules, This week for weekly ones
+    facts: dict = field(default_factory=dict)
+    followup: dict = field(default_factory=dict)
+    key: str = ""
+    brands: list = field(default_factory=list)  # a shared kitchen: every brand it hit
+
+    @property
+    def rank(self) -> float:
+        if self.rupees is not None:
+            return self.rupees
+        return RANK.get(self.rule if self.rule != "R1" or self.facts.get("now", 5) >= 4 else "R1_low", 0)
+
+
+# ---------- formatting: the only place numbers become words ----------
+
+def rs(v: float) -> str:
+    """₹ the way owners read it: ₹640, ₹6,400, ₹1.84 L. Amounts over ₹1,000 are rounded to the nearest 100."""
+    v = float(v or 0)
+    if abs(v) >= 1e5:
+        return f"₹{v / 1e5:.2f} L"
+    if abs(v) >= 1000:
+        return f"₹{round(v, -2):,.0f}"
+    return f"₹{v:,.0f}"
+
+
+def minutes(m: float) -> str:
+    m = int(round(m))
+    h, r = divmod(m, 60)
+    if not h:
+        return f"{r} minutes"
+    return f"{h} hour{'s' if h > 1 else ''}" + (f" {r} minutes" if r else "")
+
+
+def n(v: float) -> str:
+    return f"{round(v):,}"
+
+
+# ---------- data ----------
+
+class Data:
+    """Every daily figure a client's rules need, loaded once: v[(outlet, platform, kpi)][day] = value."""
+
+    def __init__(self, outlets: list[BrandOutlet], day: date):
+        self.day, self.outlets = day, outlets
+        self.multi_brand = len({o.brand_id for o in outlets}) > 1
+        areas = [(o.area or o.outlet_name or "").strip().lower() for o in outlets]
+        self.shared_areas = {a for a in areas if a and areas.count(a) > 1}
+        self.v = defaultdict(dict)
+        self.w = defaultdict(dict)
+        rows = MetricDaily.objects.filter(outlet__in=outlets, platform_id__in=PLATFORMS, kpi__code__in=KPIS,
+                                          metric_date__range=(day - timedelta(days=HISTORY_DAYS), day))
+        for o, p, k, d, val, wt in rows.values_list("outlet_id", "platform_id", "kpi__code", "metric_date", "value", "weight"):
+            self.v[(o, p, k)][d] = float(val)
+            self.w[(o, p, k)][d] = float(wt) if wt is not None else 1.0
+
+    def pairs(self):
+        """(outlet, platform) that had any orders in the 4 weeks."""
+        for o in self.outlets:
+            for p in PLATFORMS:
+                if any(self.v.get((o.id, p, "delivered_orders"), {}).values()):
+                    yield o, p
+
+    def has_day(self) -> bool:
+        """Are there any figures for the day itself?"""
+        return any(self.get(o, p, "delivered_orders", self.day) is not None for o, p in self.pairs())
+
+    def get(self, o, p, k, d):
+        return self.v.get((o.id, p, k), {}).get(d)
+
+    def same_weekdays(self, o, p, k, d=None) -> float | None:
+        """Median of the same weekday over the 4 weeks before (needs 3 of the 4)."""
+        d = d or self.day
+        vals = [x for x in (self.get(o, p, k, d - timedelta(days=7 * i)) for i in range(1, 5)) if x is not None]
+        return statistics.median(vals) if len(vals) >= 3 else None
+
+    def total(self, o, p, k, start, end) -> float:
+        s = self.v.get((o.id, p, k), {})
+        return sum(x for d, x in s.items() if start <= d <= end)
+
+    def days_with(self, o, p, k, start, end) -> int:
+        return sum(1 for d in self.v.get((o.id, p, k), {}) if start <= d <= end)
+
+    def wavg(self, o, p, k, start, end) -> float | None:
+        s, w = self.v.get((o.id, p, k), {}), self.w.get((o.id, p, k), {})
+        pts = [(x, w.get(d, 1.0)) for d, x in s.items() if start <= d <= end]
+        tw = sum(wt for _, wt in pts)
+        return sum(x * wt for x, wt in pts) / tw if tw else None
+
+    def sales(self, o, p, d) -> float | None:
+        return self.get(o, p, SALES_KPI[p], d)
+
+    def sales_total(self, o, p, start, end) -> float:
+        return self.total(o, p, SALES_KPI[p], start, end)
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
+# ---------- daily rules ----------
+
+def orders_fell(data: Data) -> list[Finding]:
+    """F1 with F2-F5: orders well below a usual day, and the funnel stage where customers were lost."""
+    out = []
+    for o, p in data.pairs():
+        today, base = data.get(o, p, "delivered_orders", data.day), data.same_weekdays(o, p, "delivered_orders")
+        if today is None or not base or base < F1_MIN_ORDERS or today > base * F1_DROP:
+            continue
+        aov = data.same_weekdays(o, p, "avg_order_value") or 0
+        imp, b_imp = data.get(o, p, "impressions", data.day), data.same_weekdays(o, p, "impressions")
+        mv, b_mv = data.get(o, p, "menu_views", data.day), data.same_weekdays(o, p, "menu_views")
+        conv, b_conv = data.get(o, p, "menu_to_order_pct", data.day), data.same_weekdays(o, p, "menu_to_order_pct")
+        stages = []
+        if imp is not None and b_imp:
+            stages.append((imp / b_imp, "seen"))
+        if imp and mv is not None and b_imp and b_mv:
+            stages.append(((mv / imp) / (b_mv / b_imp), "opened"))
+        if conv is not None and b_conv:
+            stages.append((conv / b_conv, "ordered"))
+        drop, stage = min(stages) if stages else (1, None)
+        problem = f"{n(today)} orders yesterday, usually {n(base)}."
+        if stage == "seen" and drop <= STAGE_DROP:
+            problem += f" Fewer people saw you in the app: {n(imp)}, usually {n(b_imp)}."
+            action = "check you were online all day and your rating. If both are fine, try a small ad."
+        elif stage == "opened" and drop <= STAGE_DROP:
+            problem += f" People saw you, but only {n(mv)} opened your menu, usually {n(b_mv)}."
+            action = "compare your cover photo, offer and delivery time with places near you."
+        elif stage == "ordered" and drop <= STAGE_DROP:
+            problem += f" Out of 100 people who opened your menu, {conv:.0f} ordered. Usually {b_conv:.0f}."
+            action = "check your top dishes are in stock, and their photos and prices."
+        else:
+            action = "check you were online all day and your best sellers were in stock."
+        out.append(Finding("F1", o, p, problem, action, rupees=(base - today) * aov,
+                           facts={"orders": today, "usual": base, "stage": stage, "aov": aov},
+                           followup={"type": "metric", "kpi": "delivered_orders", "base": base, "target": 0.9, "direction": "up", "days": 7, "weekday": True}))
+    return out
+
+
+def offline(data: Data) -> list[Finding]:
+    """O1 and O7: offline in opening hours, from our own checks. Outlets at one address (a shared kitchen) become one finding."""
+    by_pair = defaultdict(list)
+    eps = OfflineEpisode.objects.filter(outlet__in=data.outlets, platform_id__in=PLATFORMS, log_date=data.day).order_by("first_detected_at")
+    for e in eps:
+        end = e.restored_at or e.last_detected_at
+        mins = e.downtime_minutes or max(0, (end - e.first_detected_at).total_seconds() / 60)
+        by_pair[(e.outlet_id, e.platform_id)].append((e, mins))
+    outlets = {o.id: o for o in data.outlets}
+    found = []
+    for (oid, p), eps in by_pair.items():
+        total = sum(m for _, m in eps)
+        if total < O1_MIN_MINUTES:
+            continue
+        o = outlets[oid]
+        base_sales = data.same_weekdays(o, p, SALES_KPI[p]) or 0
+        times = ", ".join(f"{e.first_detected_at.astimezone(IST):%-I:%M %p}" for e, _ in eps[:3])
+        found.append((o, p, total, base_sales * total / OPEN_MINUTES, times))
+    groups = defaultdict(list)
+    for f in found:
+        addr = _norm(f[0].address)
+        groups[(addr or f"outlet{f[0].id}", f[1], round(f[2] / 15))].append(f)  # same address, app and about the same downtime
+    out = []
+    for items in groups.values():
+        o, p, total, _, times = items[0]
+        brands = sorted({i[0].brand.name for i in items})
+        shared = len(brands) > 1
+        problem = f"{PLATFORM_NAME[p]} was off for {minutes(total)} (from {times})" + (f" for {len(brands)} brands: {', '.join(brands)}." if shared else ".")
+        out.append(Finding("O7" if shared else "O1", o, p, problem, "keep the tablet on and charged, and check the internet before lunch and dinner.",
+                           rupees=sum(i[3] for i in items), facts={"minutes": total, "outlets": [i[0].id for i in items]}, brands=brands,
+                           followup={"type": "offline", "outlets": [i[0].id for i in items], "platform": p, "days": 7}))
+    return out
+
+
+def top_seller_out(data: Data) -> list[Finding]:
+    """O2: one of the outlet's 10 best sellers out of stock for an hour or more."""
+    since = data.day - timedelta(days=28)
+    top = defaultdict(list)
+    rows = (ItemSalesDaily.objects.filter(outlet__in=data.outlets, platform_id__in=PLATFORMS, day__range=(since, data.day - timedelta(days=1)))
+            .values_list("outlet_id", "platform_id", "item_name", "quantity"))
+    qty = defaultdict(float)
+    for o, p, item, q in rows:
+        qty[(o, p, _norm(item))] += float(q)
+    for (o, p, item), q in sorted(qty.items(), key=lambda x: -x[1]):
+        if len(top[(o, p)]) < O2_TOP:
+            top[(o, p)].append(item)
+    outlets = {o.id: o for o in data.outlets}
+    worst = {}
+    for s in StockOut.objects.filter(outlet__in=data.outlets, platform_id__in=PLATFORMS, log_date=data.day):
+        ranked = top.get((s.outlet_id, s.platform_id), [])
+        name = _norm(s.item_name)
+        if name not in ranked:
+            continue
+        end = s.restored_at or s.last_detected_at
+        mins = s.downtime_minutes or max(0, (end - s.first_detected_at).total_seconds() / 60)
+        k = (s.outlet_id, s.platform_id, name)
+        if mins >= O2_MIN_MINUTES and mins > worst.get(k, (0,))[0]:
+            worst[k] = (mins, s, ranked.index(name) + 1)
+    out = []
+    for (oid, p, name), (mins, s, pos) in worst.items():
+        when = f" at {s.mealtime.lower()}" if s.mealtime else ""
+        meal = s.mealtime.lower() if s.mealtime else "service"
+        out.append(Finding("O2", outlets[oid], p, f"{s.item_name}, one of your top {O2_TOP} dishes, was out of stock for {minutes(mins)}{when}.",
+                           f"check {s.item_name} stock before {meal}.", key=f"O2:{oid}:{p}:{name}",
+                           facts={"item": s.item_name, "minutes": mins, "position": pos},
+                           followup={"type": "stockout", "outlet": oid, "platform": p, "item": name, "days": 7}))
+    return out
+
+
+# ---------- weekly rules (last 7 days) ----------
+
+def _week(data):
+    d = data.day
+    return d - timedelta(days=6), d
+
+
+def deeper_discount(data: Data) -> list[Finding]:
+    """D1: more discount per order than the 2 weeks before, but no more orders."""
+    out = []
+    s7, e7 = _week(data)
+    s14, e14 = s7 - timedelta(days=14), s7 - timedelta(days=1)
+    for o, p in data.pairs():
+        o7, o14 = data.total(o, p, "delivered_orders", s7, e7), data.total(o, p, "delivered_orders", s14, e14)
+        if data.days_with(o, p, "delivered_orders", s14, e14) < 12 or o14 / 14 < 5 or not o7:
+            continue
+        d7, d14 = data.total(o, p, "discount_given", s7, e7) / o7, data.total(o, p, "discount_given", s14, e14) / o14
+        per7, per14 = o7 / 7, o14 / 14
+        if d7 >= d14 * D1_UP and d7 - d14 >= D1_MIN_RS and abs(per7 / per14 - 1) <= D1_FLAT:
+            out.append(Finding("D1", o, p, f"You now give about {rs(d7)} off per order (it was {rs(d14)}), but orders stayed the same: {per7:.0f} a day, before {per14:.0f}.",
+                               "go back to the smaller offer.", rupees=(d7 - d14) * o7, when="This week",
+                               facts={"per_order": d7, "before": d14, "orders_day": per7},
+                               followup={"type": "dpo", "base": d14, "orders_day": per14, "target": 1.05, "direction": "down", "days": 7}))
+    return out
+
+
+def discount_share(data: Data) -> list[Finding]:
+    """D2: discounts take a large share of sales."""
+    out = []
+    s7, e7 = _week(data)
+    for o, p in data.pairs():
+        sales, given = data.sales_total(o, p, s7, e7), data.total(o, p, "discount_given", s7, e7)
+        orders = data.total(o, p, "delivered_orders", s7, e7)
+        if sales < 5000 or not orders or given / sales < D2_SHARE:
+            continue
+        aov = sales / orders
+        out.append(Finding("D2", o, p, f"{rs(given / sales * 100)} of every ₹100 of sales went on discounts in the last 7 days ({rs(given)} in all).",
+                           f"set the offer's minimum order a little above your average bill of {rs(aov)}.", rupees=given - sales * D2_SHARE, when="This week",
+                           facts={"given": given, "sales": sales, "aov": aov},
+                           followup={"type": "share", "kpi": "discount_given", "base": given / sales, "target": D2_SHARE, "direction": "down", "days": 14}))
+    return out
+
+
+def ads(data: Data) -> list[Finding]:
+    """A1 weak ad return (and where the money would do better), A3 strong ads with room to grow."""
+    out, rois = [], {}
+    s7, e7 = _week(data)
+    s14 = data.day - timedelta(days=13)
+    for o, p in data.pairs():
+        spend, got = data.total(o, p, "ad_spend", s7, e7), data.total(o, p, "ad_sales", s7, e7)
+        if spend >= A1_MIN_SPEND:
+            rois[(o.id, p)] = (got / spend, o)
+    for o, p in data.pairs():
+        spend, got = data.total(o, p, "ad_spend", s7, e7), data.total(o, p, "ad_sales", s7, e7)
+        if spend >= A1_MIN_SPEND and got / spend < A1_ROI:
+            roi = got / spend
+            best = max(((r, bo) for (bid, bp), (r, bo) in rois.items() if bp == p and bid != o.id and r >= 5), default=None, key=lambda x: x[0])
+            action = f"cut the ad budget here and move it to {label(best[1], data)}, where ads bring {rs(best[0] * 100)} for every ₹100." if best else "pause or cut the ad budget here."
+            out.append(Finding("A1", o, p, f"Ads: {rs(spend)} spent in 7 days brought {rs(got)} of sales, {rs(roi * 100)} for every ₹100.", action,
+                               rupees=spend * (1 - roi / A1_ROI), when="This week", facts={"spend": spend, "ad_sales": got},
+                               followup={"type": "roi", "base": roi, "target": A1_ROI, "direction": "up", "days": 7}))
+        spend14, got14 = data.total(o, p, "ad_spend", s14, e7), data.total(o, p, "ad_sales", s14, e7)
+        sales14 = data.sales_total(o, p, s14, e7)
+        if spend14 >= A1_MIN_SPEND and got14 / spend14 >= A3_ROI and sales14 and spend14 / sales14 < A3_MAX_SHARE:
+            out.append(Finding("A3", o, p, f"Ads are working: {rs(spend14)} in 2 weeks brought {rs(got14)} of sales, {rs(got14 / spend14 * 100)} for every ₹100.",
+                               "raise the ad budget by a quarter for 2 weeks and watch the return.", level="good", when="This week",
+                               facts={"spend": spend14, "ad_sales": got14},
+                               followup={"type": "roi", "base": got14 / spend14, "target": 4.0, "direction": "up", "days": 14}))
+    return out
+
+
+def cancellations(data: Data) -> list[Finding]:
+    """O6: cancelled orders cost real money."""
+    out = []
+    s7, e7 = _week(data)
+    for o, p in data.pairs():
+        loss, sales = data.total(o, p, "cancellation_loss", s7, e7), data.sales_total(o, p, s7, e7)
+        if loss >= O6_MIN_LOSS and sales and loss >= sales * O6_SHARE:
+            out.append(Finding("O6", o, p, f"Cancelled orders lost {rs(loss)} in the last 7 days.",
+                               "switch off dishes that run out, and check the kitchen at peak hours.", rupees=loss, when="This week",
+                               facts={"loss": loss, "sales": sales},
+                               followup={"type": "metric", "kpi": "cancellation_loss", "base": loss / 7, "target": 0.5, "direction": "down", "days": 7}))
+    return out
+
+
+def slow_kitchen(data: Data) -> list[Finding]:
+    """O4: food takes much longer to prepare than usual."""
+    out = []
+    s7, e7 = _week(data)
+    s28, e28 = s7 - timedelta(days=28), s7 - timedelta(days=1)
+    for o, p in data.pairs():
+        if data.total(o, p, "delivered_orders", s7, e7) < O4_MIN_ORDERS:
+            continue
+        now, before = data.wavg(o, p, "avg_prep_time", s7, e7), data.wavg(o, p, "avg_prep_time", s28, e28)
+        if now and before and now >= before * O4_SLOWER and now - before >= O4_MIN_SECONDS:
+            out.append(Finding("O4", o, p, f"Food took {now / 60:.0f} minutes to get ready in the last 7 days. Usually {before / 60:.0f}.",
+                               "add a hand at the busiest hour, or pause slow dishes at peak.", level="watch", when="This week",
+                               facts={"seconds": now, "usual": before},
+                               followup={"type": "metric", "kpi": "avg_prep_time", "base": before, "target": 1.1, "direction": "down", "days": 7}))
+    return out
+
+
+def smaller_bills(data: Data) -> list[Finding]:
+    """F6: the average bill fell."""
+    out = []
+    s7, e7 = _week(data)
+    s28, e28 = s7 - timedelta(days=28), s7 - timedelta(days=1)
+    for o, p in data.pairs():
+        o7, o28 = data.total(o, p, "delivered_orders", s7, e7), data.total(o, p, "delivered_orders", s28, e28)
+        if o7 < F6_MIN_ORDERS or o28 < F6_MIN_ORDERS:
+            continue
+        a7, a28 = data.sales_total(o, p, s7, e7) / o7, data.sales_total(o, p, s28, e28) / o28
+        if a28 and a7 <= a28 * F6_DROP:
+            out.append(Finding("F6", o, p, f"The average bill was {rs(a7)} in the last 7 days. Usually {rs(a28)}.",
+                               "add a combo of your two best sellers.", rupees=(a28 - a7) * o7, level="watch", when="This week",
+                               facts={"aov": a7, "usual": a28},
+                               followup={"type": "aov", "base": a28, "target": 0.95, "direction": "up", "days": 14}))
+    return out
+
+
+def rating(data: Data) -> list[Finding]:
+    """R1: the app rating slipped, or fell below 4."""
+    out = []
+    for o, p in data.pairs():
+        s = data.v.get((o.id, p, "listing_rating"), {})
+        recent = [d for d in s if d <= data.day and d > data.day - timedelta(days=7)]
+        old = [d for d in s if data.day - timedelta(days=35) <= d <= data.day - timedelta(days=28)]
+        if not recent or not old:
+            continue
+        now, then = s[max(recent)], s[max(old)]
+        if then - now >= R1_DROP - 1e-9 or (now < 4.0 <= then):
+            out.append(Finding("R1", o, p, f"Your {PLATFORM_NAME[p]} rating fell from {then:.1f} to {now:.1f} stars in 4 weeks.",
+                               "read this week's low-star reviews and fix the most common complaint.", level="act" if now < 4 else "watch",
+                               when="This week", facts={"now": now, "then": then},
+                               followup={"type": "metric", "kpi": "listing_rating", "base": now, "target": 1.0, "direction": "up", "days": 14, "last": True}))
+    return out
+
+
+RULES = [orders_fell, offline, top_seller_out, deeper_discount, discount_share, ads, cancellations, slow_kitchen, smaller_bills, rating]
+
+
+def label(o: BrandOutlet, data: "Data") -> str:
+    """The outlet as the owner calls it: its area, with the brand in front when the client has several brands, and the listing's
+    own name when two of the client's outlets share an area (two kitchens' listings in Sector 59, say)."""
+    place = (o.area or o.outlet_name or "").strip() or o.brand.name
+    if place.lower() in data.shared_areas and o.outlet_name and o.outlet_name.strip().lower() != place.lower():
+        place = f"{o.outlet_name.strip()}, {place}"
+    return f"{o.brand.name}, {place}" if data.multi_brand and o.brand.name.lower() not in place.lower() else place
+
+
+def findings(outlets: list[BrandOutlet], day: date) -> tuple[list[Finding], Data]:
+    data = Data(outlets, day)
+    out = []
+    for rule in RULES:
+        out += rule(data)
+    for f in out:
+        f.key = f.key or f"{f.rule}:{f.outlet.id}:{f.platform}"
+    out.sort(key=lambda f: -f.rank)
+    return out, data

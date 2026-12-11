@@ -1,0 +1,272 @@
+from datetime import date, datetime, timedelta
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from apps.alerts.notify import IST
+from apps.masters.models import Industry, Kpi
+from apps.metrics.models import MetricDaily
+from apps.outlets.models import Brand, BrandOutlet, Client
+from apps.uptime.models import OfflineEpisode
+
+from . import rules, service
+from .models import Advice, Consultation, ConsultSetting
+
+DAY = date(2026, 11, 16)  # a Monday
+
+
+class Base(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.client_row = Client.objects.create(name="C", contact_phone="9999999999", contact_email="owner@example.com")
+        ind = Industry.objects.first()
+        cls.brand = Brand.objects.create(client=cls.client_row, name="Biryani Co", industry=ind)
+        cls.o1 = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Noida 104", area="Sector 104", city="Noida", address="Plot 1, Sector 104")
+        cls.o2 = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Noida 50", area="Sector 50", city="Noida", address="Plot 9, Sector 50")
+        cls.kpi = {k.code: k for k in Kpi.objects.filter(code__in=rules.KPIS)}
+
+    def put(self, outlet, code, day, value, platform="zomato", weight=1):
+        MetricDaily.objects.update_or_create(outlet=outlet, platform_id=platform, kpi=self.kpi[code], metric_date=day,
+                                             defaults={"value": value, "weight": weight})
+
+    def steady(self, outlet, days=45, orders=50, sales=25000, platform="zomato"):
+        """An ordinary run of days before DAY: the baseline."""
+        for i in range(1, days + 1):
+            d = DAY - timedelta(days=i)
+            self.put(outlet, "delivered_orders", d, orders, platform)
+            self.put(outlet, rules.SALES_KPI[platform], d, sales, platform)
+            self.put(outlet, "avg_order_value", d, sales / orders, platform)
+            self.put(outlet, "impressions", d, 5000, platform)
+            self.put(outlet, "menu_views", d, 600, platform)
+            self.put(outlet, "menu_to_order_pct", d, 8.3, platform)
+            self.put(outlet, "discount_given", d, sales * 0.1, platform)
+
+    def today(self, outlet, orders=50, sales=25000, imp=5000, mv=600, conv=8.3, platform="zomato"):
+        self.put(outlet, "delivered_orders", DAY, orders, platform)
+        self.put(outlet, rules.SALES_KPI[platform], DAY, sales, platform)
+        self.put(outlet, "avg_order_value", DAY, sales / max(orders, 1), platform)
+        self.put(outlet, "impressions", DAY, imp, platform)
+        self.put(outlet, "menu_views", DAY, mv, platform)
+        self.put(outlet, "menu_to_order_pct", DAY, conv, platform)
+        self.put(outlet, "discount_given", DAY, sales * 0.1, platform)
+
+
+class RuleTests(Base):
+    def found(self):
+        return rules.findings([self.o1, self.o2], DAY)[0]
+
+    def test_quiet_when_normal(self):
+        self.steady(self.o1)
+        self.today(self.o1)
+        self.assertEqual(self.found(), [])
+
+    def test_orders_fell_names_the_stage_and_counts(self):
+        self.steady(self.o1)
+        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        f = [x for x in self.found() if x.rule == "F1"][0]
+        self.assertIn("36 orders yesterday, usually 50.", f.problem)
+        self.assertIn("Out of 100 people who opened your menu, 6 ordered. Usually 8.", f.problem)
+        self.assertEqual(round(f.rupees), (50 - 36) * 500)
+
+    def test_small_outlets_are_not_flagged_for_noise(self):
+        self.steady(self.o1, orders=6, sales=3000)
+        self.today(self.o1, orders=2, sales=1000)
+        self.assertFalse([x for x in self.found() if x.rule == "F1"])
+
+    def test_discount_share(self):
+        self.steady(self.o1)
+        for i in range(7):
+            self.put(self.o1, "discount_given", DAY - timedelta(days=i), 25000 * 0.3)
+        self.today(self.o1)
+        self.put(self.o1, "discount_given", DAY, 25000 * 0.3)
+        f = [x for x in self.found() if x.rule == "D2"][0]
+        self.assertIn("₹30 of every ₹100", f.problem)
+
+    def test_offline_shared_kitchen_is_one_finding(self):
+        other = Brand.objects.create(client=self.client_row, name="Rolls Co", industry=self.brand.industry)
+        twin = BrandOutlet.objects.create(brand=other, outlet_name="Rolls 104", area="Sector 104", address="Plot 1, Sector 104")
+        for o in (self.o1, twin):
+            self.steady(o)
+            self.today(o)
+            start = datetime(2026, 11, 16, 13, 0, tzinfo=IST)
+            OfflineEpisode.objects.create(outlet=o, platform_id="zomato", is_active=False, log_date=DAY, first_detected_at=start,
+                                          last_detected_at=start + timedelta(minutes=100), restored_at=start + timedelta(minutes=100), downtime_minutes=100)
+        found = rules.findings([self.o1, self.o2, twin], DAY)[0]
+        off = [x for x in found if x.rule in ("O1", "O7")]
+        self.assertEqual(len(off), 1)
+        self.assertEqual(off[0].rule, "O7")
+        self.assertIn("1 hour 40 minutes", off[0].problem)
+        self.assertIn("Biryani Co, Rolls Co", off[0].problem)
+
+    def test_labels(self):
+        data = rules.Data([self.o1, self.o2], DAY)
+        self.assertEqual(rules.label(self.o1, data), "Sector 104")
+        other = Brand.objects.create(client=self.client_row, name="Rolls Co", industry=self.brand.industry)
+        twin = BrandOutlet.objects.create(brand=other, outlet_name="Rolls 104", area="Sector 104")
+        data = rules.Data([self.o1, twin], DAY)
+        self.assertEqual(rules.label(twin, data), "Rolls Co, Rolls 104, Sector 104")
+
+    def test_money_format(self):
+        self.assertEqual(rules.rs(640), "₹640")
+        self.assertEqual(rules.rs(6412), "₹6,400")
+        self.assertEqual(rules.rs(184000), "₹1.84 L")
+        self.assertEqual(rules.minutes(100), "1 hour 40 minutes")
+
+
+class BuildTests(Base):
+    def test_no_figures_builds_nothing(self):
+        self.steady(self.o1)
+        self.assertIsNone(service.build(self.client_row, DAY))
+        self.assertFalse(Consultation.objects.exists())
+
+    def test_builds_message_and_advice_then_does_not_repeat(self):
+        self.steady(self.o1)
+        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        c = service.build(self.client_row, DAY)
+        self.assertEqual(c.status, "preview")
+        c.status = "sent"
+        c.save()
+        self.assertIn("Yesterday (Mon 16 Nov): sales ₹18,000. A usual Monday: ₹25,000.", c.text)
+        self.assertIn("1. Sector 104 (Zomato): 36 orders yesterday", c.text)
+        self.assertEqual(c.whatsapp_params[0], c.header)
+        self.assertEqual(len(c.whatsapp_params), 4)
+        self.assertEqual(c.advice.count(), 1)
+        # the next day, the same drop is not told again unless it is worse
+        nxt = DAY + timedelta(days=1)
+        for code, v in (("delivered_orders", 36), ("gross_revenue", 18000), ("avg_order_value", 500), ("impressions", 5000), ("menu_views", 600), ("menu_to_order_pct", 6.0)):
+            self.put(self.o1, code, nxt, v)
+            self.put(self.o1, code, nxt - timedelta(days=7), {"delivered_orders": 50, "gross_revenue": 25000, "menu_to_order_pct": 8.3}.get(code, v))
+        c2 = service.build(self.client_row, nxt)
+        f1 = [f for f in c2.findings if f["rule"] == "F1"]
+        self.assertTrue(f1 and f1[0]["repeat"])
+        self.assertNotIn("36 orders yesterday", c2.text)
+
+    def test_one_line_per_kind_of_problem(self):
+        for o in (self.o1, self.o2):
+            self.steady(o)
+            self.today(o, orders=30, sales=15000)
+        c = service.build(self.client_row, DAY)
+        self.assertEqual(c.text.count("orders yesterday"), 1)
+        self.assertIn("The same at 1 more outlet: see your email.", c.text)
+        self.assertEqual(c.email_text.count("orders yesterday"), 2)
+
+    def test_sent_consultation_is_not_rebuilt(self):
+        self.steady(self.o1)
+        self.today(self.o1)
+        c = service.build(self.client_row, DAY)
+        c.status = "sent"
+        c.save()
+        self.assertIsNone(service.build(self.client_row, DAY))
+
+    @patch.object(service, "_whatsapp", return_value=None)
+    def test_send_uses_template_and_email(self, wa):
+        self.steady(self.o1)
+        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        c = service.build(self.client_row, DAY)
+        self.assertIsNone(service.send(c))
+        wa.assert_called_once()
+        self.assertEqual(wa.call_args[0][0], "9999999999")
+        self.assertEqual(wa.call_args[0][2], c.whatsapp_params)
+        c.refresh_from_db()
+        self.assertEqual(c.status, "sent")
+        from django.core import mail
+        self.assertEqual(mail.outbox[0].to, ["owner@example.com"])
+
+    @patch.object(service, "_whatsapp", return_value=None)
+    def test_run_sends_on_its_own_once(self, wa):
+        ConsultSetting.objects.create(client=self.client_row, is_active=True)
+        self.steady(self.o1)
+        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        now = datetime(2026, 11, 17, 12, 0, tzinfo=IST)
+        with patch.object(service, "missing_data", return_value=""):
+            self.assertIn("C: sent", service.run(now=now))
+            self.assertEqual(service.run(now=now), [])
+        wa.assert_called_once()
+        self.assertEqual(Consultation.objects.get().status, "sent")
+
+    def test_run_waits_for_figures_then_sends_what_it_has(self):
+        ConsultSetting.objects.create(client=self.client_row, is_active=True)
+        self.steady(self.o1)
+        self.today(self.o1)
+        with patch.object(service, "missing_data", return_value="Swiggy 1 of 1 outlets"), patch.object(service, "_whatsapp", return_value=None) as wa:
+            self.assertIn("C: waiting (Swiggy 1 of 1 outlets)", service.run(now=datetime(2026, 11, 17, 9, 0, tzinfo=IST)))
+            wa.assert_not_called()
+            self.assertIn("C: sent", service.run(now=datetime(2026, 11, 17, 11, 30, tzinfo=IST)))
+        self.assertIn("Some figures were not in yet: Swiggy 1 of 1 outlets.", Consultation.objects.get().text)
+
+    def test_failed_send_is_retried_then_given_up(self):
+        ConsultSetting.objects.create(client=self.client_row, is_active=True, email="")
+        self.client_row.contact_email = ""
+        self.client_row.save()
+        self.steady(self.o1)
+        self.today(self.o1)
+        now = datetime(2026, 11, 17, 12, 0, tzinfo=IST)
+        with patch.object(service, "missing_data", return_value=""), patch.object(service, "_whatsapp", return_value="HTTP 400") as wa:
+            for _ in range(5):
+                service.run(now=now)
+        self.assertEqual(wa.call_count, service.MAX_TRIES)
+        c = Consultation.objects.get()
+        self.assertEqual((c.status, c.tries), ("failed", service.MAX_TRIES))
+
+
+class FollowupTests(Base):
+    def test_orders_recovered(self):
+        self.steady(self.o1)
+        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        c = service.build(self.client_row, DAY)
+        c.status = "sent"
+        c.save()
+        a = c.advice.get()
+        self.put(self.o1, "delivered_orders", DAY + timedelta(days=7), 48)
+        self.assertEqual(service.followups(a.due + timedelta(days=1)), 1)
+        a.refresh_from_db()
+        self.assertEqual(a.result, "worked")
+        self.assertIn("Then 50 orders, the same day a week later 48 orders.", a.result_text)
+
+    def test_offline_again(self):
+        self.steady(self.o1)
+        self.today(self.o1)
+        start = datetime(2026, 11, 16, 13, 0, tzinfo=IST)
+        OfflineEpisode.objects.create(outlet=self.o1, platform_id="zomato", is_active=False, log_date=DAY, first_detected_at=start,
+                                      last_detected_at=start, restored_at=start + timedelta(minutes=60), downtime_minutes=60)
+        c = service.build(self.client_row, DAY)
+        c.status = "sent"
+        c.save()
+        a = c.advice.get(rule="O1")
+        OfflineEpisode.objects.create(outlet=self.o1, platform_id="zomato", is_active=False, log_date=DAY + timedelta(days=2),
+                                      first_detected_at=start + timedelta(days=2), last_detected_at=start + timedelta(days=2), downtime_minutes=45)
+        service.followups(a.due + timedelta(days=1))
+        a.refresh_from_db()
+        self.assertEqual(a.result, "not_yet")
+
+
+class ApiTests(Base):
+    def setUp(self):
+        self.api = APIClient()
+        self.staff = get_user_model().objects.create_user("staff", password="x", is_staff=True)
+        self.owner = get_user_model().objects.create_user("owner", password="x")
+
+    def test_staff_only(self):
+        self.api.force_authenticate(self.owner)
+        self.assertEqual(self.api.get("/api/staff/consultations").status_code, 403)
+        self.assertEqual(self.api.get("/api/staff/consultations/settings").status_code, 403)
+
+    @patch.object(service, "_whatsapp", return_value=None)
+    def test_preview_sends_nothing_then_the_run_sends_it(self, wa):
+        self.api.force_authenticate(self.staff)
+        r = self.api.put("/api/staff/consultations/settings", {"client": self.client_row.id, "is_active": True, "whatsapp": "9888888888"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.steady(self.o1)
+        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        r = self.api.post("/api/staff/consultations/build", {"day": DAY.isoformat()}, format="json")
+        self.assertIn("C: ", r.data["said"][0])
+        c = self.api.get("/api/staff/consultations", {"day": DAY.isoformat()}).data["consultations"][0]
+        self.assertEqual(c["status"], "preview")
+        wa.assert_not_called()
+        with patch.object(service, "missing_data", return_value=""):
+            service.run(now=datetime(2026, 11, 17, 12, 0, tzinfo=IST))
+        self.assertEqual(wa.call_args[0][0], "9888888888")
+        self.assertEqual(Consultation.objects.get().status, "sent")
+        self.assertEqual(Advice.objects.count(), 1)
