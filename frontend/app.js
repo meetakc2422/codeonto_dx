@@ -1116,13 +1116,13 @@ function snapSections(d) {
       ${O.down.length ? `<div class="snap-olist"><h4>Biggest drops</h4>${O.down.map((o) => line(o, false)).join("")}</div>` : ""}
       ${O.up.length ? `<div class="snap-olist"><h4>Biggest gains</h4>${O.up.map((o) => line(o, true)).join("")}</div>` : ""}`]);
   }
-  const r = d.reviews;
-  out.push(["Reviews", `<small class="snap-kicker">CUSTOMER REVIEWS</small><h3>${r.negative ? "Some customers weren't happy" : r.positive ? "Customers loved you yesterday" : "A quiet day for reviews"}</h3>
+  const r = d.reviews;  // null: Reviews is not one of this client's pages
+  if (r) out.push(["Reviews", `<small class="snap-kicker">CUSTOMER REVIEWS</small><h3>${r.negative ? "Some customers weren't happy" : r.positive ? "Customers loved you yesterday" : "A quiet day for reviews"}</h3>
     <div class="snap-two"><div class="good"><b>${inr.format(r.positive)}</b><span>Positive reviews</span></div><div class="bad"><b>${inr.format(r.negative)}</b><span>Negative reviews</span></div></div>
     <p class="snap-text">${r.pending ? `<b>${inr.format(r.pending)}</b> review${r.pending === 1 ? " is" : "s are"} still waiting for a reply.` : "Every review has been answered."}</p>`]);
   const L = d.leakage;
   if (L.total > 0) {
-    const R = 100, len = Math.PI * R, parts = [["Discounts", L.discounts, "#d9480f"], ["Cancelled orders", L.cancelled, "#cf4f4f"], ["Ad spend", L.ads, "#8e98ab"]];
+    const R = 100, len = Math.PI * R, parts = [["Discounts", L.discounts, "#4f74d6"], ["Cancelled orders", L.cancelled, "#cf4f4f"], ["Ad spend", L.ads, "#8e98ab"]].filter((p) => p[1] != null);
     let off = 0;
     const arcs = parts.filter((p) => p[1] > 0).map(([, v, c]) => { const l = (v / L.total) * len; const el = `<path d="M20 120 A100 100 0 0 1 220 120" pathLength="${len}" stroke="${c}" stroke-dasharray="${l} ${len}" stroke-dashoffset="${-off}"/>`; off += l; return el; }).join("");
     out.push(["Leakage", `<small class="snap-kicker">REVENUE LEAKAGE</small><h3>Silent revenue killers</h3>

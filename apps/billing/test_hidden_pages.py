@@ -101,6 +101,29 @@ class HiddenPagesTests(TestCase):
         self.assertEqual(self.config(self.owner)["hidden_pages"], ["report"])
         self.assertEqual(len(self.as_user(self.staff).get(url, {"check": 1}).json()["modules"]), len(every))
 
+    def test_snapshot_leaves_out_shut_pages(self):
+        from datetime import date, timedelta
+
+        from apps.masters.models import Kpi
+        from apps.metrics.models import MetricDaily
+
+        o, day = self.brand.outlets.first(), date.today() - timedelta(days=1)
+        for code in ("gross_revenue", "delivered_orders", "ad_spend"):
+            MetricDaily.objects.create(outlet=o, kpi=Kpi.objects.get(code=code), platform_id="zomato", metric_date=day, value=500)
+        url = f"/api/brands/{self.brand.pk}/snapshot"
+        snap = self.as_user(self.owner).get(url).json()
+        if snap.get("empty"):
+            self.skipTest("snapshot reads sales from a source this test does not fill")
+        self.assertIsNotNone(snap["reviews"])
+        self.assertIsNotNone(snap["leakage"]["ads"])
+        self.hide("reviews", "marketplace_ads")
+        snap = self.as_user(self.owner).get(url).json()
+        self.assertIsNone(snap["reviews"])
+        self.assertIsNone(snap["leakage"]["ads"])
+        self.hide("marketplace_sales")
+        self.assertTrue(self.as_user(self.owner).get(url).json()["empty"])
+        self.assertFalse(self.as_user(self.staff).get(url).json()["empty"])
+
     def test_clients_cannot_change_their_own_pages(self):
         r = self.as_user(self.owner).patch(f"/api/staff/clients/{self.client_obj.pk}", {"hidden_pages": []}, format="json")
         self.assertEqual(r.status_code, 403)

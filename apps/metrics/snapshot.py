@@ -58,6 +58,12 @@ def _pct(cur, prev):
 def brand_snapshot(request, brand_id):
     brand = get_brand(request.user, brand_id)
     qp = request.query_params
+    # a client sees only what its pages allow: no Sales Performance, no snapshot (every card but reviews is sales)
+    from apps.billing.access import unlocked
+
+    can = (lambda code: True) if is_staff(request.user) else (lambda code: unlocked(brand.client, code))
+    if not can("marketplace_sales"):
+        return Response({"empty": True})
     # the whole client: every active outlet of every active brand mapped to it (limited to what this login may see)
     # a client login: its own client. A Codeonto admin login has no single client, so it is every client's outlets together
     scope = BrandOutlet.objects.filter(brand__is_active=True, brand__client__is_active=True, is_active=True).select_related("brand")
@@ -154,14 +160,16 @@ def brand_snapshot(request, brand_id):
     if platform:
         pending = pending.filter(platform_id=platform)
 
-    leak = {"discounts": _kpi_sum(outlets, ["discount_given"], day, platform), "cancelled": _kpi_sum(outlets, ["cancellation_loss"], day, platform),
-            "ads": _kpi_sum(outlets, ["ad_spend"], day, platform)}
+    # each leak comes from a page: one the client can't open is left out (None)
+    leak = {"discounts": _kpi_sum(outlets, ["discount_given"], day, platform) if can("marketplace_discounts") else None,
+            "cancelled": _kpi_sum(outlets, ["cancellation_loss"], day, platform) if can("marketplace_ops") else None,
+            "ads": _kpi_sum(outlets, ["ad_spend"], day, platform) if can("marketplace_ads") else None}
     return Response({
         "empty": False, "client": "All clients" if is_staff(request.user) else brand.client.name, "brands": brand_names, "outlet_count": len(outlets), "date": day.isoformat(), "weekday": day.strftime("%A"),
         "ignored": ignored if is_staff(request.user) else [],  # for us to check; a client can do nothing with it
         "sales": {"value": round(cur, 2), "last_week": round(prev, 2), "change": _pct(cur, prev), "usual": round(sum(usual) / len(usual), 2) if usual else None, "bars": bars},
         "orders": {"value": int(_kpi_sum(outlets, ["delivered_orders"], day, platform))},
         "platforms": by_platform, "outlets": outlet_card,
-        "reviews": {**rv, "pending": pending.count()},
-        "leakage": {**{k: round(v, 2) for k, v in leak.items()}, "total": round(sum(leak.values()), 2)},
+        "reviews": {**rv, "pending": pending.count()} if can("reviews") else None,
+        "leakage": {**{k: (round(v, 2) if v is not None else None) for k, v in leak.items()}, "total": round(sum(v for v in leak.values() if v), 2)},
     })
