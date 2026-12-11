@@ -38,6 +38,10 @@ WORKERS = cfg.integer("PAYOUT_WORKERS", 3)
 PACE_SEC = cfg.numbers("PAYOUT_PACE_SEC", "0.8,1.8")
 REPORT_POLLS = cfg.integer("PAYOUT_REPORT_POLLS", 15)
 REPORT_POLL_SEC = cfg.integer("PAYOUT_REPORT_POLL_SEC", 3)
+# Zomato's "too many requests" (429): the whole run waits this long and carries on, up to this many times in one run; only then
+# does it stop and leave the rest to the next run. Stopping at the first 429 left most stores (and new outlets' months) for hours.
+RATE_PAUSE_MIN = cfg.numbers("PAYOUT_RATE_LIMIT_PAUSE_MIN", "5")[0]
+RATE_PAUSES = cfg.integer("PAYOUT_RATE_LIMIT_PAUSES", 3)
 
 PAYOUT_TOLERANCE = Decimal("1.00")  # the platform rounds each line, so a rupee over a whole cycle is rounding, not a problem
 ORDER_TOLERANCE = Decimal("0.05")
@@ -562,7 +566,35 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
 
     again = []  # stores that failed on something unexpected: one more go at the end
 
+    pause = {"until": 0.0, "count": 0}  # a 429 makes every worker wait until `until`
+    paused = []  # stores a 429 interrupted: they go round again after the pause
+
+    def wait_out_pause():
+        while not stop.is_set():
+            left = pause["until"] - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(left, 5))
+
+    def rate_limited(s, e) -> None:
+        with lock:
+            paused.append(s)
+            if time.monotonic() < pause["until"]:
+                return  # another worker has started a pause already
+            if pause["count"] >= RATE_PAUSES:
+                if not stop.is_set():
+                    stop.set()
+                    log.error("zomato payouts: %s after %s pauses; stopping this run, the next one continues", e, pause["count"])
+                    alerts.incident("Zomato rate limit (429)", f"{e}, still after {pause['count']} pauses of {RATE_PAUSE_MIN:g} minutes",
+                                    "Payouts stopped for now and continue on the next run. If it keeps happening, lower PAYOUT_WORKERS.")
+                    tally["failed"] += 1
+                return
+            pause["count"] += 1
+            pause["until"] = time.monotonic() + RATE_PAUSE_MIN * 60
+            log.warning("zomato payouts: %s; pausing %g minutes and carrying on (pause %s of %s)", e, RATE_PAUSE_MIN, pause["count"], RATE_PAUSES)
+
     def work(s, last=False):
+        wait_out_pause()
         if stop.is_set():
             return
         acc_id = s["account_id"] if s["account_id"] in by_id else default
@@ -630,10 +662,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                 alerts.incident(f"Zomato session expired: {label}", str(e), "Run `python run.py zomato session` for this login, then run payouts again.")
                 tally["failed"] += 1
         except RateLimited as e:
-            stop.set()
-            log.error("zomato payouts: %s; stopping this run, the next one continues", e)
-            alerts.incident("Zomato rate limit (429)", str(e), "Payouts stopped for now and continue on the next run. If it keeps happening, lower PAYOUT_WORKERS.")
-            tally["failed"] += 1
+            rate_limited(s, e)
         except ReportFormatChanged as e:
             stop.set()
             log.error("zomato payouts: the report format changed (%s); nothing more is saved until the parser is updated", e)
@@ -649,8 +678,11 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             tally["failed"] += 1
 
     log.info("zomato payouts: checking %s stores, %s to %s", len(stores), start, end)
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        list(pool.map(work, stores))
+    todo = stores
+    while todo:
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            list(pool.map(work, todo))
+        todo, paused[:] = ([] if stop.is_set() else list(paused)), []  # what a 429 interrupted goes round again, after the pause
     if again and not stop.is_set():  # finished cycles are skipped, so this only redoes what was missed
         log.info("zomato payouts: %s stores failed; trying them again one at a time in %ss", len(again), retry.ROUND_WAIT)
         time.sleep(retry.ROUND_WAIT)
