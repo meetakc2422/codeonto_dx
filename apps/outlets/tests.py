@@ -48,6 +48,7 @@ class Base(TestCase):
         cls.manager = cls.login("manager", cls.acme, "manager", [cls.mine])
         cls.viewer = cls.login("viewer", cls.acme, "viewer")
         cls.other_owner = cls.login("other_owner", cls.other, "admin")
+        cls.staff = User.objects.create_user("staff", password=PASSWORD, is_staff=True)  # Brands & Outlets is set up by SocialSpork staff
         cls.today = date.today()
         for value, o in enumerate((cls.mine, cls.sibling, cls.far, cls.foreign), start=1):
             cls.seed(o, value)
@@ -170,8 +171,16 @@ class OtherRolesTests(Base):
         self.assertEqual(kpi["value"], 3.0)
         self.assertEqual(c.get(f"/api/brands/{self.brand_z.pk}/reviews").status_code, 404)
 
-    def test_owner_can_create_brands(self):
-        res = self.as_user(self.owner).post("/api/brands", {"name": "New", "industry_code": self.industry.code}, format="json")
+    def test_only_staff_create_and_change_brands_and_outlets(self):
+        body = {"name": "New", "industry_code": self.industry.code}
+        self.assertEqual(self.as_user(self.owner).post("/api/brands", body, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.owner).patch(f"/api/brands/{self.brand_a.pk}", {"name": "Renamed"}, format="json").status_code, 403)
+        url = f"/api/brands/{self.brand_a.pk}/outlets"
+        self.assertEqual(self.as_user(self.owner).put(url, {"outlets": [{"id": self.sibling.pk, "outlet_name": "Sibling"}]}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.owner).post(f"{url}/import", {"csv": "zomato_res_id\n1\n"}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.owner).get(f"{url}/link-suggestions").status_code, 403)
+        self.assertEqual(self.as_user(self.owner).get(url).status_code, 200)  # reading them still works for the client
+        res = self.as_user(self.staff).post("/api/brands", {**body, "client_id": self.acme.pk}, format="json")
         self.assertEqual(res.status_code, 201)
 
     def test_viewer_reads_whole_client_but_changes_nothing(self):
@@ -527,31 +536,31 @@ class OwnershipTests(Base):
         return [BrandOutlet.objects.get(pk=o.pk).ownership for o in (self.mine, self.sibling, self.far, self.foreign)]
 
     def test_bulk_marks_by_res_id_across_the_clients_brands_only(self):
-        res = self.upload(self.owner, "reference_name,zomato_res_id,ownership\nx,111,COCO\ny,222,Franchise owned\n").json()
+        res = self.upload(self.staff, "reference_name,zomato_res_id,ownership\nx,111,COCO\ny,222,Franchise owned\n").json()
         self.assertTrue(res["committed"], res)
         self.assertEqual(self.marks(), ["coco", "", "foco", ""])
         self.assertEqual(BrandOutlet.objects.get(pk=self.mine.pk).zomato_id, "111")
-        self.upload(self.owner, "zomato_res_id,ownership\n111,\n222,not set\n")  # blank keeps, "not set" clears
+        self.upload(self.staff, "zomato_res_id,ownership\n111,\n222,not set\n")  # blank keeps, "not set" clears
         self.assertEqual(self.marks(), ["coco", "", "", ""])
 
     def test_a_bad_row_saves_nothing(self):
         for bad in ("999,coco", "111,rented"):
-            res = self.upload(self.owner, f"zomato_res_id,ownership\n222,foco\n{bad}\n").json()
+            res = self.upload(self.staff, f"zomato_res_id,ownership\n222,foco\n{bad}\n").json()
             self.assertFalse(res["committed"])
             self.assertEqual(res["summary"]["errors"], 1)
         self.assertEqual(self.marks(), ["", "", "", ""])
 
     def test_full_upload_and_save_keep_the_mark_when_not_given(self):
-        self.upload(self.owner, "store_name,ownership\nSibling,foco\n")
-        self.upload(self.owner, "store_name,city\nSibling,Delhi\n")
+        self.upload(self.staff, "store_name,ownership\nSibling,foco\n")
+        self.upload(self.staff, "store_name,city\nSibling,Delhi\n")
         url = f"/api/brands/{self.brand_a.pk}/outlets"
-        self.as_user(self.owner).put(url, {"outlets": [{"id": self.sibling.pk, "outlet_name": "Sibling"}]}, format="json")
+        self.as_user(self.staff).put(url, {"outlets": [{"id": self.sibling.pk, "outlet_name": "Sibling"}]}, format="json")
         self.assertEqual(self.marks()[1], "foco")
-        bad = self.as_user(self.owner).put(url, {"outlets": [{"id": self.sibling.pk, "outlet_name": "Sibling", "ownership": "x"}]}, format="json")
+        bad = self.as_user(self.staff).put(url, {"outlets": [{"id": self.sibling.pk, "outlet_name": "Sibling", "ownership": "x"}]}, format="json")
         self.assertEqual(bad.status_code, 400)
 
-    def test_only_owners_may_change_it(self):
-        for user in (self.manager, self.viewer):
+    def test_only_staff_may_change_it(self):
+        for user in (self.owner, self.manager, self.viewer):
             self.assertEqual(self.upload(user, "zomato_res_id,ownership\n111,coco\n").status_code, 403)
 
 
@@ -576,7 +585,7 @@ class LinkByResIdTests(Base):
                               reviewed_at=timezone.now())
 
     def upload(self, csv, commit=True):
-        return self.as_user(self.owner).post(f"/api/brands/{self.brand_a.pk}/outlets/import", {"csv": csv, "commit": commit}, format="json").json()
+        return self.as_user(self.staff).post(f"/api/brands/{self.brand_a.pk}/outlets/import", {"csv": csv, "commit": commit}, format="json").json()
 
     def test_adds_moves_and_skips(self):
         csv = "z_rid,s_rid,sr_no,city\n111,S2,1,Delhi\n222,S1,2,Delhi\n333,S9,3,Delhi\n"

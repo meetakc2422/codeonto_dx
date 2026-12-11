@@ -63,6 +63,12 @@ def brands_for(user):
     return qs if limit is None else qs.filter(outlets__in=limit).distinct()
 
 
+def require_staff(user) -> None:
+    """Brands and their outlet mapping (the Brands & Outlets page): SocialSpork staff only."""
+    if not is_staff(user):
+        raise PermissionDenied("Brands and outlets are set up by the SocialSpork team. Ask them to make this change.")
+
+
 def require_manage(user) -> None:
     """Brands, outlet mapping, platform connections and the team: staff and client admins only."""
     if is_staff(user):

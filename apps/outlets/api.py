@@ -52,7 +52,7 @@ def clients(request):
 @api_view(["GET", "POST"])
 def brands(request):
     if request.method == "POST":
-        access.require_manage(request.user)
+        access.require_staff(request.user)
         name = (request.data.get("name") or "").strip()
         m = access.membership(request.user)
         client_id = request.data.get("client_id") if access.is_staff(request.user) else (m.client_id if m else None)
@@ -71,6 +71,7 @@ def brands(request):
 def brand_detail(request, brand_id):
     b = access.get_brand(request.user, brand_id, manage=request.method == "PATCH")
     if request.method == "PATCH":
+        access.require_staff(request.user)
         if "name" in request.data:
             name = (request.data["name"] or "").strip()
             if not name:
@@ -118,6 +119,7 @@ def brand_config(request, brand_id):
 def brand_outlets(request, brand_id):
     b = access.get_brand(request.user, brand_id, manage=request.method == "PUT")
     if request.method == "PUT":
+        access.require_staff(request.user)
         try:
             result = save_brand_outlets(b, request.data.get("outlets", []), request.data.get("delete_ids", []),
                                         bool(request.data.get("move_conflicts")),
@@ -186,6 +188,7 @@ def import_outlets(request, brand_id):
     """Bulk CSV: {"csv": "<file text>", "commit": false} -> per-row preview; commit=true saves if no errors."""
     from .bulk import import_csv
 
+    access.require_staff(request.user)
     b = access.get_brand(request.user, brand_id, manage=True)
     text = request.data.get("csv") or ""
     if not text.strip():
@@ -198,6 +201,7 @@ def link_suggestions(request, brand_id):
     """Zomato-only and Swiggy-only rows of a brand that are probably the same kitchen, for someone to confirm."""
     from .linking import suggest
 
+    access.require_staff(request.user)
     b = access.get_brand(request.user, brand_id, manage=True)
     rows = list(access.in_scope(b.outlets.filter(is_active=True), request.user, "id")
                 .values("id", "outlet_name", "area", "city", "zomato_id", "swiggy_id"))
