@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from apps.complaints.models import Complaint
 from apps.masters.models import Kpi
 from apps.outlets.access import get_brand, in_scope
-from apps.payouts.models import PayoutOrder
+from apps.payouts.models import PayoutMonth, PayoutOrder
 
 from .models import MetricDaily, ReportRow
 
@@ -152,11 +152,41 @@ def _avg_days(by_day: dict) -> tuple:
     return (sum(wd) / len(wd) if wd else None, sum(we) / len(we) if we else None)
 
 
+def _whole_month(start: date, end: date) -> bool:
+    """The dates are one calendar month: all of it, or the current month from the 1st to yesterday or today (as on the Payouts page)."""
+    month_end = date(start.year, start.month, calendar.monthrange(start.year, start.month)[1])
+    today = date.today()
+    return start.day == 1 and (end == month_end or (today <= month_end and today - timedelta(days=1) <= end <= month_end))
+
+
+def zomato_month_gap(outlets: dict, start: date, end: date) -> dict[int, float]:
+    """For a whole-month range: outlet -> Zomato's own monthly net payout minus what its order lines in the month add up to.
+    Zomato's monthly statement also takes ads, Hyperpure and other lines not tied to one order, so the order lines alone come out
+    higher than what Zomato pays for the month. Adding this gap to the payout (and taking it as a deduction) makes the report show
+    Zomato's own figure, while net value - deductions = payout still holds. Outlets without a saved monthly statement keep their
+    order-line total. Empty when the range is not a whole month."""
+    if not outlets or not _whole_month(start, end):
+        return {}
+    months = {m.outlet_id: float(m.net_payout) for m in PayoutMonth.objects.filter(outlet_id__in=list(outlets), month=start)
+              if outlets[m.outlet_id].zomato_id and m.res_id == str(outlets[m.outlet_id].zomato_id)}
+    if not months:
+        return {}
+    orders = {r["cycle__outlet_id"]: float(r["pay"] or 0) for r in PayoutOrder.objects.filter(
+        cycle__outlet_id__in=list(months), cycle__platform_id="zomato", order_date__date__range=(start, end)).values("cycle__outlet_id").annotate(pay=Sum("payout"))}
+    return {oid: round(m - orders.get(oid, 0.0), 2) for oid, m in months.items()}
+
+
+def _with_gap(row: dict, gap: float) -> dict:
+    """An outlet's (or a platform's) payout row with Zomato's monthly gap applied: payout moves to Zomato's figure, deductions take the difference."""
+    return {**row, "payout": (row.get("payout") or 0) + gap, "deductions": (row.get("deductions") or 0) - gap}
+
+
 def _compact(outlets, names, f, base, start, end, p_start, p_end) -> dict:
     """What the short report and the platform and outlet pages need, platform by platform: the headline figures, funnel, ads, complaints, payouts and the
     weekday/weekend averages; plus the same key figures for every outlet on every platform (the scorecards) and payouts outlet by outlet."""
     mapped = [p for p in ("zomato", "swiggy") if (not f["platform"] or f["platform"] == p) and any(getattr(o, f"{p}_id") for o in outlets.values())]
     out, card = [], defaultdict(dict)
+    gaps = zomato_month_gap(outlets, start, end) if "zomato" in mapped else {}
     for pl in mapped:
         pb = {**base, "platform": pl}
         t = {r["code"]: r["value"] for r in _aggregate(False, False, start=start, end=end, **pb)}
@@ -166,6 +196,10 @@ def _compact(outlets, names, f, base, start, end, p_start, p_end) -> dict:
         po = PayoutOrder.objects.filter(cycle__outlet_id__in=list(outlets), cycle__platform_id=pl, order_date__date__range=(start, end)).aggregate(
             n=Count("id"), net=Sum("net_order_value"), gst=Sum("gst_collected"), fees=Sum("fees_total"), ded=Sum("net_deductions"), pay=Sum("payout"))
         net, pay = (float(po["net"]) if po["net"] is not None else None), (float(po["pay"]) if po["pay"] is not None else None)
+        z_gap = sum(gaps.values()) if pl == "zomato" else 0.0  # a whole month: Zomato's own monthly payout
+        if z_gap:
+            pay = (pay or 0.0) + z_gap
+            po["ded"] = float(po["ded"] or 0) - z_gap
         ads_daily = {r["metric_date"]: r["value"] for r in _aggregate(True, False, start=start, end=end, **pb) if r["code"] == "ad_spend" and r["value"] is not None}
         cq = Complaint.objects.filter(outlet_id__in=list(outlets), platform_id=pl, raised_at__date__range=(start, end))
         cby = {r["issue_type"] or "other": r["n"] for r in cq.values("issue_type").annotate(n=Count("id"))}
@@ -197,7 +231,12 @@ def _compact(outlets, names, f, base, start, end, p_start, p_end) -> dict:
     for r_ in PayoutOrder.objects.filter(cycle__outlet_id__in=list(outlets), order_date__date__range=(start, end), **({"cycle__platform_id": f["platform"]} if f["platform"] else {})
                                          ).values("cycle__outlet_id", "cycle__platform_id").annotate(net=Sum("net_order_value"), pay=Sum("payout")):
         rows[r_["cycle__outlet_id"]][r_["cycle__platform_id"]] = (float(r_["net"] or 0), float(r_["pay"] or 0))
-        card[r_["cycle__outlet_id"]].setdefault(r_["cycle__platform_id"], {})["payout"] = float(r_["pay"] or 0)
+    for oid, gap in gaps.items():  # a whole month: Zomato's own monthly payout per outlet
+        net_, pay_ = rows[oid].get("zomato", (0.0, 0.0))
+        rows[oid]["zomato"] = (net_, pay_ + gap)
+    for oid, by in rows.items():
+        for pl_, (_, pay_) in by.items():
+            card[oid].setdefault(pl_, {})["payout"] = pay_
     by_outlet = [{"name": names[oid], **{pl: rows[oid].get(pl) for pl in mapped}, "payout": sum(v[1] for v in rows[oid].values())} for oid in sorted(outlets, key=lambda i: names[i]) if rows.get(oid)]
     scorecards = [{"name": names[oid], "by": card[oid]} for oid in sorted(outlets, key=lambda i: -(sum((v.get("sales") or 0) for v in card.get(i, {}).values()))) if card.get(oid)]
     return {"platforms": out, "outlets": by_outlet, "scorecards": scorecards}
@@ -394,15 +433,19 @@ def build(request, brand_id: int) -> dict:
         pq = pq.filter(cycle__platform_id=f["platform"])
     agg = {r["cycle__outlet_id"]: r for r in pq.values("cycle__outlet_id").annotate(
         n=Count("id"), net=Sum("net_order_value"), gst=Sum("gst_collected"), fees=Sum("fees_total"), ded=Sum("net_deductions"), pay=Sum("payout"))}
+    # a whole month: Zomato's own monthly payout replaces the order lines' total (the gap is ads and other lines not tied to an order)
+    gaps = zomato_month_gap(outlets, start, end) if "payouts" in wanted and f["platform"] in (None, "", "zomato") else {}
     p_rows = []
     for oid in sorted(outlets, key=lambda i: names[i]):
         a = agg.get(oid)
-        if a:
-            p_rows.append({"outlet_id": oid, "name": names[oid], "orders": a["n"], "net_order_value": float(a["net"] or 0), "gst": float(a["gst"] or 0),
-                           "fees": float(a["fees"] or 0), "deductions": float(a["ded"] or 0), "payout": float(a["pay"] or 0)})
+        if a or oid in gaps:
+            a = a or {}
+            row = {"outlet_id": oid, "name": names[oid], "orders": a.get("n") or 0, "net_order_value": float(a.get("net") or 0), "gst": float(a.get("gst") or 0),
+                   "fees": float(a.get("fees") or 0), "deductions": float(a.get("ded") or 0), "payout": float(a.get("pay") or 0)}
+            p_rows.append(_with_gap(row, gaps[oid]) if oid in gaps else row)
     if p_rows:
         keys = ["orders", "net_order_value", "gst", "fees", "deductions", "payout"]
-        sections.append({"key": "payouts", "title": "Payouts from order statements", "kind": "payouts",
+        sections.append({"key": "payouts", "title": "Payouts (Zomato: its monthly statement)" if gaps else "Payouts from order statements", "kind": "payouts",
                          "columns": [{"code": "orders", "name": "Orders", "unit": "count"}, {"code": "net_order_value", "name": "Net order value", "unit": "currency"},
                                      {"code": "gst", "name": "GST collected", "unit": "currency"}, {"code": "fees", "name": "Platform fees", "unit": "currency"},
                                      {"code": "deductions", "name": "Net deductions", "unit": "currency"}, {"code": "payout", "name": "Payout", "unit": "currency"}],
@@ -415,6 +458,8 @@ def build(request, brand_id: int) -> dict:
                                                                               fees=Sum("fees_total"), ded=Sum("net_deductions"), pay=Sum("payout")):
             by_plat[r_["cycle__platform_id"]][r_["cycle__outlet_id"]] = {"orders": r_["n"], "net_order_value": float(r_["net"] or 0), "gst": float(r_["gst"] or 0),
                                                                           "fees": float(r_["fees"] or 0), "deductions": float(r_["ded"] or 0), "payout": float(r_["pay"] or 0)}
+        for oid, gap in gaps.items():
+            by_plat["zomato"][oid] = _with_gap(by_plat["zomato"].get(oid) or {"orders": 0, "net_order_value": 0.0, "gst": 0.0, "fees": 0.0, "deductions": 0.0, "payout": 0.0}, gap)
         mapped = {p_ for p_ in ("zomato", "swiggy") if any(getattr(o, f"{p_}_id") for o in outlets.values())}  # a platform the outlets are on shows even with no statements, as "no data"
         plats = [p_ for p_ in ("zomato", "swiggy") if p_ in by_plat or p_ in mapped] + [p_ for p_ in sorted(by_plat) if p_ not in ("zomato", "swiggy")]
         if len(plats) > 1:
@@ -447,7 +492,12 @@ def build(request, brand_id: int) -> dict:
         t = pull(ms, me, False)
         key = f"{ms.year}-{ms.month:02d}"
         sales, ads, disc = sum(_sales(outlets, f["platform"], ms, me).values()) or None, t.get("ad_spend"), t.get("discount_given")
-        months.append({"month": key, "sales": sales, "payout": float(mp[key]["pay"]) if key in mp and mp[key]["pay"] is not None else None,
+        pay = float(mp[key]["pay"]) if key in mp and mp[key]["pay"] is not None else None
+        if f["platform"] in (None, "", "zomato"):  # a whole month in the table: Zomato's own monthly payout where it is saved
+            gap = sum(zomato_month_gap(outlets, ms, me).values())
+            if gap:
+                pay = (pay or 0.0) + gap
+        months.append({"month": key, "sales": sales, "payout": pay,
                        "ads_pct": round(ads / sales * 100, 1) if sales and ads is not None else None,
                        "discount_pct": round(disc / sales * 100, 1) if sales and disc is not None else None})
 
