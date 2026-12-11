@@ -6494,7 +6494,7 @@ const ASK_EXAMPLES = [
   "What is out of stock right now?",
   "Summarise this week's negative reviews",
   "How are Swiggy and Zomato orders trending vs last week?",
-  "What should I fix first to improve my Google listing?",
+  "Which outlets have the lowest Google listing health score?",
 ];
 
 function ensureAssistant() {
@@ -6527,7 +6527,7 @@ function toggleAsk(open) {
 }
 
 function askWelcome() {
-  $("#askMsgs").innerHTML = `<div class="ask-welcome"><p><b>Hi! Ask me anything.</b> I can look up your reviews, ratings, sales, stock-outs and listing health, explain a number, or suggest what to do next.</p>
+  $("#askMsgs").innerHTML = `<div class="ask-welcome"><p><b>Hi! Ask me about your data.</b> I can look up your reviews, ratings, sales, stock-outs, payouts and listing health, and explain what a number means.</p>
     ${ASK_EXAMPLES.map((q) => `<button class="ask-chip" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`;
   $("#askMsgs").querySelectorAll(".ask-chip").forEach((b) => b.addEventListener("click", () => sendAsk(b.dataset.q)));
 }
