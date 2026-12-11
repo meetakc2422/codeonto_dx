@@ -151,6 +151,26 @@ def check_details(data: dict, details: dict, cycle: dict) -> None:
         raise FormatChanged("an ad / other line without an amount")
 
 
+def net_receivable(panel: list[dict]) -> Decimal | None:
+    """Zomato's own "Net Receivable [A+B-C-D]" from the Payout Details panel, or None when the panel has none."""
+    value = next((x["value"] for x in panel if x["type"] == "NET_RECEIVABLE"), None)
+    return Decimal(str(value)) if value is not None else None
+
+
+def settle(details: dict, cycle: dict, panel: list[dict]) -> None:
+    """Check the payout against Zomato's own net receivable when the panel gives one. Re-adding the rows is not enough: when
+    orders were paid early (each reversed as an ADVANCE_REVERSE line) the cycle can owe nothing, and then the ad lines it lists
+    are not deducted in it, so the rows' total is short by exactly those ads although nothing is missing."""
+    due = net_receivable(panel)
+    if due is None or cycle["payout_amount"] is None:
+        return
+    if cycle["status"] == "CARRIED FORWARD":
+        due = max(due, Decimal(0))
+    details["difference"] = cycle["payout_amount"] - due
+    expected = int((details.get("summary") or {}).get("transactionCount") or cycle["order_count"] or 0)
+    details["complete"] = len(details["orders"]) == expected and abs(details["difference"]) <= TOLERANCE
+
+
 def parse_summary(sections: list) -> list[dict]:
     """The Payout Details panel, with its amounts ('₹63,108.5') and counts ('49') as numbers."""
     def entry(x):
@@ -329,6 +349,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                     log.error("zomato dining_cycles %s: not saved, %s", changed[-1].split(": ")[0], e)
                     continue
                 details["breakdown"] = fetch_breakdown(creds[acc_id], res_id, cycle)
+                settle(details, cycle, details["breakdown"])
                 with db.transaction() as cur:
                     save(cur, res_id, s["outlet_id"], cycle, details, datetime.now(timezone.utc))
                 tally["cycles"] += 1

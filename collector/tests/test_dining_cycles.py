@@ -54,6 +54,30 @@ class DiningCycles(unittest.TestCase):
                             "items": [{"type": "FORFEIT_AMOUNT", "label": "Forfeit Amount", "value": "₹100"}]}])
         self.assertEqual((p[0]["value"], p[0]["tone"], p[0]["items"][0]["value"]), (1100.0, "add", 100.0))
 
+    def test_advance_reversed_cycle_checks_against_zomatos_net_receivable(self):
+        """Gonzo, paid 16 Nov: every order was paid early and reversed, so Zomato pays 0 and its panel deducts no ads, while the
+        rows still list the ads. Re-adding the rows is short by the ads; Zomato's own net receivable matches the payout."""
+        reverse = {"type": "Deduction", "details": "ADVANCE_REVERSE", "orderId": "1", "date": "10 Nov'26", "netAmount": "-₹1,927.70"}
+        cycle = parse_cycle({**CYCLE, "payoutAmount": "₹0"})
+        d = parse_details({**DATA, "otherDeductionRows": [reverse]}, cycle)
+        self.assertEqual((d["difference"], d["complete"]), (D("200.00"), False))  # rows alone: short by the ad
+        panel = parse_summary([{"type": "NET_RECEIVABLE", "label": "Net Receivable [A+B-C-D]", "value": "₹0.02", "valueType": "add", "items": []}])
+        job.settle(d, cycle, panel)
+        self.assertEqual((d["difference"], d["complete"]), (D("-0.02"), True))
+
+    def test_without_a_panel_the_rows_decide(self):
+        cycle = parse_cycle({**CYCLE, "payoutAmount": "₹1,000"})
+        d = parse_details(DATA, cycle)
+        job.settle(d, cycle, [])
+        self.assertFalse(d["complete"])
+
+    def test_money_really_missing_still_shows(self):
+        cycle = parse_cycle({**CYCLE, "payoutAmount": "₹500"})
+        d = parse_details(DATA, cycle)
+        job.settle(d, cycle, parse_summary([{"type": "NET_RECEIVABLE", "label": "Net Receivable", "value": "₹1,727.70", "items": []}]))
+        self.assertEqual((d["difference"], d["complete"]), (D("-1227.70"), False))
+
+
 class FormatChanges(unittest.TestCase):
     def check(self, data):
         cycle = parse_cycle(CYCLE)
