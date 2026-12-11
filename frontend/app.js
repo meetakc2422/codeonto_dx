@@ -1754,9 +1754,9 @@ function reviewDetail(r) {
     ${r.latest_reply ? `<div class="latest-reply" style="margin-top:8px">${esc(r.latest_reply)}</div>` : ""}
     ${r.contact ? contactBox(r) : ""}
     ${r.queued ? '<div class="sess-note ok" style="margin-top:8px">✓ Queued: it goes to Zomato within a few hours, when the collector next runs.</div>' : ""}
-    ${canReply && !r.queued && r.send_mode === "ai" ? '<div class="sess-note ok" style="margin-top:8px">Automatic replies are on for this outlet: a reply is written and posted within a few hours. You can still write your own below.</div>' : ""}
-    ${canReply && !r.queued && r.send_mode !== "ai" ? '<div class="muted" style="margin:8px 0 2px;font-size:12px">Suggested reply: edit it before you send.</div>' : ""}
-    ${canReply && !r.queued ? `<div class="reply-box" style="margin-top:8px"><textarea rows="${r.send_mode === "ai" ? 1 : 4}" placeholder="Write a reply…" data-suggested="${r.send_mode === "ai" ? "" : "1"}">${r.send_mode === "ai" ? "" : esc(suggestReply(r))}</textarea>
+    ${canReply && !r.queued && r.send_mode === "ai" ? '<div class="sess-note ok" style="margin-top:8px">Automatic replies are on for this outlet: if nobody sends one from here, a reply is written and posted within a few hours. Send the one below instead if you prefer.</div>' : ""}
+    ${canReply && !r.queued ? '<div class="muted" style="margin:8px 0 2px;font-size:12px">Suggested reply: edit it before you send.</div>' : ""}
+    ${canReply && !r.queued ? `<div class="reply-box" style="margin-top:8px"><textarea rows="4" placeholder="Write a reply…" data-suggested="1">${esc(suggestReply(r))}</textarea>
       <button class="btn light" data-reply>Save draft</button>${r.send_mode ? '<button class="btn blue" data-send title="Queue this reply to be posted on Zomato">Send to Zomato</button>' : ""}</div>` : ""}</td></tr>`;
 }
 
