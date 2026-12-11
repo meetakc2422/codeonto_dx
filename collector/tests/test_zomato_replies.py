@@ -27,6 +27,17 @@ class ReplyRulesTests(unittest.TestCase):
         self.assertNotIn("DELIVERY order", dine)
         self.assertIn("Do not add a sign-off", delivery)
 
+    def test_names_and_staff(self):
+        self.assertEqual([replies.first_name(n) for n in ("user_218144442", "krisha", "VINOD", "Arjun M.", "Guest")],
+                         ["", "Krisha", "Vinod", "Arjun", ""])
+        self.assertEqual(replies.staff_named("Service by Mr Akshay was very good."), "Akshay")
+        self.assertEqual(replies.staff_named("And Shubham Pandey is best guy"), "Shubham")
+        self.assertEqual(replies.staff_named("great food great service!"), "")
+        self.assertEqual(replies.staff_named("Drums of Heaven is great"), "")
+        p = replies.build_prompt({"author_name": "user_218144442", "rating": 5, "body": "Akshay served us really well"}, "", "")
+        self.assertNotIn("user_218144442", p)
+        self.assertIn("Akshay", p)
+
     def test_word_after_the_greeting_is_lower_case(self):
         self.assertEqual(replies.tidy("Hello Deeksha, We are sorry.\nTruly."), "Hello Deeksha, we are sorry. Truly.")
         self.assertEqual(replies.tidy("Niharika Sharma, We regret it."), "Niharika Sharma, we regret it.")

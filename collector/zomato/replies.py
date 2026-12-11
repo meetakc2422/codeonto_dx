@@ -41,6 +41,7 @@ RISKY = re.compile(r"stomach|food poison|vomit|puk(e|ing)|diarrh|hospital|infect
 TRANSIT = re.compile(r"(^|[^a-z])(late|delay|cold|took too long|spill|leak|damaged|crushed|squashed|messy|rider|delivery (boy|guy|partner|person)|"
                      r"rough handling|tampered|box (open|damaged))", re.I)  # whole words only: "plates" is not "late"
 OPENINGS = ["Hi {name},", "Hello {name},", "Dear {name},", "{name},"]  # how the reply starts, picked at random
+OPENINGS_NO_NAME = ["Hi there,", "Hello,", "Thank you for writing in,"]
 SORRY_ENDS = [  # a complaint's second sentence, picked at random so replies differ (the model may adjust a word to fit)
     "We have shared this with the outlet team, and we hope you will give us another try.",
     "This is not the experience we want any guest to have, and we would value another chance to serve you.",
@@ -54,18 +55,59 @@ SORRY_STARTS = ["We apologise that", "We are sorry to hear that", "It is disappo
                 "We are really sorry that"]
 # the food itself was criticised: then the delivery line is never offered, even if the order was also late or cold
 FOOD_FAULT = re.compile(r"(^|[^a-z])(tast|fresh|stale|missing|wrong|quantity|portion|size|raw|oily|burnt|bland|salty|undercook|overcook|smell|rotten)", re.I)
-HAPPY_ENDS = [  # a happy review's second sentence
-    "Our team will be pleased to hear it, and we look forward to serving you again.",
-    "We hope you will try another dish from our menu next time.",
-    "We have shared your words with the team, and we hope to see you again.",
-    "It means a lot to the people who made it, and we hope to serve you again.",
-    "Thank you for choosing us, and we look forward to your next order.",
+# a happy review: the idea for each sentence is picked at random and the model words it itself, so replies don't share fixed lines
+HAPPY_FIRST = [
+    "say how good it is to hear about the ONE thing they liked most (quote their words for it)",
+    "thank them for the visit or the order, naming one thing they enjoyed",
+    "say the team is happy that the thing they liked most worked out for them",
+    "react to the most specific thing they wrote (a dish, a drink, the music, the seating), in their words",
 ]
+HAPPY_FIRST_STAFF = [  # when they name a staff member: each a different shape, so "X will be happy to hear" doesn't repeat
+    "say you will pass their kind words on to {staff}",
+    "thank them for mentioning {staff} by name, and name one other thing they liked if they wrote one",
+    "say it is lovely to hear that {staff} looked after them so well",
+    "say {staff} and the rest of the team will be glad to read this",
+    "say good service like {staff}'s is what the team works for, and name one thing they enjoyed",
+]
+HAPPY_SECOND = {
+    "dine": ["say you hope to see them again soon", "invite them to try something new from the menu on their next visit",
+             "say you look forward to their next visit",
+             "say the whole team looks forward to having them back"],
+    "delivery": ["say you hope they order again soon", "invite them to try something new from the menu next time",
+                 "say you look forward to their next order", "say you hope the next order is just as good"],
+}
+# a name someone types as a handle ("user_218144442", "foodie99") is not used: the reply opens without a name
+_HANDLE = re.compile(r"\d|_|@|^(guest|anonymous|customer|user|zomato)$", re.I)
+_STAFF = re.compile(r"(?:\b(?:mr\.?|ms\.?|mrs\.?)\s+)?\b([A-Z][a-z]{2,})(?:\s+[A-Z][a-z]+)?(?:\s+(?:ji|bhaiya|sir))?\s+(?:was|served|is|suggested|helped|took|did|made|for|who)\b"
+                    r"|\b(?:served by|thanks to|thank you|thanks|special thanks to|service by|shout ?out to)\s+(?:mr\.?\s+|ms\.?\s+)?([A-Z][a-z]{2,})")
+_NOT_STAFF = {"The", "This", "Food", "Service", "Staff", "Ambience", "Ambiance", "Music", "Everything", "Taste", "Order", "Place",
+              "Drums", "Heaven", "Today", "Overall", "Best", "Great", "Good", "Very", "Nice", "Amazing", "Chicken", "Paneer", "Dimsum",
+              "Restaurant", "Zomato", "Swiggy", "Delivery", "Quality", "Price", "Team"}
+
+
+def first_name(raw: str) -> str:
+    """The customer's first name as a person would write it, or "" when what they typed is a handle, not a name."""
+    first = ((raw or "").strip().split() or [""])[0].strip(".,")
+    if len(first) < 2 or _HANDLE.search(first):
+        return ""
+    return first.capitalize() if first.islower() or first.isupper() else first
+
+
+def staff_named(text: str) -> str:
+    """A staff member the review names ("Akshay served us", "thanks to Shubham ji"), or ""."""
+    for m in _STAFF.finditer(text or ""):
+        name = m.group(1) or m.group(2)
+        if name and name not in _NOT_STAFF:
+            return name
+    return ""
+
+
 BANNED = ("glad you enjoyed, glad to hear, wonderful to hear, so happy to read, made our day, your kind words, always striving to improve, "
           "is important to us, thank you for sharing your thoughts, always looking to, breaks the heart, with precision, flavor-packed, "
           "flavour-packed, piping-hot, piping hot, welcome you back, very soon, culinary crew, missed the mark, hits the spot, much better, "
           "letting us know about this, this delivery order, this delivery experience, this dine-in experience, notes your feedback, "
-          "accept completely, shortcomings, rest of your week, restful week, week ahead, evening ahead, to juicy perfection, from scratch")
+          "accept completely, shortcomings, rest of your week, restful week, week ahead, evening ahead, to juicy perfection, from scratch, "
+          "for praising, thank you for choosing us, for thanking us, our team will be pleased to hear it")
 BANNED_RX = re.compile("|".join(re.escape(p.strip()) for p in BANNED.split(",")), re.I)
 
 
@@ -82,17 +124,22 @@ def is_dine_in(order_id) -> bool:
 
 
 def build_prompt(review: dict, instructions: str, recent: str) -> str:
-    name = (review.get("author_name") or "Guest").strip() or "Guest"
+    name = first_name(review.get("author_name") or "")
     dine = is_dine_in(review.get("order_id"))
-    stars = float(review.get("rating") or 0)
+    staff = staff_named(review.get("body") or "")
+    first = random.choice(HAPPY_FIRST_STAFF).format(staff=staff) if staff else random.choice(HAPPY_FIRST)
+    second = random.choice(HAPPY_SECOND["dine" if dine else "delivery"])
     kind = f"""Decide from what they WROTE, not only the stars:
 - If they raise ANY problem (even with 4 or 5 stars), it is a complaint. Sentence 1: apologise sincerely for that specific problem, in
   their terms, starting it with "{random.choice(SORRY_STARTS)}" (after the greeting); if they also praised something, thank them for it in
   the same sentence. Sentence 2 (use it as written, changing a word only if it would not fit): "{random.choice(SORRY_ENDS)}"
   Do not argue, give excuses or describe how the kitchen cooks. If they accuse the staff or the restaurant (favouritism, rudeness,
   not answering the phone, not responding), do NOT state that it happened: apologise that they felt that way or had that experience.
-- If they only praise, it is a happy review. Sentence 1: thank them for exactly what they praised. Sentence 2 (use it as written, changing a word only if it would not fit): "{random.choice(HAPPY_ENDS)}"
-  No apology. Never thank them for liking something they did not say they liked."""
+- If they only praise, it is a happy review. Sentence 1: {first}. Sentence 2: {second}. Put both in your own plain words.
+  Mention at most TWO things they liked; never list everything they wrote. No apology. Never thank them for liking something they
+  did not say they liked. Do not start sentence 1 with "Thank you for praising" or "Thank you for". Never write "will be happy to hear"
+  or "will be happy to know" if a reply under RECENT REPLIES already says it. Never repeat their compliment back to them as a fact
+  about a person (not "happy to hear he is a good person")."""
     transit = ""
     if not dine and TRANSIT.search(review.get("body") or "") and not FOOD_FAULT.search(review.get("body") or ""):
         transit = ("\n- The review mentions delivery trouble. ONLY IF the problem is the journey itself (late arrival, spilled or leaking, "
@@ -107,7 +154,7 @@ def build_prompt(review: dict, instructions: str, recent: str) -> str:
 {kind}
 
 Rules:
-- Start with exactly "{random.choice(OPENINGS + (["Thank you, {name},"] if stars >= 4 else [])).format(name=name)}" and use their name nowhere else.
+- Start with exactly "{random.choice(OPENINGS).format(name=name) if name else random.choice(OPENINGS_NO_NAME)}" and use their name nowhere else.
 - EXACTLY 2 sentences, 25-45 words in total. Simple, sincere, everyday English, as a polite Indian restaurant manager would write. No flowery or dramatic words.
 - Refer to what they actually wrote (the dish, the drink, the staff member, the problem). Never invent details they did not write.
 - Speak to them as "you"; speak as the restaurant ("we", "our team"), never "I". Never mention their name in the middle of a sentence.
@@ -117,7 +164,7 @@ Rules:
 - Word it differently from every reply under RECENT REPLIES.{place}{transit}
 {extra}---
 Rating: {review.get('rating')} / 5
-Customer name: {name}
+Customer name: {name or "(not given)"}
 Review: "{review.get('body') or '[No review text provided]'}"
 ---
 
@@ -128,7 +175,7 @@ RECENT REPLIES:
 def tidy(text: str) -> str:
     """One line, and a lower-case word after the greeting ("Hello Deeksha, We are" -> "we are")."""
     text = re.sub(r"\s*\n+\s*", " ", text.strip())
-    return re.sub(r"^((?:(?:Hi|Hello|Dear|Thank you,?) )?[^,.!?]{1,40}, )(We|Our|Thank|It|This|Sorry)\b",
+    return re.sub(r"^((?:(?:Hi|Hello|Dear|Thank you,?) )?[^,.!?]{1,40}, )(We|Our|Thank|Thanks|It|This|Sorry|Providing|Good|Great|Your|The|Please|Lovely|Nice|Glad)\b",
                   lambda m: m.group(1) + m.group(2).lower(), text)
 
 
