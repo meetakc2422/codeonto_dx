@@ -5826,6 +5826,7 @@ async function renderClient(page, clientId) {
         <label>Phone<input name="contact_phone" value="${esc(c.contact_phone)}"></label>
         <label class="check"><input type="checkbox" name="is_active" ${c.is_active ? "checked" : ""}> Active</label>
         <label class="check" title="Yesterday's sales report to the phone above, each morning once Zomato and Swiggy figures are in"><input type="checkbox" name="daily_report" ${c.daily_report ? "checked" : ""}> Daily sales report on WhatsApp</label>
+        <label class="check" title="Yesterday's reviews (ratings, what customers talked about, 1–2★ reviews) to the email above, each day at 10:00"><input type="checkbox" name="review_report" ${c.review_report ? "checked" : ""}> Daily review report by email</label>
         <button class="btn blue" type="submit">Save</button>
         <button class="btn light" type="button" id="reportTest">Send test report</button>
       </form>
@@ -5888,7 +5889,7 @@ async function renderClient(page, clientId) {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await apiJSON(`/staff/clients/${clientId}`, "PATCH", { ...Object.fromEntries(f), is_active: f.get("is_active") === "on", daily_report: f.get("daily_report") === "on" });
+      await apiJSON(`/staff/clients/${clientId}`, "PATCH", { ...Object.fromEntries(f), is_active: f.get("is_active") === "on", daily_report: f.get("daily_report") === "on", review_report: f.get("review_report") === "on" });
       toast("Client saved"); renderClient(page, clientId);
     } catch (err) { toast(userMessage(err)); }
   });

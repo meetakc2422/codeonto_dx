@@ -26,7 +26,7 @@ class IsStaff(BasePermission):
 
 def _client_json(c: Client, counts: bool = True) -> dict:
     data = {"id": c.id, "name": c.name, "contact_name": c.contact_name, "contact_email": c.contact_email,
-            "contact_phone": c.contact_phone, "is_active": c.is_active, "daily_report": c.daily_report,
+            "contact_phone": c.contact_phone, "is_active": c.is_active, "daily_report": c.daily_report, "review_report": c.review_report,
             "hidden_pages": list(c.hidden_pages or [])}
     if counts:
         data.update({"brands": c.n_brands, "users": c.n_users,
@@ -44,7 +44,7 @@ def _with_counts(qs):
 
 def _fields(data: dict) -> dict:
     out = {k: (data.get(k) or "").strip() for k in ("name", "contact_name", "contact_email", "contact_phone") if k in data}
-    for flag in ("is_active", "daily_report"):
+    for flag in ("is_active", "daily_report", "review_report"):
         if flag in data:
             out[flag] = bool(data[flag])
     if "hidden_pages" in data:

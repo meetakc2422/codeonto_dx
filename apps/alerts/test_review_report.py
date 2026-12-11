@@ -1,0 +1,73 @@
+from datetime import datetime, timedelta
+
+from django.core import mail
+from django.test import TestCase
+
+from apps.alerts import review_report
+from apps.alerts.models import AlertDelivery
+from apps.masters.models import Industry, Platform
+from apps.outlets.models import Brand, BrandOutlet, Client
+from apps.reviews.models import Review
+
+
+class ReviewReportTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.client_row = Client.objects.create(name="C", contact_email="owner@example.com", review_report=True)
+        cls.brand = Brand.objects.create(client=cls.client_row, name="Greedy's", industry=Industry.objects.first())
+        cls.outlet = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Greedy's Dwarka", area="Dwarka", city="Delhi")
+
+    def setUp(self):
+        self.now = datetime.now(review_report.IST).replace(hour=10, minute=15)
+        self.day = self.now.date() - timedelta(days=1)
+
+    def review(self, rating, body, hour=13, day=None, replied=False, n=[0]):
+        n[0] += 1
+        when = datetime.combine(day or self.day, datetime.min.time(), tzinfo=review_report.IST) + timedelta(hours=hour)
+        return Review.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_review_id=str(n[0]), author_name="Asha",
+                                     rating=rating, body=body, reviewed_at=when, reply_status="replied" if replied else "pending")
+
+    def test_figures_cover_only_yesterday(self):
+        self.review(5, "Tasty food and quick service")
+        self.review(5, "Loved the coffee")
+        self.review(1, "Food was cold and tasteless", replied=True)
+        self.review(4, "")
+        self.review(1, "Terrible", day=self.day - timedelta(days=1))  # the day before: left out
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual((d["count"], d["low"], d["high"], d["no_text"]), (4, 1, 3, 1))
+        self.assertEqual(d["avg"], 3.75)
+        self.assertEqual(d["outlets"][0]["name"], "Dwarka")
+        self.assertEqual([a["text"] for a in d["action"]], ["Food was cold and tasteless"])
+        self.assertTrue(d["action"][0]["replied"])
+        self.assertTrue(d["topics"])
+        subject, text, html = review_report.render(d)
+        self.assertIn("Greedy's: yesterday's reviews", subject)
+        self.assertIn("Food was cold and tasteless", text)
+        self.assertIn("What customers talked about", html)
+        self.assertIn("Greedy&#x27;s", html)  # escaped
+
+    def test_sends_once_from_ten_and_logs_it(self):
+        self.review(2, "Paneer was rubbery")
+        self.assertEqual(review_report.run(now=self.now.replace(hour=9)), [])
+        review_report.run(now=self.now)
+        review_report.run(now=self.now.replace(hour=11))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["owner@example.com"])
+        self.assertEqual(AlertDelivery.objects.get(kind="review_report").status, "sent")
+
+    def test_no_reviews_no_email(self):
+        review_report.run(now=self.now)
+        review_report.run(now=self.now.replace(hour=12))
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(AlertDelivery.objects.get(kind="review_report").status, "empty")
+
+    def test_not_sent_when_off_without_email_or_reviews_page_hidden(self):
+        self.review(5, "Great")
+        Client.objects.filter(pk=self.client_row.pk).update(review_report=False)
+        review_report.run(now=self.now)
+        Client.objects.filter(pk=self.client_row.pk).update(review_report=True, contact_email="")
+        review_report.run(now=self.now)
+        Client.objects.filter(pk=self.client_row.pk).update(contact_email="owner@example.com", hidden_pages=["reviews"])
+        review_report.run(now=self.now)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertFalse(AlertDelivery.objects.filter(kind="review_report").exists())

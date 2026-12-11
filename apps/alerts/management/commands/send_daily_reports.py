@@ -1,11 +1,20 @@
-"""WhatsApp yesterday's sales report to the clients it is switched on for. Run every half hour; it decides when to send.
+"""WhatsApp yesterday's sales report, and email yesterday's review report (from 10:00), to the clients each is switched on
+for. Run every half hour; it decides when to send.
 
-    manage.py send_daily_reports --dry-run    # show who would get it, send nothing
+    manage.py send_daily_reports --dry-run                                   # show who would get them, send nothing
+    manage.py send_daily_reports --review-sample BRAND_ID --to a@b.com       # email a brand's review report for yesterday to one address now
+    manage.py send_daily_reports --review-sample BRAND_ID --day 2026-12-10 --html sample.html   # write it to a file instead
 """
 
 from django.core.management.base import BaseCommand
 
-from apps.alerts import daily_report
+from datetime import date, timedelta
+
+from django.utils import timezone
+
+from apps.alerts import daily_report, review_report
+from apps.alerts.notify import IST
+from apps.outlets.models import Brand
 
 
 class Command(BaseCommand):
@@ -13,7 +22,26 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--review-sample", type=int, metavar="BRAND_ID", help="send or write one brand's review report now (logged nowhere)")
+        parser.add_argument("--day", help="with --review-sample: the day (default yesterday)")
+        parser.add_argument("--to", help="with --review-sample: email it to this address")
+        parser.add_argument("--html", help="with --review-sample: write the email's HTML to this file")
 
     def handle(self, *args, **opts):
-        for line in daily_report.run(dry_run=opts["dry_run"]):
+        if opts["review_sample"]:
+            brand = Brand.objects.get(pk=opts["review_sample"])
+            day = date.fromisoformat(opts["day"]) if opts["day"] else timezone.now().astimezone(IST).date() - timedelta(days=1)
+            if opts["html"]:
+                d = review_report.build(brand, day)
+                if d is None:
+                    self.stdout.write(f"{brand.name}: no reviews on {day}")
+                    return
+                subject, _text, html = review_report.render(d)
+                open(opts["html"], "w").write(html)
+                self.stdout.write(f"{subject}\nwritten to {opts['html']}")
+            if opts["to"]:
+                error, summary = review_report.send(brand, day, [opts["to"]])
+                self.stdout.write(f"{brand.name}: {error or summary} -> {opts['to']}")
+            return
+        for line in daily_report.run(dry_run=opts["dry_run"]) + review_report.run(dry_run=opts["dry_run"]):
             self.stdout.write(line)

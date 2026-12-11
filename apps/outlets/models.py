@@ -125,6 +125,7 @@ class Client(TimeStamped):
     contact_phone = models.CharField(max_length=30, blank=True)
     is_active = models.BooleanField(default=True)
     daily_report = models.BooleanField(default=False, db_default=False, help_text="WhatsApp yesterday's sales report to the contact phone each morning")
+    review_report = models.BooleanField(default=False, db_default=False, help_text="Email yesterday's reviews (ratings, what was talked about, reviews needing action) to the contact email at 10:00")
     is_demo = models.BooleanField(default=False, db_default=False, help_text="A sample client with made-up data, for demos and load tests. The collector and the data-health emails skip it")
     hidden_pages = models.JSONField(default=list, db_default=[], blank=True, help_text="Dashboard pages this client's logins cannot see (module codes, or dining / ownership / report). Staff still see them")
 
