@@ -209,14 +209,34 @@ class GeminiStop(Exception):
     """Quota, credits or the daily cap: stop the whole run."""
 
 
-def gemini(prompt: str) -> str | None:
-    """A reply from Gemini, asking a second time if Gemini is busy or the first reply breaks the rules. None = this review failed
-    (it is tried again next run); raises GeminiStop when no more calls should be made."""
-    for attempt in range(2):
-        text = _gemini_once(prompt)
-        if text:
-            return text
-    return None
+def repeated_phrase(text: str, recent: str, among: int = 10, seen_in: int = 2) -> str:
+    """A 4-word phrase of text that already appears in seen_in or more of the last `among` replies, or "" if there is none."""
+    words = lambda t: re.findall(r"[a-z']+", t.lower())
+    grams = lambda w: {" ".join(w[i:i + 4]) for i in range(len(w) - 3)}
+    past = [grams(words(line)) for line in recent.splitlines() if line.strip()][:among]
+    for g in sorted(grams(words(text)), key=lambda g: -len(g)):
+        if sum(g in p for p in past) >= seen_in:
+            return g
+    return ""
+
+
+def gemini(prompt: str, recent: str = "") -> str | None:
+    """A reply from Gemini. Asks again if Gemini is busy, the reply breaks the rules, or it reuses a phrase recent replies already
+    share (at most 3 calls). None = this review failed (it is tried again next run); raises GeminiStop when no more calls should be made."""
+    text, failures = None, 0
+    for _ in range(3):
+        draft = _gemini_once(prompt)
+        if not draft:
+            failures += 1
+            if failures == 2:
+                break
+            continue
+        text = draft
+        same = repeated_phrase(draft, recent)
+        if not same:
+            return draft
+        prompt += f'\n\nYour draft used "{same}", which recent replies already say. Write the reply again with different wording and a different shape.'
+    return text  # the last good draft, even if it still repeats a phrase
 
 
 def _gemini_once(prompt: str) -> str | None:
@@ -426,7 +446,7 @@ def _run(accounts: list[str]) -> bool:
                 log.info("zomato replies: review %s held for a person (risky wording)", rv["external_review_id"])
                 continue
             try:
-                text = gemini(build_prompt(rv, rule["instructions"], recent))
+                text = gemini(build_prompt(rv, rule["instructions"], recent), recent)
             except GeminiStop as e:
                 log.error("zomato replies: stopping automatic replies: %s", e)
                 gemini_stopped = True

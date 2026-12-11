@@ -40,6 +40,11 @@ class ReplyRulesTests(unittest.TestCase):
         p = replies.build_prompt({"author_name": "Vinod", "rating": 5, "body": "Lovely dimsum"}, "", "")
         self.assertNotIn("PRICE", p)
 
+    def test_phrase_shared_by_recent_replies_is_caught(self):
+        recent = "- Hi A, knowing the food was great brings encouragement to our team.\n- B, knowing the coffee brings encouragement to our team."
+        self.assertEqual(replies.repeated_phrase("Rohit, the food brings encouragement to our team.", recent), "brings encouragement to our")
+        self.assertEqual(replies.repeated_phrase("Rohit, thank you for the lovely words about the food.", recent), "")
+
     def test_word_after_the_greeting_is_lower_case(self):
         self.assertEqual(replies.tidy("Hello Deeksha, We are sorry.\nTruly."), "Hello Deeksha, we are sorry. Truly.")
         self.assertEqual(replies.tidy("Niharika Sharma, We regret it."), "Niharika Sharma, we regret it.")

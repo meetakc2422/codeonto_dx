@@ -80,7 +80,7 @@ def preview(res_ids: list[str], count: int) -> list[dict]:
             raw = json.loads(r["raw"])
             rv = {"author_name": r["author"], "rating": r["rating"], "body": r["body"], "order_id": raw.get("order_id")}
             held = rule.get("hold_risky", True) and replies.is_risky(r["body"])
-            text = None if held else replies.gemini(replies.build_prompt(rv, rule.get("instructions") or "", recent))
+            text = None if held else replies.gemini(replies.build_prompt(rv, rule.get("instructions") or "", recent), recent)
             if text:
                 recent = f"- {text}\n{recent}"
             sign_off = rule["sign_off"] if "sign_off" in rule else DEFAULT_SIGN_OFF
