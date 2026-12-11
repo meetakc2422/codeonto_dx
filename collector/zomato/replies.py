@@ -77,8 +77,8 @@ CLOSE_SORRY = [
     "ask them, simply, to give you another chance",
 ]
 # tone only: short, specific, like a person who runs the place. The model is told not to copy these sentences
-EXAMPLES = """5 stars, "Loved the hazelnut latte and Priya was so sweet" -> "Hi Meera, we will make sure Priya hears this! So nice that the hazelnut latte hit home too."
-5 stars, "Good" -> "Thanks a lot, Rohan! Hope to see you again soon."
+EXAMPLES = """5 stars, "Loved the hazelnut latte and Priya was so sweet" -> "Hi Meera, we will pass your kind words on to Priya. Glad the hazelnut latte was to your liking as well."
+5 stars, "Good" -> "Thank you, Rohan. We hope to see you again soon."
 4 stars, "Nice place but the music was too loud" -> "Glad you liked the place, Sana, and point taken on the music. We will keep it in mind for your next visit."
 2 stars, "Paneer was rubbery and the gravy too salty" -> "Hi Anil, sorry about this. Rubbery paneer and a salty gravy is not what we want on any plate, and the kitchen has been told."
 1 star, "Hummus quantity was so less" (delivery) -> "Akansha, that is too little hummus and we understand why you are disappointed. Sorry, and we hope your next order feels worth it."
@@ -108,7 +108,7 @@ BANNED = ("glad you enjoyed, glad to hear, wonderful to hear, so happy to read, 
           "accept completely, shortcomings, rest of your week, restful week, week ahead, evening ahead, to juicy perfection, from scratch, "
           "for praising, thank you for choosing us, for thanking us, our team will be pleased to hear it, it is great to hear, "
           "it is wonderful, worked out for you, good service like, this is not the experience, passed this on to the kitchen and service team, "
-          "inconvenience, exceptional, thrilled, delighted, truly appreciate, we value your feedback, your next delivery order, chuffed, mad, we love that you")
+          "inconvenience, exceptional, thrilled, delighted, truly appreciate, we value your feedback, your next delivery order, chuffed, mad, we love that you, smiling, made our day, over the moon, hit the spot, hit home, so nice that")
 BANNED_RX = re.compile("|".join(re.escape(p.strip()) for p in BANNED.split(",")), re.I)
 
 
@@ -149,8 +149,9 @@ def build_prompt(review: dict, instructions: str, recent: str) -> str:
              if not dine else "")
     extra = f"\nExtra rules from the restaurant (follow them exactly):\n{instructions.strip()}\n" if instructions.strip() else ""
     return f"""You run this restaurant and you are replying yourself, on Zomato, to a review of a {'dine-in visit' if dine else 'delivery order'}.
-Write like a real person who read the review: warm, specific and short, the way you would answer a regular. Not like a company
-template, not like a bot. Everyday Indian English; contractions are fine; at most one exclamation mark.
+Write like the polite, professional manager of a good restaurant who actually read the review: warm, specific and short. Not a
+company template, not a bot, and not chatty or cute either. Plain, respectful Indian English. No slang, no jokes, no exclamation
+marks, and never guess anyone's feelings or reactions (not "Akshay will be smiling", "made our day", "over the moon", "chuffed").
 
 Decide from what they WROTE, not only the stars:
 - They raise ANY problem (even with 4 or 5 stars): {sorry_open}. If they also liked something, you may say so briefly. Then {sorry_close}.
@@ -184,8 +185,9 @@ RECENT REPLIES:
 
 
 def tidy(text: str) -> str:
-    """One line, and a lower-case word after the greeting ("Hello Deeksha, We are" -> "we are")."""
+    """One line, no exclamation marks, and a lower-case word after the greeting ("Hello Deeksha, We are" -> "we are")."""
     text = re.sub(r"\s*\n+\s*", " ", text.strip())
+    text = re.sub(r"\s*!+", ".", text)  # no exclamation marks: they read as chatty in a restaurant's reply
     return re.sub(r"^((?:(?:Hi|Hello|Dear|Thank you,?) )?[^,.!?]{1,40}, )(We|Our|Thank|Thanks|It|This|Sorry|Providing|Good|Great|Your|The|Please|Lovely|Nice|Glad|So|That|Sorry)\b",
                   lambda m: m.group(1) + m.group(2).lower(), text)
 
