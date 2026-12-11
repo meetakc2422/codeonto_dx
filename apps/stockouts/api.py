@@ -98,14 +98,18 @@ def _json(s: StockOut, loss=None, start: date | None = None, hours=None) -> dict
             "restored_at": s.restored_at, "downtime_minutes": s.downtime_minutes}
 
 
-def _filtered(request, brand_id):
+def _filtered(request, brand_id, live=None):
+    """The stock-outs the request asks for. A period shows the ones that overlap it; `live` ignores the dates and keeps only the
+    ones open right now (what "out right now" means whatever period is picked). By default the lists for those tabs are live."""
     require_module(request.user, get_brand(request.user, brand_id), "stock_outs")
     qp = request.query_params
+    if live is None:
+        live = qp.get("status") in ("out", "active", "long")
     end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
     start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)
     # A stock-out is dated by the day it started; show every one that overlaps the range:
     # started by the end date, and still out or came back on/after the start date
-    in_range = Q(log_date__lte=end) & (Q(is_active=True) | Q(restored_at__date__gte=start))
+    in_range = Q(is_active=True) if live else Q(log_date__lte=end) & (Q(is_active=True) | Q(restored_at__date__gte=start))
     qs = in_scope(StockOut.objects.filter(in_range, outlet__brand_id=brand_id), request.user).select_related("outlet__brand")
     qs = qs.exclude(platform_id="zomato", category="")  # Zomato add-ons and modifiers carry no category: they are not dishes
     if outlet_ids(qp.get("outlet_id")):
@@ -175,7 +179,7 @@ def brand_stock_outs(request, brand_id):
 ORDER_LOSS_CACHE_SEC = 120  # the loss figures move slowly; a short cache keeps repeat views fast and the database calm
 
 
-def _order_based_loss(request, brand_id, qp, qs, start: date, end: date) -> dict:
+def _order_based_loss(request, brand_id, qp, qs, start: date, end: date, live_qs=None) -> dict:
     """Best sellers out now with their estimated loss today, the estimate for the whole period, and orders rejected for stock
     in the period (all from order history, for Zomato and Swiggy). Never raises: when there is no order history yet, or anything
     goes wrong, the page just doesn't get these."""
@@ -195,9 +199,10 @@ def _order_based_loss(request, brand_id, qp, qs, start: date, end: date) -> dict
         if outlet_ids(qp.get("outlet_id")):
             outlets = outlets.filter(id__in=outlet_ids(qp.get("outlet_id")))
         ids = list(outlets.values_list("id", flat=True))
-        active = list(qs.filter(is_active=True, platform_id__in=plats).exclude(first_detected_at__lt=_long_cutoff()))
+        live_qs = qs if live_qs is None else live_qs  # what is out right now does not depend on the period
+        active = list(live_qs.filter(is_active=True, platform_id__in=plats).exclude(first_detected_at__lt=_long_cutoff()))
         # what the answer depends on: the outlets, platforms and dates, and which stock-outs are open right now
-        long_eps = list(qs.filter(is_active=True, platform_id__in=plats, first_detected_at__lt=_long_cutoff()))
+        long_eps = list(live_qs.filter(is_active=True, platform_id__in=plats, first_detected_at__lt=_long_cutoff()))
         sig = f"{sorted(ids)}|{plats}|{start}|{end}|{len(active)}|{max((x.id for x in active), default=0)}|{len(long_eps)}|{max((x.id for x in long_eps), default=0)}"
         key = "ob_loss:" + hashlib.md5(sig.encode()).hexdigest()
         hit = cache.get(key)
@@ -240,15 +245,17 @@ def _long_off_top_sellers(episodes, plats, now) -> list[dict]:
 @cached_get(60)
 def stock_outs_summary(request, brand_id):
     qs, qp = _filtered(request, brand_id)
+    live_qs, _ = _filtered(request, brand_id, live=True)  # "out right now" is the same whatever period is picked
     totals = qs.aggregate(events=Count("id"), active=Count("id", filter=Q(is_active=True)),
                           restored=Count("id", filter=Q(is_active=False)),
                           avg_downtime=Avg("downtime_minutes"))
     totals["avg_downtime"] = round(float(totals["avg_downtime"])) if totals["avg_downtime"] is not None else None
+    totals["active"] = live_qs.count()
     start = _period_start(qp)
     meal_counts, meal_out = defaultdict(int), defaultdict(int)  # started in the period / out right now (not off for days)
     for r in qs.filter(log_date__gte=start).values("mealtime").annotate(count=Count("id")):
         meal_counts[MEAL_LABELS.get(r["mealtime"], r["mealtime"])] += r["count"]
-    for r in (qs.filter(is_active=True).exclude(first_detected_at__lt=_long_cutoff())
+    for r in (live_qs.exclude(first_detected_at__lt=_long_cutoff())
               .values("mealtime").annotate(count=Count("id"))):
         meal_out[MEAL_LABELS.get(r["mealtime"], r["mealtime"])] += r["count"]
     end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
@@ -264,24 +271,30 @@ def stock_outs_summary(request, brand_id):
         d["lost"] += loss or 0
         d["hours"] += hours
         d["outlets"].add(s.outlet_id)
-        d["out_now"] += s.is_active
+    for name, n in live_qs.order_by().values_list("item_name").annotate(n=Count("id")):
+        if name in by_item:
+            by_item[name]["out_now"] = n
+    live_by_outlet = dict(live_qs.order_by().values_list("outlet_id").annotate(n=Count("id")))
+    by_outlet = {r["outlet_id"]: {"outlet_id": r["outlet_id"], "outlet": f"{r['outlet__outlet_name']}", "active": live_by_outlet.get(r["outlet_id"], 0), "events": r["events"]}
+                 for r in qs.order_by().values("outlet_id", "outlet__outlet_name").annotate(events=Count("id"))}
+    for r in live_qs.order_by().values("outlet_id", "outlet__outlet_name").distinct():  # out right now but nothing else in the period
+        by_outlet.setdefault(r["outlet_id"], {"outlet_id": r["outlet_id"], "outlet": f"{r['outlet__outlet_name']}", "active": live_by_outlet.get(r["outlet_id"], 0), "events": 0})
+    by_outlet = sorted(by_outlet.values(), key=lambda o: (-o["active"], -o["events"]))
     top = sorted(by_item.items(), key=lambda kv: -kv[1]["lost"])
     return Response({
         **totals,
-        **_order_based_loss(request, brand_id, qp, qs, start, end),
+        **_order_based_loss(request, brand_id, qp, qs, start, end, live_qs),
         "lost_sales": round(sum(lost)),
         "lost_unpriced": len(losses) - len(lost),  # stock-outs of items with no sales history: no ₹ estimate
         "top_losses": [{"item_name": k, "lost": round(d["lost"]), "hours": round(d["hours"], 1), "outlets": len(d["outlets"]),
                         "out_now": d["out_now"]} for k, d in top[:5] if d["lost"] >= 1],
-        "outlets_affected": qs.filter(is_active=True).values("outlet_id").distinct().count(),
-        "earlier": qs.filter(is_active=True, log_date__lt=start).exclude(first_detected_at__lt=_long_cutoff()).count(),  # still out, started before the period
-        "long_off": qs.filter(is_active=True, first_detected_at__lt=_long_cutoff()).count(),
+        "outlets_affected": live_qs.values("outlet_id").distinct().count(),
+        "earlier": live_qs.filter(log_date__lt=start).exclude(first_detected_at__lt=_long_cutoff()).count(),  # still out, started before the period
+        "long_off": live_qs.filter(first_detected_at__lt=_long_cutoff()).count(),
         "long_off_days": LONG_OFF_DAYS,
         "by_meal": [{"meal": m, "count": meal_state.get(m, 0), "new": meal_counts.get(m, 0), "out": meal_out.get(m, 0)} for m in MEALS],
         "top_items": list(qs.values("item_name").annotate(count=Count("id")).order_by("-count")[:8]),
-        "by_outlet": [{"outlet_id": r["outlet_id"], "outlet": f"{r['outlet__outlet_name']}", "active": r["active"], "events": r["events"]}
-                      for r in qs.values("outlet_id", "outlet__outlet_name").annotate(
-                          events=Count("id"), active=Count("id", filter=Q(is_active=True))).order_by("-active", "-events")],
+        "by_outlet": by_outlet,
     })
 
 

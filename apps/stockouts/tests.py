@@ -230,3 +230,17 @@ class TopSellers(OutletsBase):
         other = self.as_user(self.other_owner).get(url)  # another client's login must not see this brand's figures
         self.assertNotEqual(other.status_code, 200)
         self.assertNotIn("stock_rejections", other.json() if other.status_code < 500 else {})
+
+    def test_out_right_now_is_the_same_whatever_period_is_picked(self):
+        today = loss.service_day(timezone.now())
+        yday = (today - timedelta(days=1)).isoformat()
+        base = f"/api/brands/{self.brand_a.pk}/stock-outs"
+        client = self.as_user(self.owner)
+        week = client.get(f"{base}/summary").json()
+        past = client.get(f"{base}/summary?start={yday}&end={yday}").json()  # both stock-outs started today, after this period ended
+        self.assertGreater(week["active"], 0)
+        self.assertEqual(past["active"], week["active"])
+        self.assertEqual(past["outlets_affected"], week["outlets_affected"])
+        self.assertEqual([o["active"] for o in past["by_outlet"]], [o["active"] for o in week["by_outlet"]])
+        self.assertEqual(len(client.get(f"{base}?start={yday}&end={yday}&status=active").json()), week["active"])  # the "Out now" tab lists them too
+        self.assertEqual(past["events"], 0)  # the period's own history is still just that period
