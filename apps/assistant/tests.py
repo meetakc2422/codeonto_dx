@@ -103,7 +103,7 @@ from apps.outlets.models import Client, ClientUser  # noqa: E402
 
 @override_settings(ANTHROPIC_API_KEY="a", ASSISTANT_DATABASE_URL="postgresql://x/y", ASSISTANT_SCOPE_SECRET="s")
 class StaffOnlyTests(TestCase):
-    """The assistant, and the SQL behind its answers, are for Compass staff only."""
+    """The assistant is for Compass staff only."""
 
     def _chat(self, user):
         api = APIClient()
@@ -118,6 +118,8 @@ class StaffOnlyTests(TestCase):
         res = self._chat(user)
         self.assertEqual(res.status_code, 403)
 
-    def test_staff_still_sees_the_queries(self):
+    def test_staff_gets_the_answer_and_no_queries(self):
         res = self._chat(get_user_model().objects.create_user("boss", password="x", is_staff=True))
-        self.assertEqual(res.data["queries"], [{"sql": "SELECT 1"}])
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["answer"], "The answer.")
+        self.assertNotIn("queries", res.data)

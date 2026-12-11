@@ -25,7 +25,7 @@ def _who(user):
 
 @api_view(["POST"])
 def chat(request):
-    """{message, thread_id?, context?: {brand_id, outlet_id, start, end, page}} -> {answer, thread_id, queries}. Compass staff only while the assistant is not ready for clients."""
+    """{message, thread_id?, context?: {brand_id, outlet_id, start, end, page}} -> {answer, thread_id}. Compass staff only while the assistant is not ready for clients."""
     if not access.is_staff(request.user):
         return Response({"detail": "The assistant is not available."}, status=403)
     message = (request.data.get("message") or "").strip()
@@ -77,4 +77,4 @@ def chat(request):
         return Response({"detail": "The assistant hit a problem answering that. Please try again."}, status=502)
     log.duration_ms = int((time.time() - started) * 1000)
     log.save()
-    return Response({"answer": answer, "thread_id": thread_id, "queries": trace})
+    return Response({"answer": answer, "thread_id": thread_id})

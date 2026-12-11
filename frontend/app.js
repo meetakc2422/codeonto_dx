@@ -6534,7 +6534,7 @@ function askWelcome() {
 
 // small markdown subset: **bold**, `code`, lists, tables, headings, line breaks
 function askMarkdown(text) {
-  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^*\w])\*(\S(?:[^*\n]*?\S)?)\*(?![*\w])/g, "$1<i>$2</i>").replace(/`([^`]+)`/g, "<code>$1</code>");
   const out = []; const lines = text.split("\n"); let i = 0;
   while (i < lines.length) {
     const l = lines[i];
@@ -6558,15 +6558,6 @@ function askMarkdown(text) {
   return out.join("");
 }
 
-function askQueries(queries) {
-  if (!queries?.length) return "";
-  return `<details class="ask-how"><summary>How I got this (${queries.length} quer${queries.length === 1 ? "y" : "ies"})</summary>${queries.map((q) => `
-    <div class="ask-q"><pre>${esc(q.sql)}</pre>${q.error ? `<div class="ask-err">${esc(q.error)}</div>`
-      : q.columns ? `<div class="ask-table"><table><thead><tr>${q.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>
-        ${q.rows.slice(0, 6).map((r) => `<tr>${q.columns.map((c) => `<td>${esc(r[c] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-        <small class="muted">${q.total_rows} row${q.total_rows === 1 ? "" : "s"}${q.truncated ? "+" : ""} · ${q.ms} ms</small>` : ""}</div>`).join("")}</details>`;
-}
-
 async function sendAsk(text) {
   text = (text || "").trim();
   if (!text || assistant.busy) return;
@@ -6583,7 +6574,7 @@ async function sendAsk(text) {
       context: { brand_id: state.brandId, outlet_id: state.locationId, start: r.start, end: r.end, page: currentRoute() } }) });
     assistant.thread = res.thread_id;
     try { sessionStorage.setItem("ss_ask_thread", res.thread_id); } catch { /* */ }
-    $("#askThinking").outerHTML = `<div class="ask-msg bot">${askMarkdown(res.answer)}${askQueries(res.queries)}</div>`;
+    $("#askThinking").outerHTML = `<div class="ask-msg bot">${askMarkdown(res.answer)}</div>`;
   } catch (e) {
     $("#askThinking").outerHTML = e.body?.code === "not_configured"
       ? `<div class="ask-msg bot muted">The assistant isn't configured yet.</div>`
