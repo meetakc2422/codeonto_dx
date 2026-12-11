@@ -1654,6 +1654,13 @@ let reviewRows = new Map();
 const RATING_BAND = { 1: "neg", 2: "neg", 3: "mid", 4: "pos", 5: "pos" };
 const REPLY_LABELS = { pending: "Pending", drafted: "Drafted", replied: "Replied", ignored: "Ignored" };
 
+// Zomato and Swiggy ratings side by side per outlet: the latest in the dates picked (pick one day to see that day's ratings).
+function ratingsXlsxUrl() {
+  const url = new URL(`${API}/brands/${state.brandId}/ratings/xlsx`, location.origin);
+  Object.entries({ ...range(), outlet_id: state.locationId }).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
+  return url.pathname + url.search;
+}
+
 async function renderReviews(page) {
   const [s, kp] = await Promise.all([api(`/brands/${state.brandId}/reviews/summary`, filterParams()),
     api(`/brands/${state.brandId}/kpis`, filterParams()).catch(() => null)]);
@@ -1702,6 +1709,8 @@ async function renderReviews(page) {
       ${listing ? stat("Platform rating", `${Number(listing.value).toFixed(2)} ★`, "", `${ratingTotal ? compactCount(ratingTotal.value) + " ratings" : ""}${ratingTrend}`.replace(/^ · /, "")) : stat("Avg of reviews received", s.avg_rating != null ? `${s.avg_rating} ★` : "—", "", "only orders where the customer left a review")}${reviewTotal ? stat("Total reviews", compactCount(reviewTotal.value), "", `${reviewTrend}${inr.format(s.total)} in the feed · avg ${s.avg_rating != null ? s.avg_rating + " ★" : "—"}`) : stat("Reviews", inr.format(s.total))}
       ${stat("Negative (1–2★)", inr.format(s.negative), s.negative ? "bad" : "")}${stat("Pending reply", inr.format(s.pending), s.pending ? "warn" : "", `${inr.format(s.replied)} replied · ${pct(s.replied)}`)}
     </div>
+    ${listing ? `<div class="btn-row" style="justify-content:flex-end;margin:-4px 0 12px"><a class="btn light" href="${esc(ratingsXlsxUrl())}"
+      title="Every outlet's Zomato and Swiggy rating side by side, as of the end of the dates picked">Download ratings (Excel)</a></div>` : ""}
     ${s.total ? `<div class="dn-rings">${ratingDonut.html}${s.by_platform.length > 1 ? platformDonut.html : ""}${topicDonut.html}</div>
     ${attentionCard({ hint: "most negative first · click to filter", total: s.by_outlet.length, allKey: "outletsAll", showAll: reviewUi.outletsAll, items: attentionItems,
       tableHtml: `        <div class="cp-scroll"><table class="cp-table"><thead><tr><th>Outlet</th><th class="num">#</th><th class="num">Avg</th>
