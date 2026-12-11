@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from core import config as cfg, db
 from core.common import ConfigError, log, require_env
+from core.refusals import Refusals
 
 SWIGGY_ORIGIN = cfg.text("SWIGGY_PARTNER_ORIGIN", "https://partner-self-client.swiggy.com")
 REVIEWS_URL = cfg.text("SWIGGY_REVIEWS_URL", "https://vhc-composer.swiggy.com/query?query=getRestaurantRatingsAndReviews")
@@ -111,11 +112,16 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     creds = {a["id"]: db.load_credentials(a) for a in accs.values()}
     by_id = {a["id"]: a for a in accs.values()}
     ok, total = True, 0
+    # one refused store (an id this login can't open) is skipped, not taken as an expired login: that stopped the whole run and
+    # left every store after it without reviews. A login is called expired only when none of its stores answered.
+    refusals = Refusals("swiggy reviews")
     for s in stores:
         # the account whose restaurant list has this id; else the catalog's owner; else the first account
         acc_id = next((i for i, c in creds.items() if s["res_id"] in {str(x) for x in c.get("outlets") or []}), None)
         if acc_id is None:
             acc_id = s["account_id"] if s["account_id"] in by_id else next(iter(by_id))
+        if refusals.is_dead(acc_id):
+            continue
         try:
             rows = [_row(r, s["outlet_id"]) for r in _fetch(creds[acc_id], s["res_id"], start_ms, end_ms) if r.get("orderID")]
             with db.transaction() as cur:
@@ -126,13 +132,14 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                     _save(cur, r)
             new = sum(1 for r in rows if r["ext"] not in known)
             total += new
+            refusals.success(acc_id)
             log.info("swiggy reviews %s · %s (%s) via %s: %s new, %s total in %sd", s["brand"], s["outlet_name"],
                      s["res_id"], by_id[acc_id]["label"], new, len(rows), days)
         except PermissionError as e:
-            log.error("swiggy reviews: %s", e)
-            return False
+            refusals.refused(acc_id, f"{by_id[acc_id]['label']} · {s['brand']} · {s['outlet_name']} ({s['res_id']})", e)
         except Exception as e:
             log.exception("swiggy reviews %s failed: %s", s["res_id"], e)
             ok = False
+    refusals.summary()
     log.info("swiggy reviews: %s new across %s stores", total, len(stores))
-    return ok
+    return ok and not refusals.dead
