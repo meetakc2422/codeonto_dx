@@ -74,12 +74,15 @@ def build(rows) -> dict:
             "issues": [{"issue_type": t, "count": c} for t, c in issues[k].most_common(3)]} for k, n in count.most_common(8)]
     top_keys = {k for k, _ in count.most_common(8)}
     top_reasons = {r for r, _ in reasons.most_common(8)}
-    links = Counter()
+    links = {}  # [n, r]: n per dish named, r once per complaint (its first row), so issues, outlets and reasons add up to complaints
     for items, issue_type, detail, _context, _refund, outlet in rows:
         shown = [names[d.lower()].most_common(1)[0][0] for d in set(dishes_of(items)) if d.lower() in top_keys] or [""]
         r = reason_of(items, detail)
-        for dish in shown:
-            links[(dish, issue_type or "other", outlet, r if r in top_reasons else "")] += 1
+        for i, dish in enumerate(shown):
+            c = links.setdefault((dish, issue_type or "other", outlet, r if r in top_reasons else ""), [0, 0])
+            c[0] += 1
+            c[1] += i == 0
     return {"by_item": top, "by_reason": [{"reason": r, "count": n} for r, n in reasons.most_common(8)],
             "repeat": {"repeat": repeat, "first": first},
-            "links": [{"dish": d, "issue": i, "outlet": o, "reason": r, "n": n} for (d, i, o, r), n in links.most_common(800)]}
+            "links": [{"dish": d, "issue": i, "outlet": o, "reason": r, "n": n, "r": once}
+                      for (d, i, o, r), (n, once) in sorted(links.items(), key=lambda kv: -kv[1][0])[:800]]}

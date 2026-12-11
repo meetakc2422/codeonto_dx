@@ -88,3 +88,20 @@ class TopicFilterTests(TestCase):
             self.assertEqual(r.status_code, 200, r.content[:300])
             rows = r.json() if isinstance(r.json(), list) else r.json()["results"]
             self.assertEqual([x["body"] for x in rows], want)
+
+    def test_links_count_each_review_once_outside_topics(self):
+        """A review about taste and price is two topic mentions but one review for its rating band, outlet and platform."""
+        from datetime import datetime, timezone
+        from apps.masters.models import Industry, Platform
+        from apps.outlets.models import Brand, BrandOutlet, Client
+        from .api import _links
+        from .models import Review
+        brand = Brand.objects.create(client=Client.objects.create(name="C"), name="B", industry=Industry.objects.get(code="restaurant"))
+        outlet = BrandOutlet.objects.create(brand=brand, outlet_name="O")
+        for i, text in enumerate(["tasty food but overpriced", "very tasty", "lovely evening"]):
+            Review.objects.create(outlet=outlet, platform=Platform.objects.get(pk="zomato"), external_review_id=str(i), body=text, rating=5,
+                                  reviewed_at=datetime.now(timezone.utc))
+        links = _links(Review.objects.all())
+        self.assertEqual(sum(l["r"] for l in links if l["platform"] == "zomato"), 3)  # three reviews, not four rows
+        self.assertEqual(sum(l["n"] for l in links if l["topic"] == "taste"), 2)
+        self.assertEqual(sum(l["n"] for l in links), 4)

@@ -88,16 +88,19 @@ def _by_topic(qs) -> dict:
 
 
 def _links(qs) -> list[dict]:
-    """How often each rating band, topic, outlet and platform occur together, so the page can light up whatever is linked to a click."""
+    """How often each rating band, topic, outlet and platform occur together, so the page can light up whatever is linked to a click.
+    n counts topic mentions (a review about taste and price is in two rows); r counts each review once (only its first row), so
+    rating bands, outlets and platforms add up to the reviews selected."""
     links = {}
     for body, rating, outlet, platform in qs.values_list("body", "rating", "outlet_id", "platform_id").iterator():
         band = "" if rating is None else "neg" if rating < 3 else "mid" if rating < 4 else "pos"
         found = topics_of(body) if (body or "").strip() else []
-        for topic in (found or (["other"] if (body or "").strip() else [""])):
-            k = (band, topic, outlet, platform)
-            links[k] = links.get(k, 0) + 1
-    top = sorted(links.items(), key=lambda kv: -kv[1])[:800]
-    return [{"band": b, "topic": t, "outlet": o, "platform": p, "n": n} for (b, t, o, p), n in top]
+        for i, topic in enumerate(found or (["other"] if (body or "").strip() else [""])):
+            c = links.setdefault((band, topic, outlet, platform), [0, 0])
+            c[0] += 1
+            c[1] += i == 0
+    top = sorted(links.items(), key=lambda kv: -kv[1][0])[:800]
+    return [{"band": b, "topic": t, "outlet": o, "platform": p, "n": n, "r": r} for (b, t, o, p), (n, r) in top]
 
 
 @api_view(["GET"])

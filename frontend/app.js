@@ -1672,7 +1672,7 @@ async function renderReviews(page) {
   $("#rStatus")?.addEventListener("change", (e) => { reviewFilters.status = e.target.value; loadReviews(true); });
   $("#rContact")?.addEventListener("change", (e) => { reviewFilters.contact = e.target.checked ? "shared" : ""; loadReviews(true); });
   page.querySelectorAll("[data-more]").forEach((b) => b.addEventListener("click", () => { reviewUi[b.dataset.more] = !reviewUi[b.dataset.more]; render(); }));
-  const cfg = { sel: reviewSel, types: ["band", "topic", "outlet", "platform"], noun: "review", noLines: true,
+  const cfg = { sel: reviewSel, types: ["band", "topic", "outlet", "platform"], many: "topic", noun: "review", noLines: true,
     labelOf: (t, k) => (t === "outlet" ? names.get(Number(k)) || `Outlet ${k}` : t === "band" ? { neg: "1–2★ reviews", mid: "3★ reviews", pos: "4–5★ reviews" }[k] : t === "platform" ? (k === "zomato" ? "Zomato" : k === "swiggy" ? "Swiggy" : k) : (allTopics.find((x) => x.slug === k)?.label || k)) };
   cfg.live = (type, key) => {  // a pick fills the list at the bottom of the page with exactly those reviews
     Object.assign(reviewFilters, { rating: type === "band" ? key : "", topic: type === "topic" ? key : "", outlet: type === "outlet" ? key : "", platform: type === "platform" ? key : "" });
@@ -1899,11 +1899,15 @@ function applySelection(page, s, cfg) {
   if (!sel.type) return;
   const { type, key } = sel;
   const rows = (s.links || []).filter((l) => String(l[type]) === String(key));
-  const total = rows.reduce((t, l) => t + l.n, 0);
+  // a review (complaint) with several topics (dishes) is in several rows: n counts each mention, r each review once.
+  // Picking a topic, every row is a different review, so n is right throughout; otherwise only the topic counts use n.
+  const per = (t) => (type === cfg.many || t === cfg.many ? (l) => l.n : (l) => l.r ?? l.n);
+  const total = rows.reduce((t, l) => t + per(type)(l), 0);
   const weight = {};
   cfg.types.filter((t) => t !== type).forEach((t) => {
     weight[t] = new Map();
-    rows.forEach((l) => { const k = String(l[t]); if (k !== "") weight[t].set(k, (weight[t].get(k) || 0) + l.n); });
+    const count = per(t);
+    rows.forEach((l) => { const k = String(l[t]); if (k !== "") weight[t].set(k, (weight[t].get(k) || 0) + count(l)); });
   });
   const selEl = linkEls(page, type).find((el) => el.dataset[type] === String(key));
   if (selEl) selEl.classList.add("lk-sel");
@@ -2046,7 +2050,7 @@ async function renderComplaints(page) {
   $("#cq")?.addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { complaintFilters.q = e.target.value; loadComplaints(true); }, 300); });
   $("#cStatus")?.addEventListener("change", (e) => { complaintFilters.status = e.target.value; loadComplaints(true); });
   $("#cClear")?.addEventListener("click", () => { complaintFilters.issue = ""; render(); });
-  const cfg = { sel: complaintSel, types: ["dish", "issue", "outlet", "reason"], noun: "complaint", noLines: true,
+  const cfg = { sel: complaintSel, types: ["dish", "issue", "outlet", "reason"], many: "dish", noun: "complaint", noLines: true,
     labelOf: (t, k) => (t === "outlet" ? names.get(Number(k)) || `Outlet ${k}` : t === "issue" ? ISSUE_LABELS[k] || k : k) };
   cfg.live = (type, key) => {  // a pick fills the list below with exactly those complaints
     Object.assign(complaintFilters, { issue: type === "issue" ? key : "", q: type === "dish" || type === "reason" ? key : "", outlet: type === "outlet" ? key : "" });
