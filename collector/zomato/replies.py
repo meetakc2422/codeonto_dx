@@ -42,7 +42,7 @@ TRANSIT = re.compile(r"(^|[^a-z])(late|delay|cold|took too long|spill|leak|damag
                      r"rough handling|tampered|box (open|damaged))", re.I)  # whole words only: "plates" is not "late"
 # the food itself was criticised: then the delivery line is never offered, even if the order was also late or cold
 # the customer says it costs too much: the reply stands by the price instead of apologising for it
-PRICE = re.compile(r"(^|[^a-z])(price|pricey|cost|costly|expensive|overpriced|over priced|rip ?off|loot|not worth|value for money|vfm|bill|charg)", re.I)
+PRICE = re.compile(r"(^|[^a-z])(price|pricey|cost|costly|expensive|overpriced|over priced|rip ?off|loot|value for money|vfm|bill|charg)", re.I)
 PRICE_ANGLES = [  # one per reply, so price replies don't all say the same thing
     "mention that you never cut corners on what goes into the food",
     "say you hope the food itself makes it feel worth it next time",
@@ -51,39 +51,49 @@ PRICE_ANGLES = [  # one per reply, so price replies don't all say the same thing
     "simply note their view on the price and say the team takes pride in every plate",
 ]
 FOOD_FAULT = re.compile(r"(^|[^a-z])(tast|fresh|stale|missing|wrong|quantity|portion|size|raw|oily|burnt|bland|salty|undercook|overcook|smell|rotten)", re.I)
-# each reply gets one opening move and one closing idea at random, worded by the model, so no two replies share a shape
-OPEN_HAPPY = [
-    "react to the most specific thing they liked (a dish, a drink, a person, the place), as someone pleased to read it",
-    "thank them simply, then say something about the ONE thing they liked most",
-    "start with the thing they liked, in a short warm line",
-    "if they named someone who served them, say you will tell that person; otherwise react to what they liked most",
+# model replies: each prompt shows a random few, so the AI copies the quality and plain manner, never one fixed wording.
+# These are what a good manager writes: thank them, answer what they wrote in plain words, close simply.
+HAPPY_EXAMPLES = [
+    ('5 stars, "Superb biryani"', "Hi Rahul, thank you. Good to know the biryani was to your liking, and we will share this with the kitchen."),
+    ('5 stars, "Loved the hazelnut latte and Priya was so sweet"', "Meera, thank you. We will pass your kind words on to Priya, and it is good to know the hazelnut latte was to your liking."),
+    ('5 stars, "The croissants are so flaky, and the cold brew is perfect"', "Thanks a lot, Kabir. Our bakers will be happy to hear about the croissants. Do come by again."),
+    ('5 stars, "Lovely evening, great music and food"', "Dear Anjali, thank you for the lovely review. We are happy the evening went well, and we look forward to having you back."),
+    ('5 stars, "Hot and well packed" (delivery)', "Thank you, Varun. Arriving hot and well packed is exactly how every order should reach you."),
+    ('5 stars, "Good"', "Thank you, Neha. We hope to serve you again soon."),
+    ('5 stars, "Deepak at the counter was very helpful"', "Hi Tanya, we will make sure Deepak gets your message. Thank you for taking the time to write."),
+    ('4 stars, "Nice place but the AC was too cold"', "Sana, thank you. Happy you liked the place, and we have passed your point about the AC on to the team."),
+    ('5 stars, no text', "Thank you for the five-star rating, Harsh."),
+    ('5 stars, "Best dosa in the area, will come again"', "Thank you, Lakshmi. That is a lovely thing to read about our dosa, and we will be happy to see you again."),
+    ('5 stars, "Quick delivery and the paneer tikka was great" (delivery)', "Hi Mohit, thank you. Good to know the paneer tikka was a hit, and we look forward to your next order."),
 ]
-OPEN_SORRY = [
-    "say sorry plainly for the exact problem, in their words",
-    "say that what they describe is not how it should be, then say sorry",
-    "name the specific problem first, then apologise for it",
-    "thank them for being honest about it, then say sorry for the specific problem",
+SORRY_EXAMPLES = [
+    ('2 stars, "Paneer was rubbery and the gravy too salty"', "Hi Anil, we are sorry about the paneer and the gravy. That is not how the dish should taste, and the kitchen has been told."),
+    ('1 star, "Hummus quantity was so less" (delivery)', "Akansha, we are sorry the hummus portion was so small, and we understand the disappointment. We hope your next order makes up for it."),
+    ('3 stars, "Food was average"', "Dear Ishika, we are sorry the food did not live up to your expectations. We would be glad to serve you a better meal next time."),
+    ('1 star, "the cake was hard and stale" (delivery)', "Hi Rishi, we are really sorry about the cake. It should reach you soft and fresh, and we are checking with the kitchen how this happened."),
+    ('3 stars, no text', "Thank you for the rating, Pooja. If anything could have been better, we would like to know."),
+    ('2 stars, "Waited 40 minutes for our food"', "Dear Arjun, sorry for the long wait. That is not the pace we want, and we have shared it with the floor team."),
+    ('3 stars, "Fries were soggy"', "Thanks for telling us, Ritu, and sorry about the fries. They should be crisp, and the kitchen will look at this."),
 ]
-CLOSE_HAPPY = {
-    "dine": ["hope to see them again soon", "invite them to try something new next time (never name a dish they did not write)",
-             "say the team looks forward to their next visit", "say the team would be glad to serve them again"],
-    "delivery": ["hope they order again soon", "invite them to try something new next time (never name a dish they did not write)",
-                 "say you look forward to their next order", "say the team would be glad to serve them again"],
+# how the reply ends, one picked per reply in code, so they don't all end "we hope to see you again soon"
+CLOSINGS = {
+    "dine": ["end with a short invitation in your own words, such as asking them to come by again",
+             "end with no invitation at all: finish on what they wrote", "end by saying the team looks forward to their next visit",
+             "end with no invitation at all: finish on what they wrote"],
+    "delivery": ["end by hoping they order again, in your own words", "end with no invitation at all: finish on what they wrote",
+                 "end by saying you look forward to their next order", "end with no invitation at all: finish on what they wrote"],
 }
-CLOSE_SORRY = [
-    "say the team has been told and you hope they will give you another try",
-    "say you would like their next meal to make up for this",
-    "say it is being looked into with the kitchen",
-    "ask them, simply, to give you another chance",
+# opening shapes, one picked per reply in code, so replies don't all begin "Thank you, X. We are glad"
+OPENING_STYLES = [
+    'Begin with "Hi {name}," and go straight to what they wrote',
+    'Begin with "Dear {name}, thank you"',
+    'Begin with "Thanks a lot, {name}." or "Thank you, {name}."',
+    'Begin with "{name}," and go straight to what they wrote',
 ]
-# tone only: short, specific, like a person who runs the place. The model is told not to copy these sentences
-EXAMPLES = """5 stars, "Loved the hazelnut latte and Priya was so sweet" -> "Hi Meera, we will pass your kind words on to Priya. Glad the hazelnut latte was to your liking as well."
-5 stars, "Good" -> "Thank you, Rohan. We hope to see you again soon."
-4 stars, "Nice place but the music was too loud" -> "Glad you liked the place, Sana, and point taken on the music. We will keep it in mind for your next visit."
-2 stars, "Paneer was rubbery and the gravy too salty" -> "Hi Anil, sorry about this. Rubbery paneer and a salty gravy is not what we want on any plate, and the kitchen has been told."
-1 star, "Hummus quantity was so less" (delivery) -> "Akansha, that is too little hummus and we understand why you are disappointed. Sorry, and we hope your next order feels worth it."
-3 stars, no text -> "Thanks for the rating, Neha. If something could have been better, we would love to get it right next time."
-"""
+STILTED = re.compile(r"\b(knowing|hearing|learning|reading|seeing)\b (that|you|about|the|how)\b|encourag|motivat|heartening|"
+                     r"\bfeedback on\b|\bwriting in\b|short review|brief review|fresh (each|every) day|signature|"
+                     r"to your door|are what we aim|are things we are sorry|"
+                     r"(brings?|gives?|provides?) (joy|encouragement|happiness)", re.I)
 # titles people put before their name on Zomato: the reply uses the name after it, or none
 _TITLES = {"dr", "capt", "captain", "mr", "mrs", "ms", "miss", "er", "prof", "col", "maj", "major", "sir", "adv", "ca", "shri", "smt", "lt", "gen"}
 # a name someone types as a handle ("user_218144442", "foodie99") is not used: the reply opens without a name
@@ -101,16 +111,18 @@ def first_name(raw: str) -> str:
     return first.capitalize() if first.islower() or first.isupper() else first
 
 
-BANNED = ("glad you enjoyed, glad to hear, wonderful to hear, so happy to read, made our day, your kind words, always striving to improve, "
+BANNED = ("wonderful to hear, so happy to read, made our day, always striving to improve, "
           "is important to us, thank you for sharing your thoughts, always looking to, breaks the heart, with precision, flavor-packed, "
           "flavour-packed, piping-hot, piping hot, welcome you back, very soon, culinary crew, missed the mark, hits the spot, much better, "
           "letting us know about this, this delivery order, this delivery experience, this dine-in experience, notes your feedback, "
           "accept completely, shortcomings, rest of your week, restful week, week ahead, evening ahead, to juicy perfection, from scratch, "
-          "for praising, thank you for choosing us, for thanking us, our team will be pleased to hear it, it is great to hear, "
+          "for praising, thank you for choosing us, for thanking us, our team will be pleased to hear it, "
           "it is wonderful, worked out for you, good service like, this is not the experience, passed this on to the kitchen and service team, "
-          "inconvenience, exceptional, thrilled, delighted, truly appreciate, we value your feedback, your next delivery order, chuffed, mad, we love that you, smiling, made our day, over the moon, hit the spot, hit home, so nice that, thank you for mentioning, thanks for mentioning, "
-          "thanks for noting, thank you for noting, we note your, means a lot to our team, stood out for you, hit the mark, take note of, means a great deal, work hard to keep, standards high, dine-in visit, dining room, stood out")
-BANNED_RX = re.compile("|".join(re.escape(p.strip()) for p in BANNED.split(",")), re.I)
+          "inconvenience, exceptional, thrilled, delighted, truly appreciate, we value your feedback, your next delivery order, chuffed, mad, we love that you, smiling, made our day, over the moon, hit the spot, hit home, so nice that, "
+          "thanks for noting, thank you for noting, we note your, means a lot to our team, stood out for you, hit the mark, take note of, means a great deal, work hard to keep, standards high, stood out, at our tables")
+BANNED_RX = re.compile(r"\b(" + "|".join(re.escape(p.strip()) for p in BANNED.split(",")) + r")\b", re.I)  # whole words: "mad" is not "made"
+# three or more things listed back ("the food, the service and the smoothie"): the reply should pick one or two
+LIST3 = re.compile(r"\b[\w'-]+(?: [\w'-]+){0,3}, (?:and )?[\w'-]+(?: [\w'-]+){0,3},? and\b", re.I)
 
 
 def config(account: str) -> dict:
@@ -128,16 +140,17 @@ def is_dine_in(order_id) -> bool:
 def build_prompt(review: dict, instructions: str, recent: str) -> str:
     name = first_name(review.get("author_name") or "")
     dine = is_dine_in(review.get("order_id"))
-    happy_open, sorry_open = random.choice(OPEN_HAPPY), random.choice(OPEN_SORRY)
-    happy_close, sorry_close = random.choice(CLOSE_HAPPY["dine" if dine else "delivery"]), random.choice(CLOSE_SORRY)
-    greet = (random.choice([f'Open with "Hi {name},"', f'Open with "Dear {name},"', f'Open with "{name},"',
-                            f"Use the name {name} once, naturally, in the first sentence (not as a separate greeting)"])
-             if name else "Their name is not known: do not use a name or a greeting like \"Dear customer\"")
+    shown = random.sample(HAPPY_EXAMPLES, 4) + random.sample(SORRY_EXAMPLES, 3)
+    random.shuffle(shown)
+    examples = "\n".join(f"{r} -> {reply}" for r, reply in shown)
+    closing = random.choice(CLOSINGS["dine" if dine else "delivery"])
+    greet = (random.choice(OPENING_STYLES).format(name=name) + ", and use the name only once" if name
+             else "Their name is not known: use no name and no greeting like \"Dear customer\"")
     price = ""
     if PRICE.search(review.get("body") or ""):
         price = ("\n- They comment on the PRICE or value. Do NOT apologise for the prices, do NOT agree they are high, a ripoff or "
                  "not worth it, and do NOT say anyone is checking the prices. Stand by the price, politely and confidently, never "
-                 f"defensive or sarcastic. For the price, {random.choice(PRICE_ANGLES)}, in your own words and in a few words only. "
+                 f"defensive or sarcastic. For the price, {random.choice(PRICE_ANGLES)}, in one sentence of your own words, and thank them for the feedback in the other. "
                  "If they liked something, say so first. If they ALSO raise a separate problem (taste, cold food, staff, a missing "
                  "item), say sorry for that one only. Never invent a dish.")
     transit = ""
@@ -149,42 +162,39 @@ def build_prompt(review: dict, instructions: str, recent: str) -> str:
     place = ("\n- This was a DELIVERY order: never mention a table, the dining room, visiting, walking in or hosting them."
              if not dine else "")
     extra = f"\nExtra rules from the restaurant (follow them exactly):\n{instructions.strip()}\n" if instructions.strip() else ""
-    return f"""You run this restaurant and you are replying yourself, on Zomato, to a review of a {'dine-in visit' if dine else 'delivery order'}.
-Write like the polite, professional manager of a good restaurant who actually read the review: warm, specific and short. Not a
-company template, not a bot, and not chatty or cute either. Plain, respectful Indian English. No slang, no jokes, no exclamation
-marks, and never guess anyone's feelings or reactions (not "Akshay will be smiling", "made our day", "over the moon", "chuffed").
+    return f"""You are the manager of this restaurant, replying on Zomato to a customer's review of a {'dine-in visit' if dine else 'delivery order'}.
+Write the way the replies below are written: plain, warm, polite Indian English, as a real manager would type it. Simple words,
+natural sentences. Thanking them plainly ("Thank you, Gaurav." / "Thanks a lot.") is good. Do not copy any sentence from the examples.
 
-Decide from what they WROTE, not only the stars:
-- They raise ANY problem (even with 4 or 5 stars): {sorry_open}. If they also liked something, you may say so briefly. Then {sorry_close}.
-  No arguing, no excuses, no describing how the kitchen cooks. If they accuse the staff or the restaurant (favouritism, rudeness, not
-  answering, not responding), do NOT say it happened: say sorry that they had that experience.
-- They only praise: {happy_open}. Then {happy_close}. No apology. Mention at most TWO things they liked, never the whole list.
-  If they name someone who served them, mention that person by name (only a person, never a dish).
-- No text, only a rating: two sentences about the rating.
+Examples:
+{examples}
 
-Rules:
-- {greet}. Use the name at most once.
-- 2 or 3 sentences, about 30-50 words: a proper, complete reply even when the review is one line. Thank them, respond to what they
-  wrote with a little warmth (what it means to the team, what you aim for), then the closing idea. Add no new facts and no filler:
-  never mention "dine-in visit", "dining room" or "standards", and do not reuse any sentence idea from RECENT REPLIES.
-- Only what they actually wrote: never invent dishes, people or details.
-- Speak as the restaurant ("we", "our team"), never "I".
-- Never offer refunds, discounts or compensation, never ask them to contact you (unless the extra rules give a number), and never promise a specific change.
-- Do not wish them a good day, week or evening. Do not add a sign-off or team name; it is added separately.
-- Banned phrases: {BANNED}.
-- Every reply must read differently from the ones under RECENT REPLIES: a different first word, a different shape.{place}{transit}{price}
+How to reply:
+- If they raise ANY problem (even with 4 or 5 stars): say sorry for that exact problem in plain words, then say it has been shared
+  with the team or kitchen, or that you hope they give you another chance. No arguing or excuses. If they accuse the staff or the
+  restaurant (rudeness, favouritism, not responding), do not say it happened: say sorry they had that experience.
+- If they only praise: thank them and respond to ONE thing they mentioned (two at most). Never list everything they wrote. If they name someone who served them, say you
+  will pass it on to that person. No apology.
+- {greet}.
+- {closing}. Never say "send another order to your door" or "host you".
+- Never name the restaurant (customers often misspell it). Do not start the second sentence with "We are glad" if a recent reply does.
+- 2 or 3 sentences, 15-45 words. Only what they wrote: never invent dishes, people or details, and never state how the food is
+  made or served (not "brewed fresh each day", "made from scratch", "our signature"). Speak as "we", never "I".
+- Never write fancy or roundabout lines such as "knowing that ... brings encouragement" or "hearing that ... is heartening";
+  no exclamation marks, no slang, no jokes, never describe how anyone feels ("Akshay will be smiling").
+- Never offer refunds, discounts or compensation, never ask them to contact you (unless the extra rules give a number), never
+  promise a specific change, and no wishes for their day or week. Do not add a sign-off or team name; it is added separately.
+- Avoid these phrases: {BANNED}.{place}{transit}{price}
 {extra}
-These show the TONE only; never copy their sentences:
-{EXAMPLES}
+Replies we already posted recently (do not start yours the same way):
+{recent or "(none)"}
 
 ---
 Rating: {review.get('rating')} / 5
 Customer name: {name or "(not given)"}
 Review: "{review.get('body') or '[No review text provided]'}"
 ---
-
-RECENT REPLIES:
-{recent}"""
+Reply:"""
 
 
 def tidy(text: str) -> str:
@@ -195,11 +205,19 @@ def tidy(text: str) -> str:
                   lambda m: m.group(1) + m.group(2).lower(), text)
 
 
+def copies_example(text: str) -> bool:
+    """True when the reply lifts 9 words in a row from one of the example replies (names aside)."""
+    words = lambda t: re.findall(r"[a-z']+", t.lower())
+    grams = lambda w: {" ".join(w[i:i + 9]) for i in range(len(w) - 8)}
+    mine = grams(words(text))
+    return any(mine & grams(words(reply)) for _, reply in HAPPY_EXAMPLES + SORRY_EXAMPLES)
+
+
 def valid_reply(text: str) -> bool:
     """Complete, the right length, at most 3 sentence ends (a name like "Arjun M." has one), and none of the banned stock phrases."""
     words = len(text.split())
     sentences = len(re.findall(r"[.!?]+(\s|$)", text))
-    return bool(text) and text[-1] in ".!?" and 8 <= words <= 80 and sentences <= 3 and not BANNED_RX.search(text)
+    return bool(text) and text[-1] in ".!?" and 8 <= words <= 80 and sentences <= 3 and not BANNED_RX.search(text) and not STILTED.search(text) and not copies_example(text) and not LIST3.search(text)
 
 
 _last_gemini = 0.0
