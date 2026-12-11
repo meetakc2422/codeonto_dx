@@ -7,12 +7,10 @@ offers ...) are derived from the day's orders or impressions, so they are close 
 """
 
 import os
-import random
 import re
-import time
 from datetime import date, timedelta
 
-from core import alerts, config as cfg, db, derive, report_rows
+from core import alerts, config as cfg, db, derive, net, report_rows
 from core.refusals import Refusals
 from core.common import ConfigError, log, note_skipped, require_env
 
@@ -59,8 +57,6 @@ _listed: set = set()
 def _fetch(cookies: dict, res_id: str, start: date, end: date, keep: list | None = None) -> dict[tuple, dict[date, float]]:
     """{(section, metric): {day: number}} for the window. Given a list as `keep`, every row of the report is added to it as
     (section, metric, day, text as shown, number), mapped or not."""
-    import requests
-
     s, e = start.isoformat(), end.isoformat()
     headers = {
         "Content-Type": "application/json", "User-Agent": cfg.user_agent(),
@@ -72,18 +68,10 @@ def _fetch(cookies: dict, res_id: str, start: date, end: date, keep: list | None
     body = {"filters": [
         {"category_name": "time_filter", "selected_values": [TIME_FILTER], "selected_values_meta_data": {TIME_FILTER: {"start_date": s, "end_date": e}}},
         {"category_name": "restaurant", "selected_values": [str(res_id)], "selected_values_meta_data": {}}]}
-    for wait in cfg.retry_waits():
-        time.sleep(wait + random.uniform(0, 1))
-        resp = requests.post(URL.format(s=s, e=e), headers=headers, json=body, timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
-        if resp.status_code == 429:
-            log.warning("Zomato 429; waiting")
-            continue
-        resp.raise_for_status()
-        break
-    else:
-        resp.raise_for_status()
+    resp = net.post(URL.format(s=s, e=e), "zomato business", headers=headers, json=body, jitter=True)
+    if resp.status_code in (401, 403):
+        raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
+    resp.raise_for_status()
     out: dict[tuple, dict[date, float]] = {}
     seen: set = set()
     for sec in (resp.json().get("data") or {}).get("sections") or []:

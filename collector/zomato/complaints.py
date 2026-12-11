@@ -6,10 +6,9 @@ order's issues. A batch that fails (one unmapped id fails the whole call) is ret
 complaints closed more than a day ago are not fetched again.
 """
 
-import time
 from datetime import date, datetime, timedelta
 
-from core import complaints, config as cfg, db
+from core import complaints, config as cfg, db, net
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -26,23 +25,17 @@ def config(account: str) -> dict:
 
 
 def _get(cookies: dict, url: str, params: dict) -> dict:
-    import requests
 
     # www.zomato.com sits behind Akamai, which answers 403 to requests without a browser User-Agent
     headers = {**_headers(cookies), "referer": f"{ZOMATO_ORIGIN}/partners/onlineordering/customerIssues/",
                "user-agent": cfg.user_agent()}
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = requests.get(url, params=params, headers=headers, timeout=cfg.http_timeout())
-        if resp.status_code == 403 and resp.headers.get("content-type", "").startswith("application/json"):
-            return resp.json()  # {"status": false, "code": 715, "message": "User is not mapped to requested restaurants"}
-        if resp.status_code in (401, 403):
-            raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
-        if resp.status_code != 429 and resp.status_code < 500:
-            resp.raise_for_status()
-            return resp.json()
-        log.warning("Zomato %s; backing off", resp.status_code)
+    resp = net.get(url, "zomato complaints", params=params, headers=headers)
+    if resp.status_code == 403 and resp.headers.get("content-type", "").startswith("application/json"):
+        return resp.json()  # {"status": false, "code": 715, "message": "User is not mapped to requested restaurants"}
+    if resp.status_code in (401, 403):
+        raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
     resp.raise_for_status()
+    return resp.json()
 
 
 def _order_ids(cookies: dict, res_ids: list[str], start: date, end: date) -> set[str] | None:

@@ -41,7 +41,6 @@ def hint(phone: str) -> str:
 
 def lookup(cookies: dict, order_id: str) -> tuple[bool, str | None]:
     """(shared, 10-digit number or None). Raises PermissionError when the login can't see the order."""
-    import requests
 
     headers = {"accept": "application/json, text/plain, */*", "content-type": "application/json",
                "origin": "https://www.zomato.com", "referer": "https://www.zomato.com/", "user-agent": cfg.user_agent(),
@@ -49,14 +48,11 @@ def lookup(cookies: dict, order_id: str) -> tuple[bool, str | None]:
                "x-zomato-csrft": cookies.get("csrf", ""), "x-zomato-mx-csrf-token": cookies.get("__Host-zmxcsrft", ""),
                "x-zomato-app-version": "2", "x-client-id": "zomato_web_merchant", "x-zomato-source-identifier": "merchant-dashboard",
                "x-zomato-trace-id": "web" + os.urandom(16).hex()}
-    resp = None
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = requests.post(URL, headers=headers, json={"order_id": str(order_id)}, timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            raise PermissionError("Zomato session expired, or the order isn't on this login")
-        if resp.status_code != 429 and resp.status_code < 500:
-            break
+    from core import net
+
+    resp = net.post(URL, "zomato contacts", headers=headers, json={"order_id": str(order_id)})
+    if resp.status_code in (401, 403):
+        raise PermissionError("Zomato session expired, or the order isn't on this login")
     resp.raise_for_status()
     body = resp.json() if resp.content else {}
     flag = str(((body.get("trackingParams") or {}).get("meta_data") or {}).get("contactNumberPresent", "")).strip().lower()

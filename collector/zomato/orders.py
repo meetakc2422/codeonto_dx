@@ -19,7 +19,7 @@ import zipfile
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from core import alerts, config as cfg, db, retry
+from core import alerts, config as cfg, db, net, retry
 from core.common import ConfigError, log, require_env
 from core.refusals import Refusals
 
@@ -131,13 +131,13 @@ def _download(cookies: dict, user_id: str, res_id: str, start: date, end: date) 
     body = {"uuid": user_id, "start_date": start.isoformat(), "end_date": end.isoformat(), "res_id": str(res_id)}
     if REPORT_TYPE and REPORT_TYPE != "none":
         body["download_type"] = REPORT_TYPE
-    resp = requests.post(f"{BASE}/query", headers=headers, cookies=cookies, json=body, timeout=cfg.http_timeout())
+    resp = net.post(f"{BASE}/query", "zomato orders", headers=headers, cookies=cookies, json=body)
     if resp.status_code == 419:  # the gateway says the saved CSRF token no longer matches: ask for a fresh one and try once more
         token = _fresh_token(cookies, headers)
         if token:
             _TOKENS[key] = token
             _use_token(headers, token)
-            resp = requests.post(f"{BASE}/query", headers=headers, cookies=cookies, json=body, timeout=cfg.http_timeout())
+            resp = net.post(f"{BASE}/query", "zomato orders", headers=headers, cookies=cookies, json=body)
     if resp.status_code == 419:
         raise PermissionError("Zomato rejected the saved login token (419, CSRF mismatch) and would not give a new one: log in again on the Sessions page")
     if resp.status_code in (401, 403):
@@ -152,8 +152,8 @@ def _download(cookies: dict, user_id: str, res_id: str, start: date, end: date) 
         if answer.get("download_status") in ("failed", "error"):
             raise RuntimeError("Zomato could not build the order report")
         time.sleep(POLL_SEC)
-        resp = requests.get(f"{BASE}/status", headers=headers, cookies=cookies, timeout=cfg.http_timeout(),
-                            params={"uuid": user_id, "query_id": answer.get("query_id", ""), **({"download_type": REPORT_TYPE} if REPORT_TYPE and REPORT_TYPE != "none" else {})})
+        resp = net.get(f"{BASE}/status", "zomato orders", headers=headers, cookies=cookies,
+                       params={"uuid": user_id, "query_id": answer.get("query_id", ""), **({"download_type": REPORT_TYPE} if REPORT_TYPE and REPORT_TYPE != "none" else {})})
         if resp.status_code in (401, 403, 419):
             raise PermissionError(f"Zomato refused the order history status check ({resp.status_code})")
         if resp.status_code >= 400:

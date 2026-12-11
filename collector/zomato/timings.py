@@ -4,7 +4,6 @@ Reads the delivery (and any other service in SERVICE_TYPES) timings the merchant
 store's saved hours. Used by the stock-out job to skip closed stores and to leave closed hours out of downtime.
 """
 
-import time
 from datetime import time as clock
 
 from core import config as cfg, db
@@ -26,25 +25,17 @@ def _fetch(cookies: dict, res_id: str, service: str) -> list[tuple]:
     """[(service, day, active, start, end)] for one store."""
     import os
 
-    import requests
+    from core import net
 
     headers = {"accept": "application/json, text/plain, */*", "user-agent": cfg.user_agent(), "referer": REFERER,
                "cookie": "; ".join(f"{k}={v}" for k, v in cookies.items()),
                "x-zomato-app-version": cfg.text("ZOMATO_APP_VERSION", "2"), "x-client-id": cfg.text("ZOMATO_CLIENT_ID", "zomato_web_merchant"),
                "x-zomato-csrft": cookies.get("csrf", ""), "x-zomato-mx-csrf-token": cookies.get("__Host-zmxcsrft", ""),
                "x-zomato-trace-id": "web" + os.urandom(16).hex()}
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = requests.get(URL, params={"res_id": res_id, "service_type": service}, headers=headers, timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
-        if resp.status_code == 429:
-            log.warning("Zomato 429; waiting")
-            continue
-        resp.raise_for_status()
-        break
-    else:
-        resp.raise_for_status()
+    resp = net.get(URL, "zomato timings", params={"res_id": res_id, "service_type": service}, headers=headers)
+    if resp.status_code in (401, 403):
+        raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
+    resp.raise_for_status()
     body = resp.json()
     if body.get("status") != "success":
         return []

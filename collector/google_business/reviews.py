@@ -8,7 +8,6 @@ saved as a published platform reply.
 
 import json
 import os
-import time
 from datetime import datetime, timezone
 
 from core import config as cfg, db
@@ -32,19 +31,14 @@ def _ts(text: str | None) -> datetime:
 
 
 def _get(session, url: str, params: dict) -> dict:
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = session.get(url, params=params, timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            detail = resp.json().get("error", {}).get("message", "") if resp.content else ""
-            raise PermissionError(f"Google API refused access ({resp.status_code}): {detail}")
-        if resp.status_code == 429 or resp.status_code >= 500:
-            log.warning("Google %s; backing off", resp.status_code)
-            continue
-        resp.raise_for_status()
-        return resp.json()
+    from core import net
+
+    resp = net.get(url, "google reviews", session=session, params=params)
+    if resp.status_code in (401, 403):
+        detail = resp.json().get("error", {}).get("message", "") if resp.content else ""
+        raise PermissionError(f"Google API refused access ({resp.status_code}): {detail}")
     resp.raise_for_status()
-    return {}
+    return resp.json()
 
 
 def _row(r: dict, outlet_id: int) -> dict:

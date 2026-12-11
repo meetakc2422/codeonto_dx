@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from core import alerts, config as cfg, db, retry
+from core import alerts, config as cfg, db, net, retry
 from core.common import ConfigError, log, require_env
 
 BASE = cfg.text("SWIGGY_ORDER_HISTORY_URL", "https://rms.swiggy.com/orders/v1/history")
@@ -106,7 +106,6 @@ def fetch_history(token: str, swiggy_id: str, start, end) -> list[dict]:
 
 def _fetch_window(token: str, swiggy_id: str, start, end) -> list[dict]:
     """One window of orders (inclusive dates), newest first, page by page."""
-    import requests
 
     if not token:
         raise PermissionError("Swiggy login has no access token; run `run.py swiggy session` for this account")
@@ -115,8 +114,8 @@ def _fetch_window(token: str, swiggy_id: str, start, end) -> list[dict]:
     a, b = start.isoformat(), end.isoformat()
     out, offset = [], 0
     for _ in range(MAX_PAGES):
-        resp = requests.get(BASE, headers=headers, timeout=cfg.http_timeout(),
-                            params={"limit": PAGE, "offset": offset, "ordered_time__gte": a, "ordered_time__lte": b,
+        resp = net.get(BASE, "swiggy orders", headers=headers,
+                       params={"limit": PAGE, "offset": offset, "ordered_time__gte": a, "ordered_time__lte": b,
                                     "restaurant_id": str(swiggy_id)})
         if resp.status_code in (401, 403):
             raise PermissionError(f"Swiggy session expired ({resp.status_code}); run `run.py swiggy session` for this account")

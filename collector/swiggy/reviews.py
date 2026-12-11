@@ -37,23 +37,19 @@ def _headers(token: str) -> dict:
 
 
 def _fetch(creds: dict, res_id: str, start_ms: int, end_ms: int) -> list[dict]:
-    import requests
 
     token = creds.get("access_token")
     if not token:
         raise ConfigError("Session file has no access_token; run `run.py swiggy session` for this account")
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = requests.post(REVIEWS_URL, headers=_headers(token), timeout=cfg.http_timeout(),
-                             json={"query": QUERY % (res_id, start_ms, end_ms, cfg.integer("SWIGGY_REVIEW_PAGE_SIZE", 1000)), "variables": {}})
-        if resp.status_code in (401, 403):
-            raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
-        if resp.status_code != 429:
-            resp.raise_for_status()
-            data = (resp.json().get("data") or {}).get("getRestaurantRatingsAndReviews") or {}
-            return data.get("ordersInfo") or []
-        log.warning("Swiggy 429; backing off")
+    from core import net
+
+    resp = net.post(REVIEWS_URL, "swiggy reviews", headers=_headers(token),
+                    json={"query": QUERY % (res_id, start_ms, end_ms, cfg.integer("SWIGGY_REVIEW_PAGE_SIZE", 1000)), "variables": {}})
+    if resp.status_code in (401, 403):
+        raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
     resp.raise_for_status()
+    data = (resp.json().get("data") or {}).get("getRestaurantRatingsAndReviews") or {}
+    return data.get("ordersInfo") or []
 
 
 def _row(review: dict, outlet_id: int) -> dict:

@@ -10,9 +10,7 @@ Uses the access_token already in each Swiggy session file; no separate login.
 
 from datetime import datetime, timedelta, timezone
 
-import requests
-
-from core import alerts, config as cfg, db
+from core import alerts, config as cfg, db, net
 from core.common import ConfigError, log, require_env
 
 URL = cfg.text("SWIGGY_RATINGS_URL", "https://vhc-composer.swiggy.com/query?query=restaurantRatings")
@@ -41,7 +39,7 @@ MAX_REFUSED = 10  # more refused ids than this in one login means a login proble
 
 
 def _query(token: str, ids: list[str]) -> list[dict]:
-    resp = requests.post(URL, headers=_headers(token), json={"query": QUERY % ",".join(ids), "variables": {}}, timeout=cfg.http_timeout())
+    resp = net.post(URL, "swiggy ratings", headers=_headers(token), json={"query": QUERY % ",".join(ids), "variables": {}})
     if resp.status_code in (401, 403):
         raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
     resp.raise_for_status()

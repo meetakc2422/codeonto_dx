@@ -74,21 +74,14 @@ def _headers(cookies: dict) -> dict:
 
 
 def _get(url: str, cookies: dict, params: dict) -> dict:
-    """GET with a polite pace and backoff on 429."""
-    import time
+    """GET with a polite pace; rate limits and outages are waited out by core.net."""
+    from core import net
 
-    import requests
-
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = requests.get(url, params=params, headers=_headers(cookies), timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
-        if resp.status_code != 429:
-            resp.raise_for_status()
-            return resp.json()
-        log.warning("Zomato 429; waiting %ss", wait * 3 if wait > 1 else 15)
+    resp = net.get(url, "zomato reviews", params=params, headers=_headers(cookies))
+    if resp.status_code in (401, 403):
+        raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
     resp.raise_for_status()
+    return resp.json()
 
 
 def _fetch_page(cookies: dict, res_id: str, offset: int) -> list[dict]:

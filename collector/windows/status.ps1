@@ -49,7 +49,8 @@ else {
   $all | ForEach-Object {
     $i = $_ | Get-ScheduledTaskInfo
     $code = $i.LastTaskResult
-    $note = switch ($code) { 0 { "ok" } 267009 { "running now" } 267011 { "never run" } 267014 { "stopped by timeout/user" } default { "FAILED ($code)" } }
+    # run.py's exit codes: 1 failed, 2 done but some outlets skipped on purpose (emailed), 3 rate limited (429) even after waiting (emailed)
+    $note = switch ($code) { 0 { "ok" } 2 { "ok, outlets skipped" } 3 { "RATE LIMITED" } 267009 { "running now" } 267011 { "never run" } 267014 { "stopped by timeout/user" } default { "FAILED ($code)" } }
     $folder = if ($_.Actions.WorkingDirectory -match '\\([^\\]+)\\collector\\?$') { $Matches[1] } else { "?" }
     [pscustomobject]@{
       Task = ($_.TaskPath.Trim('\') + " \ " + $_.TaskName); State = $_.State; Folder = $folder
@@ -75,7 +76,9 @@ if (Test-Path $log) {
   $recent = Get-Content $log -Tail 20000 | Where-Object { $_ -match '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)' -and ([datetime]$Matches[1]) -ge $since }
   $err = $recent | Where-Object { $_ -match '\[(ERROR|CRITICAL)\]' }
   $warn = $recent | Where-Object { $_ -match '\[WARNING\]' }
+  $rate = $recent | Where-Object { $_ -match 'RATE LIMIT' }
   "Last 24 h: " + ($recent | Measure-Object).Count + " lines, " + ($err | Measure-Object).Count + " errors, " + ($warn | Measure-Object).Count + " warnings"
+  "Rate limits (429), last 24 h: " + ($rate | Where-Object { $_ -match 'answered 429 \(too many requests\); waiting' } | Measure-Object).Count + " waited out, " + ($rate | Where-Object { $_ -match 'still answered 429' } | Measure-Object).Count + " still refused after waiting"
   "Most common errors (last 24 h):"
   $err | ForEach-Object { ($_ -replace '^\[[^\]]*\]\s*\[[^\]]*\]\s*', '') -replace '\d{4,}', '#' } | ForEach-Object { $_.Substring(0, [math]::Min(140, $_.Length)) } |
     Group-Object | Sort-Object Count -Descending | Select-Object -First 8 | ForEach-Object { "{0,5} x  {1}" -f $_.Count, $_.Name }

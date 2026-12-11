@@ -13,7 +13,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from io import BytesIO
 
-from core import config as cfg, db, derive, report_rows
+from core import config as cfg, db, derive, net, report_rows
 from core.common import ConfigError, log, require_env
 
 from zomato.business import parse  # '₹37137.02' -> 37137.02, '17.22 min' -> seconds, '77%' -> 77
@@ -48,7 +48,6 @@ def _day(header) -> date | None:
 
 def _request(token: str, rids: list[int], start: date, end: date, cookies: dict | None = None) -> str:
     """Report download link; polls while Swiggy builds it and waits out its 'try again in 5 minutes' throttle."""
-    import requests
 
     headers = {"Content-Type": "application/json", "Accept": "*/*", "Origin": ORIGIN, "Referer": ORIGIN + "/",
                "User-Agent": cfg.user_agent(), "access_token": token,
@@ -61,7 +60,7 @@ def _request(token: str, rids: list[int], start: date, end: date, cookies: dict 
         "startDate": start.isoformat(), "endDate": end.isoformat(), "entityDetailsType": "RX"}}}
     waited = 0
     for attempt in range(POLLS + THROTTLE_TRIES):
-        resp = requests.post(REPORT_URL, headers=headers, cookies=cookies or None, json=body, timeout=cfg.http_timeout())  # the login's own cookies, as the partner site sends them
+        resp = net.post(REPORT_URL, "swiggy business", headers=headers, cookies=cookies or None, json=body)  # the login's own cookies, as the partner site sends them
         if resp.status_code in (401, 403):
             raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
         resp.raise_for_status()

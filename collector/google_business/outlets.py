@@ -4,7 +4,6 @@ For each login: list its Business accounts (agency, location groups, client acco
 added to), then every location in each account.
 """
 
-import time
 
 from core import outlets
 from core.catalog import Outlet
@@ -20,17 +19,13 @@ READ_MASK = "name,title,storefrontAddress"
 
 
 def _get(session, url: str, params: dict) -> dict:
-    """GET with a few retries on rate limits (Business Profile quotas are low)."""
-    for attempt in range(5):
-        resp = session.get(url, params=params, timeout=30)
-        if resp.status_code == 429 or resp.status_code >= 500:
-            time.sleep(2 ** attempt)
-            continue
-        if resp.status_code in (401, 403):
-            detail = resp.json().get("error", {}).get("message", "") if resp.content else ""
-            raise PermissionError(f"Google API refused access ({resp.status_code}): {detail}")
-        resp.raise_for_status()
-        return resp.json()
+    """GET; rate limits (Business Profile quotas are low) and outages are waited out by core.net."""
+    from core import net
+
+    resp = net.get(url, "google outlets", session=session, params=params)
+    if resp.status_code in (401, 403):
+        detail = resp.json().get("error", {}).get("message", "") if resp.content else ""
+        raise PermissionError(f"Google API refused access ({resp.status_code}): {detail}")
     resp.raise_for_status()
     return resp.json()
 

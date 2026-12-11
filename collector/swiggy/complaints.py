@@ -6,10 +6,9 @@ decisions made after the first sync are picked up.
 """
 
 import re
-import time
 from datetime import date, datetime, timedelta, timezone
 
-from core import complaints, config as cfg, db
+from core import complaints, config as cfg, db, net
 from core.common import ConfigError, log, require_env
 
 from .reviews import _headers
@@ -37,7 +36,6 @@ def config(account: str) -> dict:
 
 
 def _fetch(creds: dict, res_ids: list[str], start: date, end: date) -> list[dict]:
-    import requests
 
     token = creds.get("access_token")
     if not token:
@@ -48,15 +46,10 @@ def _fetch(creds: dict, res_ids: list[str], start: date, end: date) -> list[dict
                      "complaintStartDate": start.isoformat(), "complaintEndDate": end.isoformat(),
                      "complaintStates": ["UNRESOLVED", "RESOLVED"], "complaintResolutionStates": [],
                      "issueTypes": ISSUE_TYPES, "limit": 50, "nextToken": next_token}
-        for wait in cfg.retry_waits():
-            time.sleep(wait)
-            resp = requests.post(COMPLAINTS_URL, headers=_headers(token), timeout=cfg.http_timeout(),
-                                 json={"query": QUERY, "variables": variables, "operationName": "Complaints"})
-            if resp.status_code in (401, 403):
-                raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
-            if resp.status_code != 429 and resp.status_code < 500:
-                break
-            log.warning("Swiggy %s; backing off", resp.status_code)
+        resp = net.post(COMPLAINTS_URL, "swiggy complaints", headers=_headers(token),
+                        json={"query": QUERY, "variables": variables, "operationName": "Complaints"})
+        if resp.status_code in (401, 403):
+            raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
         resp.raise_for_status()
         data = resp.json()
         if data.get("errors"):

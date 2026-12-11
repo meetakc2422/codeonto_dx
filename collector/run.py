@@ -116,12 +116,52 @@ class _ErrorWatch:
         return False
 
 
+RATE_LIMITED = {"last_run": False}  # whether the last run_jobs() had requests a platform kept refusing with 429
+
+
 def run_jobs(jobs: list[tuple[str, str]], task: str, headless: bool, force: bool = False) -> bool:
-    ok = True
+    ok, RATE_LIMITED["last_run"] = True, False
     for platform in dict.fromkeys(p for p, _ in jobs):
         with _ErrorWatch(f"{platform} {task}"):
             ok = _run_platform(platform, task, [a for p, a in jobs if p == platform], headless, force) and ok
+            if _rate_limit_report(f"{platform} {task}"):
+                RATE_LIMITED["last_run"] = True
     return ok
+
+
+def _rate_limit_report(what: str) -> bool:
+    """After a job: True when a platform kept refusing with 429 (too many requests) even after core.net waited it out.
+    Jobs skip the refused outlet and carry on, so this is where it gets loud: one ERROR line and one email to ops, with
+    the job's name in the subject (at most once an hour per job)."""
+    from core import alerts, net
+
+    gave_up, seen = net.take_gave_up()
+    if not gave_up:
+        if seen:
+            log.info("%s: %s rate limit answer(s) (429) this run, all got past by waiting", what, seen)
+        return False
+    platforms = sorted({g["platform"] for g in gave_up})
+    first = next((g for g in gave_up if not g["message"].startswith("skipped")), gave_up[0])
+    rerun = cfg_rerun_minutes()
+    log.error("RATE LIMIT %s: %s request(s) still refused after waiting (%s 429 answers in all); data for them is missing "
+              "until a later run gets it", what, len(gave_up), seen)
+    try:
+        alerts.incident(f"{' / '.join(p.title() for p in platforms)} rate limit (429): {what}",
+                        f"{len(gave_up)} request(s) were still refused with 429 (too many requests) after waiting and asking "
+                        f"again ({seen} 429 answers in all this run). First: {first['what']}: {first['message']}. "
+                        "The job skipped what was refused, so those outlets' numbers are missing until a later run fetches them.",
+                        (f"Nothing, if it clears: a one-off run tries again by itself in {rerun} minutes, and every job runs again "
+                         "on its schedule. " if rerun else "") +
+                        "If this mail keeps coming, the job asks too often: space its runs out or lower its workers.")
+    except Exception:
+        log.exception("could not send the rate limit alert for %s", what)
+    return True
+
+
+def cfg_rerun_minutes() -> int:
+    from core import config as cfg
+
+    return cfg.integer("RATE_LIMIT_RERUN_MIN", 15)
 
 
 def _run_platform(platform: str, task: str, accounts: list[str], headless: bool, force: bool) -> bool:
@@ -245,6 +285,13 @@ def main() -> int:
         ok = False
         log.exception("%s run crashed, will retry next cycle: %s", args.task, e)
         _crash_alert(args.task, e)
+    rerun = cfg_rerun_minutes()
+    if RATE_LIMITED["last_run"] and rerun and not args.every and not args.daily_at:
+        # a one-off run (the daily jobs): a platform kept refusing some requests; give it time to cool down, then run once
+        # more, which fetches what is still missing (jobs save per outlet and day, so what was saved is just saved again)
+        log.warning("RATE LIMIT %s: running once more in %s min for what was refused", args.task, rerun)
+        time.sleep(rerun * 60)
+        ok = run_jobs(jobs, args.task, args.headless, args.force)
     while args.every:
         # fixed cadence: wait out the rest of the interval, so a slow pass does not push the next one later
         wait = max(5.0, args.every * 60 - (time.time() - started))
@@ -258,14 +305,17 @@ def main() -> int:
             _crash_alert(args.task, e)
     if args.daily_at:
         run_daily(args.daily_at, jobs, args.task, args.headless)
-    return _exit_code(ok)
+    return _exit_code(ok, RATE_LIMITED["last_run"])
 
 
-def _exit_code(ok: bool) -> int:
-    """0 all done, 2 done except outlets that were skipped on purpose (already emailed), 1 failed."""
+def _exit_code(ok: bool, rate_limited: bool = False) -> int:
+    """0 all done, 2 done except outlets that were skipped on purpose (already emailed), 1 failed,
+    3 a platform kept refusing with 429 (rate limit) even after waiting and running again (already emailed)."""
     from core.common import SKIPPED
     if SKIPPED:
         log.warning("%s outlet(s) were skipped: %s", len(SKIPPED), "; ".join(SKIPPED[:10]))
+    if rate_limited:
+        return 3
     if not ok:
         return 1
     return 2 if SKIPPED else 0

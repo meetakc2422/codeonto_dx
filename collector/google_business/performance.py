@@ -6,7 +6,6 @@ days. Window: GOOGLE_METRICS_DAYS (default 30); re-running just refreshes the sa
 """
 
 import os
-import time
 from datetime import date, timedelta
 
 from core import config as cfg, db
@@ -29,19 +28,13 @@ def _fetch(session, location_id: str, start: date, end: date) -> dict[tuple[str,
     params = [("dailyMetrics", m) for m in KPI_OF] + [
         ("dailyRange.startDate.year", start.year), ("dailyRange.startDate.month", start.month), ("dailyRange.startDate.day", start.day),
         ("dailyRange.endDate.year", end.year), ("dailyRange.endDate.month", end.month), ("dailyRange.endDate.day", end.day)]
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = session.get(URL.format(location_id=location_id), params=params, timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            detail = resp.json().get("error", {}).get("message", "") if resp.content else ""
-            raise PermissionError(f"Google API refused access ({resp.status_code}): {detail}")
-        if resp.status_code == 429 or resp.status_code >= 500:
-            log.warning("Google %s; backing off", resp.status_code)
-            continue
-        resp.raise_for_status()
-        break
-    else:
-        resp.raise_for_status()
+    from core import net
+
+    resp = net.get(URL.format(location_id=location_id), "google performance", session=session, params=params)
+    if resp.status_code in (401, 403):
+        detail = resp.json().get("error", {}).get("message", "") if resp.content else ""
+        raise PermissionError(f"Google API refused access ({resp.status_code}): {detail}")
+    resp.raise_for_status()
     out: dict[tuple[str, date], int] = {}
     for group in resp.json().get("multiDailyMetricTimeSeries", []):
         for series in group.get("dailyMetricTimeSeries", []):

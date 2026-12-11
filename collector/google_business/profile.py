@@ -5,7 +5,6 @@ count and the latest post, then scores it out of 100 and lists what is missing.
 """
 
 import json
-import time
 from datetime import datetime, timedelta, timezone
 
 from core import config as cfg, db
@@ -25,20 +24,16 @@ def config(account: str) -> dict:
 
 
 def _get(session, url: str, params: dict) -> dict:
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = session.get(url, params=params, timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            detail = resp.json().get("error", {}).get("message", "") if resp.content else ""
-            raise PermissionError(f"Google API refused access ({resp.status_code}): {detail}")
-        if resp.status_code == 404:
-            return {}
-        if resp.status_code == 429 or resp.status_code >= 500:
-            continue
-        resp.raise_for_status()
-        return resp.json()
+    from core import net
+
+    resp = net.get(url, "google profile", session=session, params=params)
+    if resp.status_code in (401, 403):
+        detail = resp.json().get("error", {}).get("message", "") if resp.content else ""
+        raise PermissionError(f"Google API refused access ({resp.status_code}): {detail}")
+    if resp.status_code == 404:
+        return {}
     resp.raise_for_status()
-    return {}
+    return resp.json()
 
 
 def score(p: dict) -> tuple[int, list[dict]]:

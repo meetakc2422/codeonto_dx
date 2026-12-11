@@ -9,13 +9,12 @@ ZOMATO_ITEM_SALES_DAYS days (default 35) up to yesterday, so a daily run also fi
 
 import csv
 import io
-import time
 import uuid
 import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from core import config as cfg, db, retry
+from core import config as cfg, db, net, retry
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -45,16 +44,28 @@ def _headers(cookies: dict) -> dict:
 def _download(cookies: dict, res_ids: list[str], start: date, end: date) -> str:
     import requests
 
+    from .orders import _TOKENS, _fresh_token, _use_token
+
     body = {"selected_tab": "tab_daily", "selected_time_period": "custom_days", "start_date": start.isoformat(),
             "end_date": end.isoformat(), "report_view_type": "item_sales_report", "selected_res_ids": ",".join(res_ids)}
-    for wait in cfg.retry_waits():
-        time.sleep(wait)
-        resp = requests.post(REPORT_URL, headers=_headers(cookies), cookies=cookies, json=body, timeout=cfg.http_timeout())
-        if resp.status_code in (401, 403):
-            raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
-        if resp.status_code != 429 and resp.status_code < 500:
-            break
-        log.warning("Zomato %s; backing off", resp.status_code)
+    headers, key = _headers(cookies), cookies.get("csrf", "")
+    if _TOKENS.get(key):
+        _use_token(headers, _TOKENS[key])
+
+    def ask():
+        return net.post(REPORT_URL, "zomato item sales", headers=headers, cookies=cookies, json=body)
+
+    resp = ask()
+    if resp.status_code == 419:  # the gateway says the saved CSRF token no longer matches: ask for a fresh one and try once more
+        token = _fresh_token(cookies, headers)
+        if token:
+            _TOKENS[key] = token
+            _use_token(headers, token)
+            resp = ask()
+    if resp.status_code == 419:
+        raise PermissionError("Zomato rejected the saved login token (419, CSRF mismatch) and would not give a new one: log in again on the Sessions page")
+    if resp.status_code in (401, 403):
+        raise PermissionError("Zomato session expired; run `run.py zomato session` for this account")
     resp.raise_for_status()
     url = resp.json().get("presignedUrl")
     if not url:

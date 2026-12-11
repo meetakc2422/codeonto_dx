@@ -20,7 +20,7 @@ import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
-from core import config as cfg, db, derive
+from core import config as cfg, db, derive, net
 from core.common import ConfigError, log, require_env
 
 from swiggy.business import KPI_CODES, ORIGIN, _MAP, WANTED, config  # noqa: F401  (config: used by run.py --check)
@@ -75,7 +75,6 @@ def _title_day(title, year: int) -> date | None:
 
 def _fetch(token: str, rids: list[int], category: str, day: date) -> tuple[list[dict], object]:
     """([{rid, metrics}], title) for one category; pages through every outlet."""
-    import requests
 
     start = datetime(day.year, day.month, day.day, tzinfo=IST)
     from_ms, to_ms = int(start.timestamp() * 1000), int((start + timedelta(days=1)).timestamp() * 1000) - 1
@@ -87,7 +86,7 @@ def _fetch(token: str, rids: list[int], category: str, day: date) -> tuple[list[
                  "sort: HIGH_TO_LOW, metricSortField: \"%s\", pageNumber: %d, pageSize: %d, manageeIds: [\"\"]}) "
                  "{ title showSortFilter outletWiseMetricDetailsV4 { rid metrics } totalCount hasNextPage } }"
                  % ('[' + ','.join(f'"{r}"' for r in rids) + ']', from_ms, to_ms, category, CATEGORIES[category], page, PAGE_SIZE))
-        resp = requests.post(URL, headers=headers, json={"query": query, "variables": {}}, timeout=max(cfg.http_timeout(), 45))
+        resp = net.post(URL, "swiggy business yesterday", headers=headers, json={"query": query, "variables": {}}, timeout=max(cfg.http_timeout(), 45))
         if resp.status_code in (401, 403):
             raise PermissionError("Swiggy session expired; run `run.py swiggy session` for this account")
         resp.raise_for_status()
