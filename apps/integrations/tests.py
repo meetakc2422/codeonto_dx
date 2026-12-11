@@ -134,3 +134,42 @@ class BackfillRequestTests(TestCase):
         got = self.api(self.staff).get(f"/api/brands/{self.brand.id}/backfill").json()["backfill"]
         self.assertEqual(got["status"], "failed")
         self.assertEqual(self.post(self.staff).status_code, 201)
+
+
+class GoogleDisconnectTests(TestCase):
+    """Google ties all tokens of one Google login to our app: revoking one revokes the others."""
+
+    def setUp(self):
+        from . import crypto
+        from .models import GoogleConnection
+
+        self.staff = User.objects.create_user("staff", password="x", is_staff=True)
+        self.a = Client.objects.create(name="A")
+        self.b = Client.objects.create(name="B")
+        make = lambda client, email: GoogleConnection.objects.create(client=client, email=email, status="connected", refresh_token_enc=crypto.encrypt("tok"))
+        self.conn_a, self.conn_b = make(self.a, "same@example.com"), make(self.b, "same@example.com")
+        self.lone = make(self.a, "lone@example.com")
+
+    def disconnect(self, conn):
+        from unittest import mock
+
+        c = APIClient()
+        c.force_login(self.staff)
+        with mock.patch("apps.integrations.google_oauth.httpx.post") as post:
+            resp = c.delete(f"/api/google/connections/{conn.pk}")
+        self.assertEqual(resp.status_code, 200)
+        conn.refresh_from_db()
+        self.assertEqual(conn.status, "revoked")
+        return post
+
+    def test_a_login_used_by_one_client_only_is_revoked_at_google(self):
+        self.assertEqual(self.disconnect(self.lone).call_count, 1)
+
+    def test_a_login_also_connected_to_another_client_is_not_revoked_at_google(self):
+        self.assertEqual(self.disconnect(self.conn_a).call_count, 0)
+        self.conn_b.refresh_from_db()
+        self.assertEqual(self.conn_b.status, "connected")
+
+    def test_the_last_client_using_a_login_does_revoke_it(self):
+        self.disconnect(self.conn_a)
+        self.assertEqual(self.disconnect(self.conn_b).call_count, 1)

@@ -111,8 +111,10 @@ def callback(request):
     if BUSINESS_SCOPE not in (tokens.get("scope") or ""):
         granted = (tokens.get("scope") or "none").replace("https://www.googleapis.com/auth/", "")
         logger.warning("Google connect: Business Profile scope missing; granted: %s", granted)
-        return _back("error", f"Google did not grant Business Profile access (granted: {granted}). "
-                              "Add the business.manage scope under OAuth consent screen > Data access, then try again")
+        # what to tell the person connecting: they most likely left the permission box unticked on Google's screen. The
+        # setup cause (scope not added under Data access in Google Cloud) is in the log line above, for us.
+        return _back("error", "Google didn't give us permission to read your Business Profile. Please connect again and tick the box "
+                              "that lets SocialSpork manage your business listings. If it still doesn't work, contact SocialSpork.")
     email = httpx.get(USERINFO_URL, headers={"Authorization": f"Bearer {tokens['access_token']}"}, timeout=20).json().get("email")
     if not email:
         return _back("error", "Could not read the Google account email")
@@ -180,10 +182,14 @@ def disconnect(request, pk):
         raise ValidationError("Connection not found")
     access.get_client(request.user, conn.client_id)
     access.require_manage(request.user)
-    try:
-        httpx.post(REVOKE_URL, params={"token": crypto.decrypt(conn.refresh_token_enc)}, timeout=20)
-    except Exception:
-        pass  # already revoked at Google, or the key changed: either way we forget it
+    # Google ties every token of one Google login to our app, so revoking one revokes the others. When the same login is also
+    # connected to another client, only forget this one here and leave Google's grant alone.
+    shared = GoogleConnection.objects.filter(email=conn.email, status="connected").exclude(pk=conn.pk).exists()
+    if not shared:
+        try:
+            httpx.post(REVOKE_URL, params={"token": crypto.decrypt(conn.refresh_token_enc)}, timeout=20)
+        except Exception:
+            pass  # already revoked at Google, or the key changed: either way we forget it
     conn.refresh_token_enc, conn.status = "", "revoked"
     conn.save(update_fields=["refresh_token_enc", "status", "updated_at"])
     if conn.account:
