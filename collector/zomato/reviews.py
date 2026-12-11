@@ -233,4 +233,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             ok = False
     refusals.summary()
     log.info("zomato reviews: %s new across %s stores", total_new, len(stores))
+    if total_new and cfg.text("ZOMATO_REPLY_AFTER_FETCH", "1") != "0":  # answer the new reviews now, not at the next replies run
+        from . import replies
+        try:
+            replies.run_all(accounts)
+        except Exception as e:  # never let replies fail the reviews run
+            log.exception("zomato replies after the reviews fetch failed: %s", e)
     return ok

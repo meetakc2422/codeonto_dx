@@ -7,8 +7,10 @@ Each run:
      hold them for a person. An outlet with no row never gets an automatic reply.
 Posting is POST merchant-gw/web/reviews/post/reply with the account's stored merchant login. Safe to run often: a review gets
 one reply, a failed one is retried only after a pause, and per-run, per-day and Gemini caps apply.
+It also runs straight after every Zomato reviews fetch that found new reviews (ZOMATO_REPLY_AFTER_FETCH=0 turns that off), and
+only one replies run works at a time: a run that starts while another is going leaves the work to it.
 
-    python run.py zomato replies --every 180
+    python run.py zomato replies --every 15     # posts what people queued within 15 minutes
 """
 
 import json
@@ -28,7 +30,7 @@ ZOMATO_ORIGIN = cfg.text("ZOMATO_ORIGIN", "https://www.zomato.com")
 GEMINI_MODEL = cfg.text("GEMINI_MODEL", "gemini-3.5-flash-lite")
 MAX_PER_RUN = cfg.integer("REPLY_MAX_PER_RUN", 40)           # replies posted in one run, all outlets together
 PACE_SEC = cfg.integer("REPLY_PACE_SEC", 15)                 # between posts, to stay under Zomato's rate limits
-GEMINI_MAX_PER_DAY = cfg.integer("GEMINI_MAX_CALLS_PER_DAY", 150)
+GEMINI_MAX_PER_DAY = cfg.integer("GEMINI_MAX_CALLS_PER_DAY", 700)  # all outlets together: about 1 a day per outlet at 700 outlets
 GEMINI_PACE_SEC = float(cfg.text("GEMINI_MIN_SECONDS_BETWEEN_CALLS", "4"))
 MAX_REVIEW_AGE_DAYS = cfg.integer("REPLY_MAX_REVIEW_AGE_DAYS", 3)  # older unreplied reviews are left for a person
 RETRY_AFTER_HOURS = cfg.integer("REPLY_RETRY_AFTER_HOURS", 6)      # a failed reply is tried again after this long
@@ -192,12 +194,30 @@ def _mark(cur, reply_id: int, review_id: int, ok: bool, error: str) -> None:
         cur.execute("UPDATE review_replies SET status = 'failed', error = %s WHERE id = %s", (error[:500], reply_id))
 
 
+LOCK_KEY = 7301  # Postgres advisory lock: one replies run at a time, across every process and machine
+
+
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
+    """Runs only if no other replies run is going (the 15-minute job and the run after a reviews fetch can meet); two at once
+    could both pick the same new review and reply to it twice."""
+    import psycopg
+
     try:
-        config("")
+        url = config("")["SOCIALSPORK_DATABASE_URL"]
     except ConfigError as e:
         log.error("zomato replies: %s", e)
         return False
+    with psycopg.connect(url, autocommit=True) as lock:
+        if not lock.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0]:
+            log.info("zomato replies: another replies run is going; leaving it to that one")
+            return True
+        try:
+            return _run(accounts)
+        finally:
+            lock.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+
+
+def _run(accounts: list[str]) -> bool:
     with db.transaction() as cur:
         cur.execute("SELECT id, res_id, mode, hold_risky, instructions, max_per_day FROM reply_service WHERE is_active AND platform = 'zomato'")
         rules = cur.fetchall()
