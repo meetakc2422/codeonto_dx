@@ -258,16 +258,16 @@ function renderSidebar() {
     const link = (m) => {
       const hasData = m.code === "overview" || m.code === "reviews" || m.code === "stock_outs" || m.code === "tickets" || m.code === "items" || m.code === "store_uptime" || m.code === "reconciliation" || m.code === "alerts" || m.code === "listings" || m.code === "competitors" || state.config.kpis.some((k) => k.module === m.code);
       if (m.hidden) return state.me?.is_staff ? navLink(m.code, m.name, HIDDEN_BADGE) : "";
-      if (m.locked) return navLink(m.code, m.name, `<em class="soon locked-badge">${icon("lock")}Upgrade</em>`);
+      if (m.locked) return "";  // not in the client's plan: not listed
       return navLink(m.code, m.name, hasData ? "" : '<em class="soon">soon</em>');
     };
     const HIDDEN_NAV = ["ai_replies", "reports", "alerts"];  // taken off the sidebar for now
     const common = mods.filter((m) => m.scope === "common" && !HIDDEN_NAV.includes(m.code));
     const industry = mods.filter((m) => m.scope === "industry");
     // Reconciliation first (the most important), then one Performance entry for the five marketplace pages, then the rest
-    const perf = industry.filter((m) => PERF_CODES.includes(m.code) && (state.me?.is_staff || !m.hidden));
+    const perf = industry.filter((m) => PERF_CODES.includes(m.code) && !m.locked && (state.me?.is_staff || !m.hidden));
     const perfLink = perf.length ? `<a class="nav-item ${PERF_CODES.includes(route) ? "active" : ""}" href="#/${perf[0].code}" title="Performance">
-      ${icon("marketplace_sales")}<span>Performance</span>${perf.every((m) => m.locked) ? `<em class="soon locked-badge">${icon("lock")}Upgrade</em>` : ""}</a>` : "";
+      ${icon("marketplace_sales")}<span>Performance</span></a>` : "";
     const extra = (code, name) => (pageOff(code) ? (state.me?.is_staff ? navLink(code, name, HIDDEN_BADGE) : "") : navLink(code, name));
     const diningLink = (state.hasDining ? extra("dining", "Slots & offers") : "") + (state.locations.some((l) => l.ownership) ? extra("ownership", "COCO vs FOCO") : "") + extra("report", "Export reports");
     const aggregator = [...industry.filter((m) => m.code === "reconciliation").map(link), perfLink, diningLink,
@@ -396,7 +396,7 @@ async function loadBrand(id) {
   $("#brandIndustry").textContent = config.brand.industry_name + (config.brand.is_demo ? " · SAMPLE DATA" : "");
   renderFilters();
   const route = currentRoute();
-  const offForClient = !state.me?.is_staff && (pageOff(route) || config.modules.some((m) => m.code === route && m.hidden));
+  const offForClient = !state.me?.is_staff && (pageOff(route) || config.modules.some((m) => m.code === route && (m.hidden || m.locked)));
   if (offForClient || (!["setup", "clients", "profile", "team", "billing", "dining", "report", "ownership"].includes(route) && !config.modules.some((m) => m.code === route))) location.hash = "#/overview";
   else render();
 }
@@ -1173,10 +1173,9 @@ async function showSnapshot(auto) {
 }
 
 async function renderOverview(page) {
-  // a tile's page can be open, or shut (not in the plan, or switched off for this client): shut ones show as a locked tile, with no figures fetched
+  // a tile's page is open, or shut (not in the plan, or switched off for this client): shut ones are left out, and their figures are not fetched
   const modOf = (code) => state.config.modules.find((m) => m.code === code);
   const has = (code) => !!modOf(code) && !modOf(code).locked;
-  const shut = (code) => !!modOf(code)?.locked;
   const opt = (p) => p.catch(() => null);
   const NO_REVIEWS = { total: 0, pending: 0, negative: 0, replied: 0, avg_rating: null, by_outlet: [], by_topic: null };
   const HEAD_KPIS = ["gross_revenue", "delivered_orders"].filter((c) => kpiMeta(c));  // the two tiles with a trend line
@@ -1192,8 +1191,7 @@ async function renderOverview(page) {
     opt(api(`/brands/${state.brandId}/freshness`)),
     ...HEAD_KPIS.map((c) => opt(api(`/brands/${state.brandId}/kpis/${c}/trend`, filterParams()))),
   ]);
-  const anyShut = ["reviews", "marketplace_sales", "stock_outs", "store_uptime", "reconciliation"].some(shut);
-  if (!kpiRes.kpis.length && !summary.total && !uptime && !stock && !pay?.cycles && !anyShut) return renderNoData(page);
+  if (!kpiRes.kpis.length && !summary.total && !uptime && !stock && !pay?.cycles) return renderNoData(page);
   const payByOutlet = new Map();
   (payIssues?.results || []).forEach((c) => payByOutlet.set(c.outlet_id, (payByOutlet.get(c.outlet_id) || 0) + 1));
   const platformRating = kpiRes.kpis.find((k) => k.code === "listing_rating" && k.value != null);
@@ -1212,16 +1210,8 @@ async function renderOverview(page) {
       <span class="ov-t-label">${label}</span><div class="ov-t-value">${value}${chip}</div><span class="ov-t-sub">${sub}</span>${foot ? `<div class="ov-t-foot">${foot}</div>` : ""}</a>`;
   const vs = `vs previous ${state.days === 1 ? "day" : state.days + " days"}`;
   const tiles = [];
-  // a locked tile: what the client would see here, and why it's locked. Plan-locked ones open the upgrade page; switched-off ones go nowhere
-  const L = (code, label) => {
-    const off = modOf(code).hidden;
-    const inner = `<span class="ov-t-label">${label}</span><div class="ov-t-value">${icon("lock")}</div>
-      <span class="ov-t-sub">${off ? "Not switched on for your account. Contact SocialSpork" : "Not in your plan · upgrade to see it"}</span>`;
-    return off ? `<div class="ov-t locked">${inner}</div>` : `<a class="ov-t locked" href="#/${code}">${inner}</a>`;
-  };
   const shownRating = platformRating || rating;
-  if (!shownRating && shut("reviews")) tiles.push(L("reviews", "Rating"));
-  else if (shownRating || summary.avg_rating != null) {
+  if (shownRating || summary.avg_rating != null) {
     tiles.push(T((shownRating?.change_pct ?? 0) <= -2 ? "amber" : "ok", "#/reviews", "Rating",
       `${shownRating?.value != null ? fmt(shownRating.value, "rating") : fmt(summary.avg_rating, "rating")}<small>★</small>`,
       [ratingCount ? `${compactCount(ratingCount.value)} ratings` : "", weekRating ? `this week ${fmt(weekRating.value, "rating")}★` : ""].filter(Boolean).join(" · ") || `${inr.format(summary.total)} reviews`,
@@ -1230,7 +1220,6 @@ async function renderOverview(page) {
   const revK = kpi("gross_revenue"), ordK = kpi("delivered_orders");
   // Sales from the platforms' business reports, before fees: Zomato's own "Sales" (gross_revenue) plus Swiggy's "Net Sales" (net_revenue), as the Export report adds them
   const salesParts = ["gross_revenue", "net_revenue"].map(kpi).filter(Boolean);
-  if (shut("marketplace_sales")) tiles.push(L("marketplace_sales", "Sales"), L("marketplace_sales", "Orders"));
   if (salesParts.length) {
     const total = salesParts.reduce((t, k) => t + Number(k.value), 0);
     const before = salesParts.every((k) => k.previous_value != null) ? salesParts.reduce((t, k) => t + Number(k.previous_value), 0) : null;
@@ -1238,7 +1227,6 @@ async function renderOverview(page) {
     tiles.push(T((change ?? 0) <= -10 ? "amber" : "ok", "#/marketplace_sales", "Sales", fmt(total, "currency"), `${vs} · before fees`, changeChip({ change_pct: change, higher_is_better: true })));
   }
   if (ordK) tiles.push(T((ordK.change_pct ?? 0) <= -10 ? "amber" : "ok", "#/marketplace_sales", "Orders", fmt(ordK.value, ordK.unit), vs, changeChip(ordK), sparkOf("delivered_orders")));
-  if (shut("stock_outs")) tiles.push(L("stock_outs", "Sales lost to stock-outs"), L("stock_outs", "Items out of stock"));
   if (stock) {
     const loss = stock.period_loss;
     tiles.push(T(loss?.high ? "red" : stock.active ? "amber" : "ok", "#/stock_outs", "Sales lost to stock-outs",
@@ -1246,14 +1234,11 @@ async function renderOverview(page) {
     const recentOut = stock.active - (stock.long_off || 0);  // items off for days are probably off the menu: counted apart, like on the Stock-outs page
     tiles.push(T(recentOut ? "amber" : "ok", "#/stock_outs", "Items out of stock", inr.format(recentOut), stock.active ? `across ${plural(stock.outlets_affected, "outlet")}${stock.long_off ? ` · +${inr.format(stock.long_off)} off ${stock.long_off_days}+ days` : ""}` : "Full menu live"));
   }
-  if (shut("store_uptime")) tiles.push(L("store_uptime", "Outlets offline"));
   if (uptime) tiles.push(T(offline.length ? "red" : "ok", "#/store_uptime", "Outlets offline", inr.format(offline.length),
     offline.length ? "Not taking orders right now" : `All online${uptime.uptime_pct != null ? ` · ${fmt(uptime.uptime_pct, "percent")} uptime` : ""}`, "",
     offLoss && offLoss.high > 0 ? `<span class="ov-loss lp-open" role="button" tabindex="0">Check estimated revenue loss ›</span>` : ""));
-  if (shut("reviews")) tiles.push(L("reviews", "Reviews to reply"));
-  else tiles.push(T(summary.pending ? (summary.negative ? "red" : "amber") : "ok", "#/reviews", "Reviews to reply", inr.format(summary.pending),
+  if (has("reviews")) tiles.push(T(summary.pending ? (summary.negative ? "red" : "amber") : "ok", "#/reviews", "Reviews to reply", inr.format(summary.pending),
     summary.pending ? `${inr.format(summary.negative)} negative in this period` : "All replied"));
-  if (shut("reconciliation")) tiles.push(L("reconciliation", "Payouts to check"));
   if (pay?.cycles) tiles.push(T(pay.with_issues ? "red" : "ok", "#/reconciliation", "Payouts to check", inr.format(pay.with_issues),
     pay.with_issues ? (pay.discrepancy_total ? `${rupees(pay.discrepancy_total)} unexplained` : "mismatches to review") : `All ${inr.format(pay.reconciled)} checked payouts match`));
 

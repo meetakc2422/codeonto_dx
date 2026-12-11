@@ -86,6 +86,21 @@ class HiddenPagesTests(TestCase):
         staff = {k["code"] for k in self.as_user(self.staff).get(f"/api/brands/{self.brand.pk}/kpis", params).json()["kpis"]}
         self.assertIn("delivered_orders", staff)
 
+    def test_export_offers_only_open_sections(self):
+        url = f"/api/brands/{self.brand.pk}/report"
+        owner = self.as_user(self.owner)
+        every = [m["key"] for m in owner.get(url, {"check": 1}).json()["modules"]]
+        self.assertIn("payouts", every)
+        self.hide("reconciliation")
+        some = [m["key"] for m in owner.get(url, {"check": 1, "x": 1}).json()["modules"]]
+        self.assertNotIn("payouts", some)
+        self.assertNotIn("overview", some)  # the written summary covers everything, so it goes too
+        self.assertIn("overall", some)
+        self.hide("marketplace_sales")
+        self.assertEqual(owner.get(url, {"check": 1, "x": 2}).status_code, 403)
+        self.assertEqual(self.config(self.owner)["hidden_pages"], ["report"])
+        self.assertEqual(len(self.as_user(self.staff).get(url, {"check": 1}).json()["modules"]), len(every))
+
     def test_clients_cannot_change_their_own_pages(self):
         r = self.as_user(self.owner).patch(f"/api/staff/clients/{self.client_obj.pk}", {"hidden_pages": []}, format="json")
         self.assertEqual(r.status_code, 403)

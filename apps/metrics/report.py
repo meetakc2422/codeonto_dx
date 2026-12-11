@@ -50,6 +50,35 @@ MODULES = [
     ("months", "Month by month", "Sales, payout, ads and discounts for the last 6 months"),
     ("weekdays", "Weekdays vs weekends", "Average per day on weekdays (Mon-Fri) against weekends (Sat-Sun): sales, ads and the customer funnel"),
 ]
+# the dashboard page each section's figures come from: a client that can't open the page doesn't get the section
+SECTION_PAGES = {"overall": {"marketplace_sales", "marketplace_ops"}, "growth": {"marketplace_funnel"},
+                 "ads": {"marketplace_ads", "marketplace_discounts"}, "reputation": {"reviews"}, "complaints": {"tickets"},
+                 "payouts": {"reconciliation"}, "months": {"marketplace_sales", "reconciliation", "marketplace_ads"},
+                 "weekdays": {"marketplace_sales", "marketplace_ads", "marketplace_funnel"}}
+
+
+def report_open(user, client) -> bool:
+    """Every report is built on sales: without Sales Performance there is nothing to export."""
+    from apps.billing.access import unlocked
+    from apps.outlets.access import is_staff
+
+    return is_staff(user) or unlocked(client, "marketplace_sales")
+
+
+def open_sections(user, client) -> list:
+    """The report sections this login may get. The written overview and next steps sum up everything, so they come only
+    with every section open. Staff (and the daily WhatsApp report, which runs as staff) get all."""
+    from apps.billing.access import unlocked
+    from apps.outlets.access import is_staff
+
+    keys = [k for k, _, _ in MODULES]
+    if is_staff(user):
+        return keys
+    shut = {code for pages in SECTION_PAGES.values() for code in pages if not unlocked(client, code)}
+    ok = [k for k in keys if not (SECTION_PAGES.get(k, set()) & shut)]
+    return ok if not shut else [k for k in ok if k not in ("overview", "recommendations")]
+
+
 # the weekday/weekend tables: (title, KPI codes). Ratios are worked out from the group's own totals, not by averaging daily ratios.
 DAYTYPE_TABLES = [("Sales, weekday vs weekend", ["sales", "delivered_orders", "avg_order_value"]),
                   ("Ads, weekday vs weekend", ["ad_spend", "ad_sales", "ad_orders", "ad_roi"]),
@@ -270,6 +299,10 @@ def build(request, brand_id: int) -> dict:
 
     brand = get_brand(request.user, brand_id)
     require_page(request.user, brand.client, "report")
+    if not report_open(request.user, brand.client):
+        from rest_framework.exceptions import PermissionDenied
+
+        raise PermissionDenied("Your plan doesn't include sales figures, so there is no report to export.")
     start, end = _range(request)
     span = end - start + timedelta(days=1)
     p_end, p_start = start - timedelta(days=1), start - span
@@ -287,8 +320,10 @@ def build(request, brand_id: int) -> dict:
     cov = coverage(outlets, names, f["platform"], start, end)
     period = {"start": start.isoformat(), "end": end.isoformat(), "days": span.days, "prev_start": p_start.isoformat(), "prev_end": p_end.isoformat()}
     if request.query_params.get("check"):  # the Export page asks only for the data check while a person picks dates
-        return {"brand": brand.name, "period": period, "outlets": len(outlets), "coverage": cov, "modules": [{"key": k, "name": n, "about": a} for k, n, a in MODULES]}
-    valid = [k for k, _, _ in MODULES]
+        allowed = open_sections(request.user, brand.client)
+        return {"brand": brand.name, "period": period, "outlets": len(outlets), "coverage": cov,
+                "modules": [{"key": k, "name": n, "about": a} for k, n, a in MODULES if k in allowed]}
+    valid = open_sections(request.user, brand.client)
     raw = request.query_params.get("modules")  # absent: every module; present but empty: none (the headline numbers only)
     order = valid if raw is None else list(dict.fromkeys(m for m in raw.split(",") if m in valid))  # the order asked for is the order shown
     wanted = set(order)
@@ -441,6 +476,8 @@ def build(request, brand_id: int) -> dict:
     headline = []
     for title, code, unit, hib in (("Sales", "sales", "currency", True), ("Orders", "delivered_orders", "count", True),
                                    ("Average order value", "avg_order_value", "currency", True), ("Rating", "listing_rating", "rating", True)):
+        if code == "listing_rating" and "reputation" not in valid:  # ratings are a page this client can't open
+            continue
         v = cur_total.get(code)
         if v is not None:
             headline.append({"name": title, "unit": unit, "value": v, "change": _pct_change(v, prev_total.get(code)), "higher_is_better": hib})

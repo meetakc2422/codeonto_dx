@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from apps.masters.models import Industry, Kpi, Platform
 
 from apps.billing.access import EXTRA_PAGES, page_hidden, unlocked
+from apps.metrics.report import report_open
 
 from . import access
 from .catalog import CATALOGS
@@ -106,7 +107,7 @@ def brand_config(request, brand_id):
         "modules": [{"code": m.code, "name": m.name, "scope": m.scope, "hidden": page_hidden(b.client, m.code),
                      "locked": not staff and not unlocked(b.client, m.code)}
                     for m in modules],  # hidden ones stay listed (locked) so Overview can show their tiles as locked; the sidebar drops them
-        "hidden_pages": [c for c in EXTRA_PAGES if page_hidden(b.client, c)],
+        "hidden_pages": [c for c in EXTRA_PAGES if page_hidden(b.client, c) or (c == "report" and not report_open(request.user, b.client))],
         "kpis": [{"code": k.code, "name": k.name, "unit": k.unit, "higher_is_better": k.higher_is_better,
                   "module": k.module.code} for k in kpis],
         "connected_platforms": [{"code": p.code, "name": p.name} for p in mapped],
