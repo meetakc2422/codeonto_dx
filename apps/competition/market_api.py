@@ -275,9 +275,10 @@ def price_number(text) -> int | None:
     return round(n / 2) if re.search(r"for\s+two", text, re.I) else n
 
 
-def _add_costs(m, place, rows) -> None:
+def _add_costs(m, place, rows, max_reads: int | None = None, budget: float | None = None) -> None:
     """Sets cost_text, cost and own_cuisines (the restaurant's own cuisine tags) on each row from its info page (one call each, side by side).
-    What was read before is reused for a week; a restaurant whose page doesn't answer simply has neither, and is neither favoured nor held back for it."""
+    What was read before is reused for a week; a restaurant whose page doesn't answer simply has neither, and is neither favoured nor held back for it.
+    max_reads: read at most this many pages now, in the rows' order (the rest wait for a later visit); budget: stop waiting after this many seconds."""
     from concurrent.futures import ThreadPoolExecutor
     saved = {r.res_id: r for r in MarketRestaurant.objects.filter(platform=m.code, res_id__in=[x["res_id"] for x in rows])}
     todo = []
@@ -290,14 +291,19 @@ def _add_costs(m, place, rows) -> None:
             todo.append(row)
     if not todo or not hasattr(m, "profile"):
         return
+    todo = todo[:max_reads] if max_reads is not None else todo
 
     def read(row):
         try:
             return row, m.profile(place, row["res_id"])
         except m.Error:
             return row, None
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        got = list(pool.map(read, todo))
+    from concurrent.futures import wait
+    pool = ThreadPoolExecutor(max_workers=5)
+    futures = [pool.submit(read, row) for row in todo]
+    done, _ = wait(futures, timeout=budget)
+    pool.shutdown(wait=False, cancel_futures=True)  # pages still loading after the budget are left; the page doesn't wait for them
+    got = [f.result() for f in futures if f in done]
     for row, p in got:
         if not p:
             continue
@@ -313,6 +319,8 @@ SEARCH_SHOWN = 10  # restaurants a search shows at a time, on either app
 MORE_KEPT = 30 * 60  # seconds "Show more" can carry on from a search
 NEARBY_KM = 5  # a competitor farther than this is only suggested when too few are closer
 SUGGEST_POOL = 20  # restaurants whose own cuisine tags are checked before suggesting; read once, kept a week
+SUGGEST_READS = 8  # info pages read per visit at most, the best candidates first; the rest are read on later visits
+SUGGEST_BUDGET = 12  # seconds the suggestions wait for those pages
 RANK_FRESH = 30 * 60  # seconds a cuisine's ranking is kept (half an hour: ad slots move through the day), so reopening the page does not search again
 
 
@@ -363,7 +371,7 @@ def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: 
     ads=True only the ones that show up purely as ads, that is, who is paying for visibility on this food.
     cost_of {res_id: price} with our_cost: one whose price is far from ours (outside SIMILAR_PRICE) comes after the similarly priced; unknown prices are neutral.
     cuisines_of {res_id: [its own cuisine tags], or None when they couldn't be read} with our_cuisines: only restaurants that were checked are kept,
-    and of those only ones sharing a cuisine tag with ours (shares_cuisine), or whose tags couldn't be read. An app's list for a cuisine includes
+    and of those only ones sharing a cuisine tag with ours (shares_cuisine), or whose tags couldn't be read yet, which come after the checked matches. An app's list for a cuisine includes
     anywhere that sells the item (a momo shop with coffee on its menu is in the Coffee list), so the list alone doesn't say it is the same kind of place."""
     seen: dict[str, dict] = {}
     for tag, found in found_by_tag.items():
@@ -390,7 +398,8 @@ def pick_suggestions(found_by_tag: dict, ours: str | None, tracked: set, limit: 
     def off_price(c) -> bool:
         price = (cost_of or {}).get(c["res_id"])
         return bool(our_cost and price and not SIMILAR_PRICE[0] <= price / our_cost <= SIMILAR_PRICE[1])
-    good.sort(key=lambda c: (c["distance_km"] is not None and c["distance_km"] > NEARBY_KM, off_price(c), -len(c["cuisines"]),
+    unchecked = lambda c: cuisines_of is not None and cuisines_of.get(c["res_id"]) is None  # tags not read yet: only after the checked matches
+    good.sort(key=lambda c: (unchecked(c), c["distance_km"] is not None and c["distance_km"] > NEARBY_KM, off_price(c), -len(c["cuisines"]),
                             c["distance_km"] if c["distance_km"] is not None else 99, c["best_rank"]))
     return good[:limit]
 
@@ -483,7 +492,7 @@ def suggested(request, brand_id, outlet_id, platform):
     # final picks keep only places sharing a cuisine tag with ours, and put the similarly priced first.
     pool = pick_suggestions(found_by_tag, ours, tracked, limit=SUGGEST_POOL)
     try:
-        _add_costs(m, place, pool)
+        _add_costs(m, place, pool, max_reads=SUGGEST_READS, budget=SUGGEST_BUDGET)
         cuisines_of = {c["res_id"]: c.get("own_cuisines") or None for c in pool}  # None: its tags couldn't be read, so it isn't held back
     except Exception:  # noqa: BLE001  the check is a refinement: never cost the page its competitors
         cuisines_of = None

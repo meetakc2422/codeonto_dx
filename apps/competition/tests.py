@@ -219,6 +219,12 @@ class SuggestedCompetitorsTests(__import__("django.test", fromlist=["SimpleTestC
         self.assertEqual(sorted(c["name"] for c in got), ["Cafe", "Shake Bar", "Unread"])  # unread tags aren't held against it; unchecked ones are left out
         self.assertEqual(next(c for c in got if c["name"] == "Cafe")["own_cuisines"], ["Cafe", "Desserts"])
 
+    def test_checked_matches_come_before_unread_ones(self):
+        from .market_api import pick_suggestions
+        found = {"Coffee": [self._r("u", "Unread", km=0.5), self._r("c", "Cafe", km=2)]}
+        got = pick_suggestions(found, None, set(), cuisines_of={"u": None, "c": ["Cafe"]}, our_cuisines=["Coffee"])
+        self.assertEqual([c["name"] for c in got], ["Cafe", "Unread"])
+
     def test_without_the_check_nothing_is_left_out_for_cuisine(self):
         from .market_api import pick_suggestions
         found = {"Coffee": [self._r("m", "Momo Shop")]}
@@ -335,6 +341,35 @@ class AddCostsTests(TestCase):
         self.assertEqual((rows[0]["cost"], rows[1]["cost"]), (700, 450))
         self.assertNotIn("cost", rows[2])
         self.assertEqual(MarketRestaurant.objects.get(res_id="new").info["cost_text"], "₹450 for one")  # kept for next time
+
+
+class AddCostsLimitTests(TestCase):
+    """The suggestions read only a few info pages per visit, the first ones first, and don't wait past their budget."""
+
+    class SlowMarket(AddCostsTests.FakeMarket):
+        def profile(self, place, res_id):
+            if res_id == "slow":
+                import time
+                time.sleep(1.5)
+            return super().profile(place, res_id)
+
+    def test_reads_at_most_max_reads_in_order(self):
+        from .market_api import _add_costs
+        m = AddCostsTests.FakeMarket()
+        rows = [{"res_id": str(n), "name": str(n)} for n in range(5)]
+        _add_costs(m, {"lat": 1, "lng": 1}, rows, max_reads=2)
+        self.assertEqual(sorted(m.asked), ["0", "1"])
+        self.assertEqual([r.get("own_cuisines") for r in rows[:3]], [["North Indian"], ["North Indian"], None])
+
+    def test_a_slow_page_is_left_after_the_budget(self):
+        import time
+        from .market_api import _add_costs
+        rows = [{"res_id": "fast", "name": "F"}, {"res_id": "slow", "name": "S"}]
+        t = time.monotonic()
+        _add_costs(self.SlowMarket(), {"lat": 1, "lng": 1}, rows, budget=0.3)
+        self.assertLess(time.monotonic() - t, 1.2)
+        self.assertIn("own_cuisines", rows[0])
+        self.assertNotIn("own_cuisines", rows[1])
 
 
 class UpstreamErrorForStaffTests(SimpleTestCase):

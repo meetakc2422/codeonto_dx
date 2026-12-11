@@ -4769,7 +4769,7 @@ const zRating = (r) => (r.rating != null ? `${r.rating.toFixed(1)} ★${r.votes 
 async function loadMarketCuisines(outletId) {
   const box = $("#zCuisines"), form = $("#zSearch");
   if (!box || !form) return;
-  box.innerHTML = `<small class="muted">Reading your ${zName()} cuisines…</small>`;
+  box.innerHTML = `<small class="muted comp-loading"><i class="comp-spin"></i>Reading your ${zName()} cuisines…</small>`;
   try {
     const spot = zPeek(outletId)?.spot;
     const p = await api(`${zBase(outletId)}/cuisines`, spot ? { spot: JSON.stringify(spot) } : {});
@@ -4797,7 +4797,7 @@ const SEARCH_KINDS = [["", "All", "a restaurant, dish or cuisine"], ["restaurant
 async function loadSuggestedCompetitors(outletId, box, spot) {
   const slot = document.createElement("div");
   slot.className = "comp-suggest";
-  slot.innerHTML = `<small class="muted">Finding competitors near you with the same food…</small>`;
+  slot.innerHTML = `<small class="muted comp-loading"><i class="comp-spin"></i>Finding competitors near you with the same food… the first time in an area this can take up to half a minute</small>`;
   box.appendChild(slot);
   try {
     const p = await api(`${zBase(outletId)}/suggested`, spot ? { spot: JSON.stringify(spot) } : {});
