@@ -1,3 +1,5 @@
+import json
+
 from django.test import SimpleTestCase, override_settings
 
 from .graph import providers
@@ -100,6 +102,8 @@ from rest_framework.test import APIClient  # noqa: E402
 
 from apps.outlets.models import Client, ClientUser  # noqa: E402
 
+from .models import AssistantLog  # noqa: E402
+
 
 @override_settings(ANTHROPIC_API_KEY="a", ASSISTANT_DATABASE_URL="postgresql://x/y", ASSISTANT_SCOPE_SECRET="s")
 class StaffOnlyTests(TestCase):
@@ -108,7 +112,7 @@ class StaffOnlyTests(TestCase):
     def _chat(self, user):
         api = APIClient()
         api.force_authenticate(user)
-        with mock.patch("apps.assistant.graph.ask", return_value=("The answer.", [{"sql": "SELECT 1"}])), \
+        with mock.patch("apps.assistant.graph.ask_stream", return_value=iter([("answer", ("The answer.", [{"sql": "SELECT 1"}]))])), \
                 mock.patch("apps.assistant.graph.make_llm", return_value=object()):
             return api.post("/api/assistant/chat", {"message": "hi"}, format="json")
 
@@ -123,3 +127,85 @@ class StaffOnlyTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["answer"], "The answer.")
         self.assertNotIn("queries", res.data)
+
+
+class ToolThenAnswerFake(FakeModel):
+    """Asks for one query, then answers."""
+    calls = 0
+
+    def invoke(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            return AIMessage(content="", tool_calls=[{"name": "run_sql", "args": {"sql": "SELECT 1"}, "id": "c1"}])
+        return AIMessage(content="Sales were 1.")
+
+
+class StreamTurnTests(SimpleTestCase):
+    def test_steps_come_before_the_answer(self):
+        rows = {"columns": ["a"], "rows": [{"a": 1}], "truncated": False, "ms": 1}
+        with mock.patch("apps.assistant.graph.db.run", return_value=rows):
+            events = list(graph.ask_stream("sales?", "t-s1", None, "staff", "", llm=ToolThenAnswerFake()))
+        self.assertEqual(events[:2], [("step", "Looking up your data"), ("step", "Found 1 row")])
+        kind, (answer, trace) = events[-1]
+        self.assertEqual((kind, answer, trace[0]["sql"]), ("answer", "Sales were 1.", "SELECT 1"))
+
+
+def _events(body: bytes) -> list:
+    out = []
+    for block in body.decode().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines() if not line.startswith(":"))
+        if "event" in lines:
+            out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+@override_settings(ANTHROPIC_API_KEY="a", GEMINI_API_KEY="g", ASSISTANT_PROVIDER="anthropic", ASSISTANT_FALLBACK=True,
+                   ASSISTANT_DATABASE_URL="postgresql://x/y", ASSISTANT_SCOPE_SECRET="s")
+class StreamEndpointTests(TestCase):
+    def setUp(self):
+        self.api = APIClient()
+        self.api.force_authenticate(get_user_model().objects.create_user("boss", password="x", is_staff=True))
+
+    def _ask(self, runs):
+        """runs: one list of events (or an exception to raise after them) per model, in the order they are tried."""
+        tries = iter(runs)
+
+        def fake_stream(*args, **kwargs):
+            for item in next(tries):
+                if isinstance(item, Exception):
+                    raise item
+                yield item
+
+        with mock.patch("apps.assistant.graph.ask_stream", side_effect=fake_stream), mock.patch("apps.assistant.graph.make_llm"):
+            res = self.api.post("/api/assistant/chat/stream", {"message": "hi", "thread_id": "t1"}, format="json")
+            body = b"".join(res.streaming_content)  # the stream runs only as it is read, so read it while the mocks are on
+        self.assertEqual(res["Content-Type"], "text/event-stream")
+        return _events(body)
+
+    def test_steps_tokens_then_the_whole_answer(self):
+        events = self._ask([[("step", "Looking up your data"), ("token", "Sales "), ("token", "rose."), ("answer", ("Sales rose.", []))]])
+        self.assertEqual(events, [("step", "Looking up your data"), ("token", "Sales "), ("token", "rose."),
+                                  ("done", {"answer": "Sales rose.", "thread_id": "t1"})])
+        self.assertEqual(AssistantLog.objects.get().answer, "Sales rose.")
+
+    def test_the_other_model_answers_when_the_first_fails_before_writing(self):
+        events = self._ask([[("step", "Looking up your data"), RuntimeError("overloaded")], [("answer", ("From Gemini.", []))]])
+        self.assertEqual(events[-1], ("done", {"answer": "From Gemini.", "thread_id": "t1"}))
+
+    def test_a_failure_after_answer_text_is_an_error_not_a_second_answer(self):
+        events = self._ask([[("token", "Sales "), RuntimeError("cut off")], [("answer", ("From Gemini.", []))]])
+        self.assertEqual(events[-1][0], "error")
+        self.assertTrue(AssistantLog.objects.get().error.startswith("RuntimeError"))
+
+    def test_a_client_gets_a_plain_refusal(self):
+        user = get_user_model().objects.create_user("cust", password="x")
+        ClientUser.objects.create(user=user, client=Client.objects.create(name="Acme"), role="admin")
+        self.api.force_authenticate(user)
+        self.assertEqual(self.api.post("/api/assistant/chat/stream", {"message": "hi"}, format="json").status_code, 403)
+
+
+class MakeLlmTests(SimpleTestCase):
+    @override_settings(ANTHROPIC_API_KEY="a", ASSISTANT_MODEL="claude-sonnet-5-5")
+    def test_claude_is_built_without_a_temperature_it_would_refuse(self):
+        llm = graph.make_llm("anthropic")
+        self.assertEqual(llm.model, "claude-sonnet-5-5")

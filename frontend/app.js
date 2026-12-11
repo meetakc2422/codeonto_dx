@@ -6949,6 +6949,45 @@ function askMarkdown(text) {
   return out.join("");
 }
 
+// Ask over Server-Sent Events: the "Thinking…" bubble shows each step ("Looking up your data", "Found 12 rows") and then the answer
+// as it is written. Resolves with {answer, thread_id}; a refusal or failure throws like api() does.
+async function askStream(body) {
+  let res;
+  try {
+    res = await apiFetch(`${API}/assistant/chat/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  } catch (e) { console.error(e); throw userError("We couldn't reach SocialSpork. Check your internet connection and try again.", { status: 0 }); }
+  if (res.status === 401) { showLogin(); throw userError("Please log in"); }
+  if (!res.ok) {
+    const b = await res.json().catch(() => ({}));
+    throw userError(friendlyStatus(res.status, b), { status: res.status, body: b });
+  }
+  const bubble = () => $("#askThinking");
+  const box = $("#askMsgs");
+  let draft = "";
+  const show = (html) => { if (bubble()) { bubble().innerHTML = html; box.scrollTop = box.scrollHeight; } };
+  const reader = res.body.getReader(); const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    let chunk;
+    try { chunk = await reader.read(); } catch (e) { console.error(e); throw userError("The connection dropped before the answer finished. Please try again."); }
+    if (chunk.done) break;
+    buf += decoder.decode(chunk.value, { stream: true });
+    let cut;
+    while ((cut = buf.indexOf("\n\n")) >= 0) {
+      const raw = buf.slice(0, cut); buf = buf.slice(cut + 2);
+      const event = (raw.match(/^event: (.*)$/m) || [])[1];
+      const line = (raw.match(/^data: (.*)$/m) || [])[1];
+      if (!event || line == null) continue;  // ": start" and other comments
+      const data = JSON.parse(line);
+      if (event === "step") { draft = ""; bubble()?.classList.add("thinking"); show(`<span class="dots"><i></i><i></i><i></i></span> ${esc(data)}…`); }
+      else if (event === "token") { draft += data; show(askMarkdown(draft)); bubble()?.classList.remove("thinking"); }
+      else if (event === "done") return data;
+      else if (event === "error") throw userError(data.detail || "The assistant hit a problem answering that. Please try again.");
+    }
+  }
+  throw userError("The connection dropped before the answer finished. Please try again.");
+}
+
 async function sendAsk(text) {
   text = (text || "").trim();
   if (!text || assistant.busy) return;
@@ -6960,9 +6999,9 @@ async function sendAsk(text) {
   $("#askInput").value = ""; $("#askSend").disabled = true;
   try {
     const r = range();
-    const res = await api("/assistant/chat", {}, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+    const res = await askStream({
       message: text, thread_id: assistant.thread,
-      context: { brand_id: state.brandId, outlet_id: state.locationId, start: r.start, end: r.end, page: currentRoute() } }) });
+      context: { brand_id: state.brandId, outlet_id: state.locationId, start: r.start, end: r.end, page: currentRoute() } });
     assistant.thread = res.thread_id;
     try { sessionStorage.setItem("ss_ask_thread", res.thread_id); } catch { /* */ }
     $("#askThinking").outerHTML = `<div class="ask-msg bot">${askMarkdown(res.answer)}</div>`;

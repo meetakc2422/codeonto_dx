@@ -200,6 +200,7 @@ api = [
     path("clients/<int:client_id>/instagram/feed", instagram.feed),
     path("clients/<int:client_id>/instagram/search", instagram.search),
     path("assistant/chat", assistant.chat),
+    path("assistant/chat/stream", assistant.chat_stream),
     path("google/connections/<int:pk>", google_oauth.disconnect),
     path("google/connections/<int:pk>/sync", google_oauth.sync),
     path("clients/<int:client_id>/google", google_oauth.client_connections),

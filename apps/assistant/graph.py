@@ -41,8 +41,8 @@ def make_llm(provider: str | None = None):
                                       max_output_tokens=settings.ASSISTANT_GEMINI_MAX_TOKENS, timeout=90)
     from langchain_anthropic import ChatAnthropic
 
-    return ChatAnthropic(model=settings.ASSISTANT_MODEL, api_key=settings.ANTHROPIC_API_KEY, temperature=0,
-                         max_tokens=1500, timeout=90)
+    # no temperature: newer Claude models refuse any value but their default (a ValueError before the call is even sent)
+    return ChatAnthropic(model=settings.ASSISTANT_MODEL, api_key=settings.ANTHROPIC_API_KEY, max_tokens=1500, timeout=90)
 
 
 def _tools(client_id, trace: list, outlet_ids=None):
@@ -108,22 +108,46 @@ class EmptyAnswer(Exception):
     """The model finished without writing any text."""
 
 
-def ask(message: str, thread_key: str, client_id, who: str, page: str, llm=None, outlet_ids=None, strict: bool = False) -> tuple[str, list]:
-    """Run one turn. Returns (answer text, trace of the queries that were run). strict: raise EmptyAnswer instead of returning
-    the 'could not produce an answer' text, so the caller can try another model."""
+def _text(content) -> str:
+    """The plain text of a model message or chunk (Claude sends a list of blocks; tool calls and thinking are skipped)."""
+    if isinstance(content, str):
+        return content
+    return "".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+
+
+def ask_stream(message: str, thread_key: str, client_id, who: str, page: str, llm=None, outlet_ids=None, strict: bool = False):
+    """Run one turn, yielding what happens as it happens:
+        ("step", "Looking up your data")   a tool call or its result, for a progress line
+        ("token", "Sales ")                answer text as the model writes it (text written before a tool call is a draft:
+                                            the next "step" means it was not the answer)
+        ("answer", (text, trace))          last: the whole answer and the queries that were run
+    A model that does not stream sends no tokens; the answer still comes in the last event.
+    strict: raise EmptyAnswer instead of the 'could not produce an answer' text, so the caller can try another model."""
     from langgraph.errors import GraphRecursionError
 
     trace: list = []
     today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A %d %B %Y, %H:%M")
     graph = build_graph(client_id, parts(who, page, today, settings.ASSISTANT_MAX_ROWS, db.schema_text()), trace, llm, outlet_ids)
     config = {"configurable": {"thread_id": thread_key}, "recursion_limit": 2 * settings.ASSISTANT_MAX_STEPS + 2}
+    last = None
     try:
-        out = graph.invoke({"messages": [("user", message)]}, config)
+        for mode, data in graph.stream({"messages": [("user", message)]}, config, stream_mode=["messages", "updates"]):
+            if mode == "messages":
+                chunk, meta = data
+                if meta.get("langgraph_node") == "agent" and (t := _text(getattr(chunk, "content", ""))):
+                    yield "token", t
+            elif "agent" in (data or {}):
+                last = data["agent"]["messages"][-1]
+                for call in getattr(last, "tool_calls", None) or []:
+                    yield "step", "Checking which data is available" if call["name"] == "describe_schema" else "Looking up your data"
+            elif "tools" in (data or {}) and trace:
+                q = trace[-1]
+                yield "step", ("That query didn't work, trying another way" if q.get("error")
+                               else f"Found {q.get('total_rows', 0)} row{'' if q.get('total_rows') == 1 else 's'}")
     except GraphRecursionError:
-        return "That question is too broad for me to answer in one go. Try narrowing it, for example to one outlet or one week.", trace
-    last = out["messages"][-1]
-    text = last.content if isinstance(last.content, str) else "".join(
-        b.get("text", "") for b in last.content if isinstance(b, dict) and b.get("type") == "text")
+        yield "answer", ("That question is too broad for me to answer in one go. Try narrowing it, for example to one outlet or one week.", trace)
+        return
+    text = _text(last.content) if last is not None else ""
     if not text.strip():
         import logging
 
@@ -131,4 +155,12 @@ def ask(message: str, thread_key: str, client_id, who: str, page: str, llm=None,
                                             (getattr(last, "response_metadata", None) or {}).get("finish_reason"), getattr(last, "usage_metadata", None))
         if strict:
             raise EmptyAnswer("the model wrote no answer")
-    return text.strip() or "I could not produce an answer. Please rephrase the question.", trace
+    yield "answer", (text.strip() or "I could not produce an answer. Please rephrase the question.", trace)
+
+
+def ask(message: str, thread_key: str, client_id, who: str, page: str, llm=None, outlet_ids=None, strict: bool = False) -> tuple[str, list]:
+    """Run one turn. Returns (answer text, trace of the queries that were run)."""
+    for kind, data in ask_stream(message, thread_key, client_id, who, page, llm, outlet_ids, strict):
+        if kind == "answer":
+            return data
+    raise RuntimeError("the assistant ended without an answer")
