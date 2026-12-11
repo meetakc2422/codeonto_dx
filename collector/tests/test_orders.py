@@ -94,5 +94,49 @@ class StaleToken(unittest.TestCase):
                 orders._download({"csrf": "old"}, "1", "111", date(2026, 11, 10), date(2026, 11, 10))
 
 
+class RefusedStores(unittest.TestCase):
+    """A few stores Zomato refuses (a wrong id, a store the login cannot open) must not stop the stores after them.
+    Before: three refusals in a row ended the whole login's run, so every store listed after them stopped updating."""
+
+    def run_all(self, refused_ids, count=30, batch=10):
+        stores = [{"outlet_id": i, "res_id": 1000 + i, "account_id": 1, "brand": "B", "outlet_name": f"S{i}"} for i in range(count)]
+        asked = []
+
+        def download(cookies, uid, ids, a, b):
+            asked.append(ids.split(","))
+            if any(int(x) in refused_ids for x in ids.split(",")):
+                raise PermissionError("Zomato refused the order history request (403)")
+            return "ok"
+
+        cur = mock.MagicMock()
+        cur.fetchall.return_value = stores
+        txn = mock.MagicMock()
+        txn.__enter__.return_value = cur
+        with mock.patch.object(orders.db, "transaction", return_value=txn), \
+             mock.patch.object(orders.db, "get_account", return_value={"id": 1, "label": "main"}), \
+             mock.patch.object(orders.db, "load_credentials", return_value={}), \
+             mock.patch.object(orders.db, "mark_session_expired") as expired, \
+             mock.patch.object(orders, "_cookies", return_value={"csrf": "x"}), \
+             mock.patch.object(orders, "config", return_value={}), \
+             mock.patch.object(orders, "user_ids", return_value={"main": "1"}), \
+             mock.patch.object(orders, "BATCH", batch), mock.patch.object(orders.time, "sleep"), \
+             mock.patch.object(orders.alerts, "incident"), \
+             mock.patch.object(orders, "_download", side_effect=download), \
+             mock.patch.object(orders, "parse_report", side_effect=lambda text, outlets: [{"res": r} for r in outlets]), \
+             mock.patch.object(orders, "save", side_effect=lambda rows: len(rows)):
+            orders.run_all(["main"])
+        reached = {int(x) for ids in asked for x in ids}
+        return reached, expired
+
+    def test_three_refused_stores_in_the_middle_do_not_stop_the_stores_after_them(self):
+        reached, expired = self.run_all({1010, 1011, 1012})
+        self.assertTrue({1020, 1025, 1029} <= reached)   # the stores listed after the refused ones were still asked
+        expired.assert_not_called()                      # the login answered for the others: it is fine
+
+    def test_a_login_nothing_answers_for_is_still_flagged_expired(self):
+        _, expired = self.run_all(set(range(1000, 1030)))
+        expired.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

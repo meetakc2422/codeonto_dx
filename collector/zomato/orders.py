@@ -19,6 +19,7 @@ from decimal import Decimal, InvalidOperation
 
 from core import alerts, config as cfg, db, retry
 from core.common import ConfigError, log, require_env
+from core.refusals import Refusals
 
 from .item_sales import _headers
 from .outlets import _cookies
@@ -215,7 +216,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     today = datetime.now(IST).date()
     start, end = cfg.date_range(today - timedelta(days=DAYS - 1), today)
     spans = windows(start, end)
-    ok, dead, skipped, saved_total, failures = True, set(), set(), 0, []
+    ok, skipped, saved_total, failures = True, set(), 0, []
+    refusals = Refusals("zomato orders")  # a refused store is skipped and counted; a login is expired only when none of its stores answered
     by_login: dict[int, list] = {}
     for s in stores:
         acc_id = s["account_id"] if s["account_id"] in by_id else default
@@ -247,24 +249,19 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
 
     def one_by_one(acc_id: int, group: list, why: str) -> int:
         nonlocal ok
-        label, saved, refused = by_id[acc_id]["label"], 0, 0
+        saved = 0
         log.warning("zomato orders: a batch of %s stores failed (%s); trying them one by one", len(group), why)
         for s in group:
+            if refusals.is_dead(acc_id):
+                break
             try:
                 saved += fetch(acc_id, [s])
                 worked.add(acc_id)
-                refused = 0
+                refusals.success(acc_id)
             except PermissionError as pe:
                 ok = False
-                refused += 1
                 failures.append(f"PermissionError: {str(pe)[:160]}")
-                log.warning("zomato orders %s · %s (%s) refused by Zomato for login '%s': %s", s["brand"], s["outlet_name"], s["res_id"], label, pe)
-                if refused >= 3:  # three stores in a row refused: the login or Zomato itself is the problem, not one store
-                    dead.add(acc_id)
-                    log.error("zomato orders: login '%s' keeps being refused; stopping its stores this run", label)
-                    db.mark_session_expired(acc_id, f"zomato orders: {pe}")
-                    alerts.incident(f"Zomato session expired: {label}", str(pe), f"Use Log in again on the Sessions page, or run `python run.py zomato session --account {label}`.")
-                    break
+                refusals.refused(acc_id, f"{s['brand']} · {s['outlet_name']} ({s['res_id']})", pe)
             except Exception as se:  # noqa: BLE001
                 ok = False
                 failures.append(f"{type(se).__name__}: {str(se)[:160]}")
@@ -276,7 +273,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         label = by_id[acc_id]["label"]
         for i in range(0, len(mine), max(1, BATCH)):
             group = mine[i:i + max(1, BATCH)]
-            if acc_id in dead:
+            if refusals.is_dead(acc_id):
                 break
             if not first:
                 time.sleep(random.uniform(*PACE_SEC))
@@ -284,22 +281,16 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             try:
                 saved = fetch(acc_id, group)
                 worked.add(acc_id)
+                refusals.success(acc_id)
             except PermissionError as e:
-                if acc_id not in worked:
-                    # nothing worked yet for this login: the saved Zomato login is really stale
-                    dead.add(acc_id)
-                    ok = False
-                    log.error("zomato orders: login '%s' was refused (%s); its stores are skipped this run", label, e)
-                    db.mark_session_expired(acc_id, f"zomato orders: {e}")
-                    alerts.incident(f"Zomato session expired: {label}", str(e), f"Use Log in again on the Sessions page, or run `python run.py zomato session --account {label}`.")
-                    break
-                # the login worked on earlier batches, so a refusal now is most likely one store this login cannot see: go one at a time
+                # a refusal is judged store by store: the stores this login cannot open are skipped, the rest still run
                 saved = one_by_one(acc_id, group, f"refused ({e})")
             except Exception as e:  # noqa: BLE001
                 # one bad store must not hold up the rest of its batch: try the stores one at a time
                 saved = one_by_one(acc_id, group, f"{type(e).__name__}: {str(e)[:220]}")
             saved_total += saved
             log.info("zomato orders (%s): %s stores, %s order lines, %s to %s", label, len(group), saved, start, end)
+    refusals.summary()  # a login that was refused and never answered is flagged expired here, after every store has had its turn
     if len(failures) >= max(3, len(stores) // 5):
         alerts.incident("Zomato order history failing", f"{len(failures)} of {len(stores)} stores failed. Example: {failures[0]}",
                         "Check the collector window and the Zomato login. Order history for those stores is not up to date.")
