@@ -402,6 +402,25 @@ def save(cur, outlet_id: int, cycle: dict, statement: dict, orders: list[dict] |
     return cycle_id
 
 
+def paid_cycle_changed(name: str, saved_net, cycle: dict) -> str | None:
+    """A cycle we hold as paid and checked that the platform now shows differently (held, reversed, a new amount): a line for
+    ops, else None. Such a cycle is read again, so our copy follows; the line says it happened."""
+    period = f"{cycle['start_date']:%d %b} to {cycle['end_date']:%d %b}"
+    if cycle["status"] != "PAID":
+        return f"{name} {period}: was paid, now {cycle['status'] or 'no status'} on the platform"
+    if saved_net is not None and cycle["net_payout"] is not None and abs(Decimal(cycle["net_payout"]) - Decimal(saved_net)) > PAYOUT_TOLERANCE:
+        return f"{name} {period}: paid {saved_net} in our copy, now {cycle['net_payout']} on the platform"
+    return None
+
+
+def report_paid_changes(platform: str, changed: list[str]) -> None:
+    if changed:
+        for line in changed:
+            log.warning("%s payouts: paid payout changed: %s", platform, line)
+        alerts.incident(f"{platform.title()} changed a paid payout", f"{len(changed)} paid payout(s) now differ: " + "; ".join(changed[:12]),
+                        "They were read again, so the dashboard shows the platform's figures now. Check them on the partner site.")
+
+
 def _session_headers(cookies: dict) -> dict:
     return {**_headers(cookies), "content-type": "application/json", "user-agent": cfg.user_agent(), "x-zomato-source-identifier": "merchant_finance"}
 
@@ -541,9 +560,9 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        WHERE bo.is_active AND z.is_active ORDER BY bo.id""")
         stores = cur.fetchall()
         stores = cfg.keep_stores(stores)  # ONLY_RES_IDS (backfill)
-        cur.execute("""SELECT outlet_id, start_date, end_date FROM payout_cycles
+        cur.execute("""SELECT outlet_id, start_date, end_date, net_payout FROM payout_cycles
                        WHERE platform = 'zomato' AND reconciled_at IS NOT NULL AND upper(status) = 'PAID'""")
-        finished = {(r["outlet_id"], r["start_date"], r["end_date"]) for r in cur.fetchall()}
+        finished = {(r["outlet_id"], r["start_date"], r["end_date"]): r["net_payout"] for r in cur.fetchall()}  # paid and checked: its amount
         cur.execute("SELECT outlet_id, res_id, month FROM payout_months WHERE final")
         settled = {(r["outlet_id"], r["res_id"], r["month"]) for r in cur.fetchall()}
     if not stores:
@@ -566,6 +585,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
 
     again = []  # stores that failed on something unexpected: one more go at the end
 
+    changed = []  # paid payouts the platform now shows differently: read again, and ops told
     pause = {"until": 0.0, "count": 0}  # a 429 makes every worker wait until `until`
     paused = []  # stores a 429 interrupted: they go round again after the pause
 
@@ -609,8 +629,14 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                     return
                 # a cycle that is PAID in our copy and still PAID on Zomato is done; if Zomato now says something else
                 # (a held or reversed payout), read it again so our status follows
-                if not force and (s["outlet_id"], cycle["start_date"], cycle["end_date"]) in finished and cycle["status"] == "PAID":
-                    continue  # (--force reads it again anyway, e.g. to pick up columns the parser did not keep before)
+                key = (s["outlet_id"], cycle["start_date"], cycle["end_date"])
+                if key in finished:
+                    change = paid_cycle_changed(f"{s['brand']} · {s['outlet_name']} ({res_id})", finished[key], cycle)
+                    if change:
+                        with lock:
+                            changed.append(change)
+                    elif not force:
+                        continue  # (--force reads it again anyway, e.g. to pick up columns the parser did not keep before)
                 statement = fetch_statement(cookies, res_id, cycle)
                 orders, new_columns = None, []
                 if cycle["status"] == "PAID":
@@ -688,6 +714,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         time.sleep(retry.ROUND_WAIT)
         for s in again:
             work(s, last=True)
+    report_paid_changes("zomato", changed)
     log.info("zomato payouts: %s monthly figures saved", tally["months"])
     log.info("zomato payouts: %s cycles saved, %s reconciled (%s orders), %s waiting for the next run, %s not ready, %s stores without access, %s failed",
              tally["cycles"], tally["reconciled"], tally["orders"], tally["deferred"], tally["not_ready"], tally["no_access"], tally["failed"])

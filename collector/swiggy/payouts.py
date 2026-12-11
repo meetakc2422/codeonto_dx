@@ -23,7 +23,7 @@ from core import alerts, config as cfg, db, retry
 from core.refusals import Refusals
 from core.common import ConfigError, log, require_env
 
-from zomato.payouts import ReportFormatChanged, RateLimited, _header, money, save
+from zomato.payouts import ReportFormatChanged, RateLimited, _header, money, paid_cycle_changed, report_paid_changes, save
 
 API = cfg.text("SWIGGY_COMPOSER_URL", "https://vhc-composer.swiggy.com/query")
 ORIGIN = cfg.text("SWIGGY_FINANCE_ORIGIN", "https://partner.swiggy.com")
@@ -281,9 +281,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        WHERE bo.is_active AND s.is_active ORDER BY bo.id""")
         stores = cur.fetchall()
         stores = cfg.keep_stores(stores)  # ONLY_RES_IDS (backfill)
-        cur.execute("""SELECT outlet_id, start_date, end_date FROM payout_cycles
+        cur.execute("""SELECT outlet_id, start_date, end_date, net_payout FROM payout_cycles
                        WHERE platform = 'swiggy' AND reconciled_at IS NOT NULL AND upper(status) = 'PAID'""")
-        finished = {(r["outlet_id"], r["start_date"], r["end_date"]) for r in cur.fetchall()}
+        finished = {(r["outlet_id"], r["start_date"], r["end_date"]): r["net_payout"] for r in cur.fetchall()}  # paid and checked: its amount
+    changed = []  # paid payouts Swiggy now shows differently: read again, and ops told
     tokens = {a["id"]: db.load_credentials(a).get("access_token") for a in accs.values()}
     stores = [s for s in stores if tokens.get(s["account_id"])]
     if not stores:
@@ -316,8 +317,13 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             for cycle in cycles:
                 if stop.is_set() or refusals.is_dead(acc_id):
                     return
-                if (s["outlet_id"], cycle["start_date"], cycle["end_date"]) in finished:
-                    continue
+                key = (s["outlet_id"], cycle["start_date"], cycle["end_date"])
+                if key in finished:
+                    change = paid_cycle_changed(f"{s['brand']} · {s['outlet_name']} ({res_id})", finished[key], cycle)
+                    if not change:
+                        continue
+                    with lock:
+                        changed.append(change)
                 statement = fetch_statement(token, res_id, cycle)
                 if statement is None:
                     continue
@@ -400,6 +406,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         alerts.incident("Swiggy payout annexure changed", f"{len(odd)} annexure(s) were not in the expected layout:\n" + "\n".join(odd[:8]) + (f"\n…and {len(odd) - 8} more" if len(odd) > 8 else ""),
                         "Open one of these payouts' annexure in the Swiggy partner dashboard, then update collector/swiggy/payouts.py to match (python inspect_swiggy_annexure.py <login> <swiggy_id> shows a file's layout).")
         tally["failed"] += 1
+    report_paid_changes("swiggy", changed)
     log.info("swiggy payouts: %s cycles saved, %s reconciled (%s orders), %s waiting for the next run, %s not ready, %s refused, %s skipped (login expired), %s failed",
              tally["cycles"], tally["reconciled"], tally["orders"], tally["deferred"], tally["not_ready"], len(refusals.skipped), tally["skipped_expired"], tally["failed"])
     return not tally["failed"]

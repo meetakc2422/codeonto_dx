@@ -114,3 +114,26 @@ class RateLimitPause(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(self.done, set())
         payouts.alerts.incident.assert_called_once()  # one alert, not one per worker
+
+
+class PaidPayoutChanged(unittest.TestCase):
+    """A payout we hold as paid and checked is skipped, unless the platform now shows it differently: then it is read again and ops are told."""
+
+    def cycle(self, status="PAID", net="6157.19"):
+        from datetime import date
+        from decimal import Decimal
+        return {"start_date": date(2026, 11, 30), "end_date": date(2026, 12, 6), "status": status, "net_payout": Decimal(net)}
+
+    def test_the_same_paid_payout_is_not_a_change(self):
+        self.assertIsNone(payouts.paid_cycle_changed("G", "6157.40", self.cycle()))  # rounding
+
+    def test_a_new_amount_or_status_is(self):
+        self.assertIn("paid 6000 in our copy, now 6157.19 on the platform", payouts.paid_cycle_changed("G", "6000", self.cycle()))
+        self.assertIn("was paid, now ON HOLD on the platform", payouts.paid_cycle_changed("G", "6157.19", self.cycle("ON HOLD")))
+
+    def test_changes_are_sent_in_one_email(self):
+        with mock.patch.object(payouts.alerts, "incident") as incident:
+            payouts.report_paid_changes("zomato", [])
+            incident.assert_not_called()
+            payouts.report_paid_changes("zomato", ["a", "b"])
+            incident.assert_called_once()
