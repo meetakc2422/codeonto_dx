@@ -10,7 +10,7 @@ from apps.outlets.access import get_brand, in_scope, is_staff, membership, outle
 
 from .models import Review, ReviewContact, ReviewContactView, ReviewReply
 from .reply_access import modes_for
-from .topics import TOPIC_LABELS, topic_q, topics_of
+from .topics import TOPIC_LABELS, topic_filter, topics_of
 
 RATING_BANDS = {"neg": (1, 2), "mid": (3, 3), "pos": (4, 5)}
 
@@ -56,7 +56,7 @@ def brand_reviews(request, brand_id):
     if qp.get("q"):
         qs = qs.filter(body__icontains=qp["q"])
     if qp.get("topic"):
-        qs = qs.filter(topic_q(qp["topic"]))
+        qs = topic_filter(qs, qp["topic"])  # sorted exactly as the counts above are, denials included
     offset, limit = int(qp.get("offset", 0)), min(int(qp.get("limit", 25)), 200)
     if qp.get("contact") == "shared":
         qs = qs.filter(contact__shared=True)

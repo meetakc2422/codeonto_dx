@@ -1,0 +1,66 @@
+from django.test import SimpleTestCase, TestCase
+
+from .topics import TOPIC_LABELS, topic_filter, topics_of
+
+CASES = [
+    # a denied problem is not the topic
+    ("Food was not cold at all, very hot", []),
+    ("Beautiful vibes and scenery. Food was delicious and we have no complaints!", []),
+    ("never late, always on time", []),
+    ("khana thanda nahi tha", []),
+    ("Great chicken burgers. Also, the meat is never stale", []),
+    ("this place has never disappointed me", []),
+    ("nothing was missing", []),
+    ("no hair or anything, very clean", []),
+    # denying these is still a complaint about the topic
+    ("not tasty", ["taste"]),
+    ("no taste at all", ["taste"]),
+    ("the taste was not good", ["taste"]),
+    ("not worth the money", ["price"]),
+    ("not helpful at all", ["service"]),
+    ("not up to the standard", ["quality"]),
+    ("sprite was not cold", ["cold"]),
+    ("not even chilled atleast not even cold", ["cold"]),
+    ("I have never been disappointed so much in a burger", ["quality"]),
+    # plain mentions, English and Hinglish
+    ("food was cold", ["cold"]),
+    ("delivery was late and cold", ["cold", "service"]),
+    ("found a hair in the burger", ["food_safety"]),
+    ("bht thanda tha n maza nhi aaya", ["cold"]),
+    ("Bht hi jada bekar hai badbu ari thi", ["freshness", "quality"]),
+    ("totally black like jala hua", ["cooking"]),
+    ("Did not receive fries", ["items"]),
+    ("Did not get the sauce", ["items"]),
+    ("The fries did not get cooked at all it was raw", ["cooking"]),
+    ("fries nahi mila", ["items"]),
+]
+
+
+class TopicsTests(SimpleTestCase):
+    def test_sentences(self):
+        for text, want in CASES:
+            with self.subTest(text=text):
+                self.assertEqual(topics_of(text), want)
+
+
+class TopicFilterTests(TestCase):
+    """The list under a topic shows exactly the reviews its count counted."""
+
+    def test_filter_matches_counts(self):
+        from datetime import datetime, timezone
+        from apps.masters.models import Industry, Platform
+        from apps.outlets.models import Brand, BrandOutlet, Client
+        from .models import Review
+        client = Client.objects.create(name="C")
+        brand = Brand.objects.create(client=client, name="B", industry=Industry.objects.first())
+        outlet = BrandOutlet.objects.create(brand=brand, outlet_name="O")
+        zomato = Platform.objects.get(pk="zomato")
+        for i, (text, _) in enumerate(CASES + [("lovely evening", [])]):
+            Review.objects.create(outlet=outlet, platform=zomato, external_review_id=str(i), body=text, rating=3,
+                                  reviewed_at=datetime(2026, 11, 1, tzinfo=timezone.utc))
+        qs = Review.objects.all()
+        for slug in list(TOPIC_LABELS) + ["other"]:
+            want = {r.body for r in qs if (slug in topics_of(r.body)) or (slug == "other" and not topics_of(r.body))}
+            with self.subTest(slug=slug):
+                self.assertEqual({r.body for r in topic_filter(qs, slug)}, want)
+        self.assertFalse(topic_filter(qs, "nonsense").exists())
