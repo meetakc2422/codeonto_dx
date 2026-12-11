@@ -41,6 +41,15 @@ RISKY = re.compile(r"stomach|food poison|vomit|puk(e|ing)|diarrh|hospital|infect
 TRANSIT = re.compile(r"(^|[^a-z])(late|delay|cold|took too long|spill|leak|damaged|crushed|squashed|messy|rider|delivery (boy|guy|partner|person)|"
                      r"rough handling|tampered|box (open|damaged))", re.I)  # whole words only: "plates" is not "late"
 # the food itself was criticised: then the delivery line is never offered, even if the order was also late or cold
+# the customer says it costs too much: the reply stands by the price instead of apologising for it
+PRICE = re.compile(r"(^|[^a-z])(price|pricey|cost|costly|expensive|overpriced|over priced|rip ?off|loot|not worth|value for money|vfm|bill|charg)", re.I)
+PRICE_ANGLES = [  # one per reply, so price replies don't all say the same thing
+    "mention that you never cut corners on what goes into the food",
+    "say you hope the food itself makes it feel worth it next time",
+    "say quality and portions are what the price stands for",
+    "say you would love for them to try a few more dishes and judge again",
+    "simply note their view on the price and say the team takes pride in every plate",
+]
 FOOD_FAULT = re.compile(r"(^|[^a-z])(tast|fresh|stale|missing|wrong|quantity|portion|size|raw|oily|burnt|bland|salty|undercook|overcook|smell|rotten)", re.I)
 # each reply gets one opening move and one closing idea at random, worded by the model, so no two replies share a shape
 OPEN_HAPPY = [
@@ -123,6 +132,13 @@ def build_prompt(review: dict, instructions: str, recent: str) -> str:
     greet = (random.choice([f'Open with "Hi {name},"', f'Open with "Dear {name},"', f'Open with "{name},"',
                             f"Use the name {name} once, naturally, in the first sentence (not as a separate greeting)"])
              if name else "Their name is not known: do not use a name or a greeting like \"Dear customer\"")
+    price = ""
+    if PRICE.search(review.get("body") or ""):
+        price = ("\n- They comment on the PRICE or value. Do NOT apologise for the prices, do NOT agree they are high, a ripoff or "
+                 "not worth it, and do NOT say anyone is checking the prices. Stand by the price, politely and confidently, never "
+                 f"defensive or sarcastic. For the price, {random.choice(PRICE_ANGLES)}, in your own words and in a few words only. "
+                 "If they liked something, say so first. If they ALSO raise a separate problem (taste, cold food, staff, a missing "
+                 "item), say sorry for that one only. Never invent a dish.")
     transit = ""
     if not dine and TRANSIT.search(review.get("body") or "") and not FOOD_FAULT.search(review.get("body") or ""):
         transit = ("\n- The review mentions delivery trouble. ONLY IF the problem is the journey itself (late arrival, spilled or leaking, "
@@ -152,7 +168,7 @@ Rules:
 - Never offer refunds, discounts or compensation, never ask them to contact you (unless the extra rules give a number), and never promise a specific change.
 - Do not wish them a good day, week or evening. Do not add a sign-off or team name; it is added separately.
 - Banned phrases: {BANNED}.
-- Every reply must read differently from the ones under RECENT REPLIES: a different first word, a different shape.{place}{transit}
+- Every reply must read differently from the ones under RECENT REPLIES: a different first word, a different shape.{place}{transit}{price}
 {extra}
 These show the TONE only; never copy their sentences:
 {EXAMPLES}

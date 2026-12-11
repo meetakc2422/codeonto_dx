@@ -34,6 +34,12 @@ class ReplyRulesTests(unittest.TestCase):
         self.assertNotIn("user_218144442", p)
         self.assertIn("Akshay", p)
 
+    def test_price_complaints_stand_by_the_price(self):
+        p = replies.build_prompt({"author_name": "Vinod", "rating": 1, "body": "Very high cost. Ripoff is the word"}, "", "")
+        self.assertIn("Do NOT apologise for the prices", p)
+        p = replies.build_prompt({"author_name": "Vinod", "rating": 5, "body": "Lovely dimsum"}, "", "")
+        self.assertNotIn("PRICE", p)
+
     def test_word_after_the_greeting_is_lower_case(self):
         self.assertEqual(replies.tidy("Hello Deeksha, We are sorry.\nTruly."), "Hello Deeksha, we are sorry. Truly.")
         self.assertEqual(replies.tidy("Niharika Sharma, We regret it."), "Niharika Sharma, we regret it.")
