@@ -42,7 +42,21 @@ def credentials_from(data: dict):
     return creds
 
 
+def kept_in_database(account: str) -> bool:
+    """A client who connected Google from the dashboard has their login in the database (db:google:<id>), refreshed on every
+    use: there is no session file to renew and no browser login to open."""
+    from core import db
+    try:
+        with db.transaction() as cur:
+            return (db.get_account(cur, "google", account)["credentials_ref"] or "").startswith("db:google:")
+    except Exception:  # noqa: BLE001  not in the database (or no database): treat it as a file-based login
+        return False
+
+
 def run(account: str, headless: bool = False) -> bool:
+    if kept_in_database(account):
+        log.info("Google account '%s' connected from the dashboard: its login is kept in the database, nothing to renew", account)
+        return True
     try:
         cfg = config(account)
     except ConfigError as e:
