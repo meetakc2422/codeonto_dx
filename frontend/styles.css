@@ -1959,6 +1959,7 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 /* Clients page: which pages a client can see */
 .page-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 24px; }
 .page-picks .check { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+.page-picks .pp-group { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 0 0 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
 
 /* Overview: a tile whose page is not in the plan or switched off for the client */
 .ov-t.locked { --tone: #cbd5e1; background: #f8fafc; border-style: dashed; color: #94a3b8; cursor: default; }

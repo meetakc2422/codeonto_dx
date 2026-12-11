@@ -3686,9 +3686,9 @@ function showChanges(fresh, one, summary, online) {
 
 async function checkOffline() {
   if (document.hidden || !state.me) return;
+  if (state.config?.modules.find((m) => m.code === "store_uptime")?.locked) return;  // Offline hours not in the plan or switched off: no popups either
   let changes;
   try {
-  if (state.config?.modules.find((m) => m.code === "store_uptime")?.locked) return;  // Offline hours not in the plan or switched off: no popups either
     changes = await api("/uptime/changes", state.me.is_staff && state.brandId ? { brand_id: state.brandId } : {});
   } catch { return; }  // try again next minute; a popup is never worth an error message
 
@@ -5843,14 +5843,14 @@ async function renderClient(page, clientId) {
     </div>
 
     <div class="card" style="margin-bottom:16px">
-      <div class="card-head">
-    <div class="card" style="margin-bottom:16px">
       <div class="card-head"><h3>Pages ${esc(c.name)} can see</h3><button class="btn blue" id="pagesSave">Save pages</button></div>
       <p class="muted" style="margin:0 0 12px">Untick a page to take it off ${esc(c.name)}'s sidebar and block it for all their logins. Overview is always on. You (staff) still see every page, marked "hidden".</p>
-      <div class="page-picks" id="pagePicks">${["Reputation", "Aggregator management"].map((g) => `<div><div class="nav-group" style="padding-left:0">${g}</div>
+      <div class="page-picks" id="pagePicks">${["Reputation", "Aggregator management"].map((g) => `<div><div class="pp-group">${g}</div>
         ${c.page_choices.filter((p) => p.group === g).map((p) => `<label class="check"><input type="checkbox" data-page="${p.code}" ${c.hidden_pages.includes(p.code) ? "" : "checked"}> ${esc(p.name)}</label>`).join("")}</div>`).join("")}</div>
     </div>
 
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head">
         <h3>Platform IDs</h3>
         <div class="segmented" id="idTabs">${ID_TABS.map((t) => `<button data-p="${t.code}" class="${t.code === clientView.platform ? "active" : ""}">${t.label} · ${c.ids[t.code]}</button>`).join("")}</div>
       </div>
@@ -5903,8 +5903,6 @@ async function renderClient(page, clientId) {
       toast("Client saved"); renderClient(page, clientId);
     } catch (err) { toast(userMessage(err)); }
   });
-  $("#reportTest").addEventListener("click", async (e) => {
-    const phone = prompt("Send yesterday's report on WhatsApp to which number? (use your own to check it)");
   $("#pagesSave").addEventListener("click", async (e) => {
     const hidden = [...$("#pagePicks").querySelectorAll("[data-page]")].filter((x) => !x.checked).map((x) => x.dataset.page);
     e.target.disabled = true;
@@ -5914,6 +5912,8 @@ async function renderClient(page, clientId) {
     } catch (err) { toast(userMessage(err)); }
     e.target.disabled = false;
   });
+  $("#reportTest").addEventListener("click", async (e) => {
+    const phone = prompt("Send yesterday's report on WhatsApp to which number? (use your own to check it)");
     if (!phone) return;
     e.target.disabled = true;
     try {
