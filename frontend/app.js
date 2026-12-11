@@ -6498,6 +6498,8 @@ const ASK_EXAMPLES = [
 ];
 
 function ensureAssistant() {
+  // staff only for now; remove it if a client logs in on the same page after a staff member
+  if (!state.me?.is_staff) { $("#askBtn")?.remove(); $("#askPanel")?.remove(); return; }
   if ($("#askBtn")) return;
   document.body.insertAdjacentHTML("beforeend", `
     <button id="askBtn" class="ask-fab" title="Ask Codeonto Assistant">${icon("ai_replies")}<span>Ask</span></button>

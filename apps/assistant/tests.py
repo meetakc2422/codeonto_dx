@@ -102,8 +102,8 @@ from apps.outlets.models import Client, ClientUser  # noqa: E402
 
 
 @override_settings(ANTHROPIC_API_KEY="a", ASSISTANT_DATABASE_URL="postgresql://x/y", ASSISTANT_SCOPE_SECRET="s")
-class QueriesVisibilityTests(TestCase):
-    """The SQL behind an answer is shown to Codeonto staff only, never to a customer."""
+class StaffOnlyTests(TestCase):
+    """The assistant, and the SQL behind its answers, are for Compass staff only."""
 
     def _chat(self, user):
         api = APIClient()
@@ -112,13 +112,11 @@ class QueriesVisibilityTests(TestCase):
                 mock.patch("apps.assistant.graph.make_llm", return_value=object()):
             return api.post("/api/assistant/chat", {"message": "hi"}, format="json")
 
-    def test_customer_gets_the_answer_without_queries(self):
+    def test_a_client_is_refused_even_as_client_admin(self):
         user = get_user_model().objects.create_user("cust", password="x")
         ClientUser.objects.create(user=user, client=Client.objects.create(name="Acme"), role="admin")
         res = self._chat(user)
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.data["answer"], "The answer.")
-        self.assertEqual(res.data["queries"], [])
+        self.assertEqual(res.status_code, 403)
 
     def test_staff_still_sees_the_queries(self):
         res = self._chat(get_user_model().objects.create_user("boss", password="x", is_staff=True))
