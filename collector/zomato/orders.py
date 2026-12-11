@@ -2,14 +2,16 @@
 
 Asks Zomato's merchant dashboard for each store's order-history report (the same download the Order history page offers),
 reads the zip + CSV straight from memory (nothing is written to disk) and keeps one row per item per order. Customer
-columns (name, id, phone) are never read. Runs once a day: it re-reads the last ORDERS_DAYS days (default 2), and saving
-is an upsert, so running twice is harmless. The first run for an outlet can backfill: BACKFILL_FROM / BACKFILL_TO.
+columns (name, id, phone) are never read. Runs several times each morning: it re-reads the last ORDERS_DAYS days (default 2), and saving
+is an upsert, so running twice is harmless. A run leaves out the stores that already have yesterday (see `pending`), so the
+later runs of the day only ask for what Zomato had not published yet; --force or a backfill reads everything. The first run for an outlet can backfill: BACKFILL_FROM / BACKFILL_TO.
 
 The report request carries the merchant user's id ("uuid"): set it per login in ORDER_USER_IDS=main:123456789,other:987654321.
 """
 
 import csv
 import io
+import os
 import random
 import re
 import time
@@ -193,6 +195,25 @@ def windows(start: date, end: date) -> list[tuple[date, date]]:
     return out
 
 
+def pending(stores: list, have: set) -> list:
+    """The stores whose yesterday is not in yet. `have`: outlet ids already holding yesterday's orders, read after that day ended."""
+    return [s for s in stores if s["outlet_id"] not in have]
+
+
+def yesterday_cutoff(now: datetime) -> tuple[date, datetime]:
+    """(yesterday's service day, the moment it ended). A store counts as having yesterday only when some of its orders for that day
+    were saved after it ended: an order read during the day itself says nothing about the evening and the late night."""
+    today = cfg.business_date(now)
+    ended = datetime.combine(today, datetime.min.time(), tzinfo=IST) + timedelta(hours=cfg.mapping("meal_windows")["windows"][0]["from"])
+    return today - timedelta(days=1), ended
+
+
+def outlets_with_yesterday(cur, now: datetime) -> set:
+    day, ended = yesterday_cutoff(now)
+    cur.execute("SELECT DISTINCT outlet_id FROM order_lines WHERE platform = 'zomato' AND order_date = %s AND created_at >= %s", (day, ended))
+    return {r["outlet_id"] for r in cur.fetchall()}
+
+
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     try:
         config("")
@@ -209,6 +230,14 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if not stores:
         log.info("zomato orders: no Zomato ids are mapped to stores yet")
         return True
+    # The job runs again through the morning until Zomato has published yesterday: stores that already have it are left alone.
+    if not (force or os.getenv("ONLY_RES_IDS") or os.getenv("BACKFILL_FROM") or os.getenv("BACKFILL_TO")):
+        with db.transaction() as cur:
+            have = outlets_with_yesterday(cur, datetime.now(IST))
+        total, stores = len(stores), pending(stores, have)
+        log.info("zomato orders: %s of %s store(s) still need yesterday", len(stores), total)
+        if not stores:
+            return True
     by_id = {a["id"]: a for a in accs.values()}
     creds = {a["id"]: _cookies(db.load_credentials(a)) for a in accs.values()}
     default = next(iter(by_id))

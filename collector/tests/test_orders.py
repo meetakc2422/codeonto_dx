@@ -94,11 +94,10 @@ class StaleToken(unittest.TestCase):
                 orders._download({"csrf": "old"}, "1", "111", date(2026, 11, 10), date(2026, 11, 10))
 
 
-class RefusedStores(unittest.TestCase):
-    """A few stores Zomato refuses (a wrong id, a store the login cannot open) must not stop the stores after them.
-    Before: three refusals in a row ended the whole login's run, so every store listed after them stopped updating."""
+class Harness:
+    """Runs the Zomato orders job against 30 fake stores and reports which ids Zomato was asked for."""
 
-    def run_all(self, refused_ids, count=30, batch=10):
+    def run_all(self, refused_ids, count=30, batch=10, have=frozenset(), force=False, env=None):
         stores = [{"outlet_id": i, "res_id": 1000 + i, "account_id": 1, "brand": "B", "outlet_name": f"S{i}"} for i in range(count)]
         asked = []
 
@@ -123,10 +122,18 @@ class RefusedStores(unittest.TestCase):
              mock.patch.object(orders.alerts, "incident"), \
              mock.patch.object(orders, "_download", side_effect=download), \
              mock.patch.object(orders, "parse_report", side_effect=lambda text, outlets: [{"res": r} for r in outlets]), \
+             mock.patch.object(orders, "outlets_with_yesterday", return_value=set(have)), \
+             mock.patch.dict(orders.os.environ, env or {}), \
              mock.patch.object(orders, "save", side_effect=lambda rows: len(rows)):
-            orders.run_all(["main"])
+            result = orders.run_all(["main"], force=force)
         reached = {int(x) for ids in asked for x in ids}
+        self.result = result
         return reached, expired
+
+
+class RefusedStores(Harness, unittest.TestCase):
+    """A few stores Zomato refuses (a wrong id, a store the login cannot open) must not stop the stores after them.
+    Before: three refusals in a row ended the whole login's run, so every store listed after them stopped updating."""
 
     def test_three_refused_stores_in_the_middle_do_not_stop_the_stores_after_them(self):
         reached, expired = self.run_all({1010, 1011, 1012})
@@ -136,6 +143,34 @@ class RefusedStores(unittest.TestCase):
     def test_a_login_nothing_answers_for_is_still_flagged_expired(self):
         _, expired = self.run_all(set(range(1000, 1030)))
         expired.assert_called_once()
+
+
+class OnlyWhatIsMissing(Harness, unittest.TestCase):
+    """The job runs again through the morning: a run only asks for the stores that do not have yesterday yet."""
+
+    def test_stores_that_already_have_yesterday_are_left_alone(self):
+        reached, _ = self.run_all(set(), have=set(range(0, 20)))
+        self.assertEqual(reached, {1000 + i for i in range(20, 30)})
+
+    def test_nothing_is_asked_once_every_store_has_yesterday(self):
+        reached, _ = self.run_all(set(), have=set(range(30)))
+        self.assertEqual(reached, set())
+        self.assertTrue(self.result)
+
+    def test_force_and_backfill_read_every_store(self):
+        self.assertEqual(len(self.run_all(set(), have=set(range(30)), force=True)[0]), 30)
+        self.assertEqual(len(self.run_all(set(), have=set(range(30)), env={"BACKFILL_FROM": "2026-12-05"})[0]), 30)
+
+    def test_pending_keeps_stores_not_in_have(self):
+        stores = [{"outlet_id": i} for i in range(5)]
+        self.assertEqual([s["outlet_id"] for s in orders.pending(stores, {1, 3})], [0, 2, 4])
+
+    def test_yesterday_counts_only_when_read_after_that_day_ended(self):
+        from datetime import datetime
+        now = datetime(2026, 12, 9, 8, 0, tzinfo=orders.IST)
+        day, ended = orders.yesterday_cutoff(now)
+        self.assertEqual(str(day), "2026-12-08")
+        self.assertEqual(ended, datetime(2026, 12, 9, 5, 0, tzinfo=orders.IST))   # the service day runs 5 am to 5 am
 
 
 if __name__ == "__main__":
