@@ -7,6 +7,9 @@
 # Edit $Jobs below to change what runs and when; running the script again updates the tasks in place.
 param([switch]$Remove, [string[]]$Only = @(), [string[]]$Skip = @())
 $ErrorActionPreference = "Stop"
+# `powershell -File ... -Only "a","b"` arrives as the one text "a,b": split it so several names work however the script is started
+$Only = @($Only | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Skip = @($Skip | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
 $Collector = Split-Path $PSScriptRoot -Parent
 $Python = Join-Path $Collector ".venv\Scripts\python.exe"
@@ -25,9 +28,12 @@ $Jobs = @(
     @{ Name = "Data health check";      Args = "run.py alerts health";            When = "12:30" },
     # numbers that look wrong (payouts that don't add up, sales far off normal, identical outlets), after each wave of data; each finding is emailed once
     @{ Name = "Odd data check";         Args = "run.py alerts odd";               When = "10:20,12:45,19:15" },
-    @{ Name = "Live offers";            Args = "run.py all offers --every 120";   When = "logon" },
+    # each app has its own task, so the two can run on different servers (Swiggy blocks some servers' addresses, and a server's database access can drop)
+    @{ Name = "Zomato live offers";     Args = "run.py zomato offers --every 120"; When = "logon" },
+    @{ Name = "Swiggy live offers";     Args = "run.py swiggy offers --every 120"; When = "logon" },
     # photos, descriptions, add-ons and dishes lost on the restaurants picked on the site's Menu & Discounts page
-    @{ Name = "Menu check";             Args = "run.py all menus";                When = "08:00,20:00" },
+    @{ Name = "Zomato menu check";      Args = "run.py zomato menus";             When = "08:00,20:00" },
+    @{ Name = "Swiggy menu check";      Args = "run.py swiggy menus";             When = "08:00,20:00" },
     @{ Name = "Swiggy partner offers";  Args = "run.py swiggy partner_offers";    When = "06:40" },  # does work only on the 1st, 11th and 21st
     @{ Name = "Zomato partner offers";  Args = "run.py zomato partner_offers";    When = "06:50" },  # same: reads everything on the 1st, 11th and 21st
     @{ Name = "Zomato reviews";         Args = "run.py zomato reviews --headless --every 120"; When = "logon" },

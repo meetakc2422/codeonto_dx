@@ -1,5 +1,5 @@
 """Menu damage on the outlets picked on the site's Menu page: a dish that loses its photo, description or add-ons, stops showing,
-or changes price. Ops are emailed what was lost. Run at 8 am and 8 pm (the "Menu check" task):
+or changes price. Ops are emailed what was lost. Run at 8 am and 8 pm (the "Zomato menu check" and "Swiggy menu check" tasks):
 
     python run.py all menus
 
