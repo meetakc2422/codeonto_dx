@@ -100,3 +100,19 @@ class ConsultPlan(models.Model):
     class Meta:
         db_table = "consult_plans"
         ordering = ["-id"]
+
+
+class ZomatoMenuScore(models.Model):
+    """Zomato's own menu score for an outlet, as its partner dashboard shows it, one row per day it was collected (collector/zomato/menu_score.py)."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    day = models.DateField()
+    score = models.IntegerField()
+    area_top = models.IntegerField(null=True, blank=True, help_text="what Zomato says top restaurants in the area score")
+    updated_text = models.CharField(max_length=80, blank=True)
+    opportunities = models.JSONField(default=list, blank=True, help_text="[{slug, title}] in Zomato's words")
+    fetched_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "zomato_menu_scores"
+        unique_together = [("outlet", "day")]

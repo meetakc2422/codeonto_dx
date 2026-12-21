@@ -1976,7 +1976,7 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .heat { border-collapse: collapse; width: 100%; font-size: 12.5px; margin-bottom: 6px; } .heat th { text-align: center; font-weight: 600; color: #3a4557; padding: 4px 6px; background: #f3f6fb; }
 .heat th:first-child, .heat td:first-child { text-align: left; } .heat td { text-align: center; padding: 4px 6px; border-bottom: 1px solid #e8edf4; }
 .heat .h-bad { background: #f8c9c4; color: #8a1f14; font-weight: 700; } .heat .h-warn { background: #fde7b8; color: #7a5200; } .heat .h-good { background: #cfeedd; color: #15613a; }
-.heat .h-none { color: #b8c0cc; } .heat .h-typ td { background: #eef3fb; font-weight: 600; color: #3a4557; } .scatter { cursor: zoom-in; width: 600px; max-width: 100%; height: auto; flex: none; align-self: flex-start; display: block; margin: 4px 0 10px; }
+.heat .h-none { color: #b8c0cc; } .heat .h-typ td { background: #eef3fb; font-weight: 600; color: #3a4557; } .scatter { stroke: none; cursor: zoom-in; width: 600px; max-width: 100%; height: auto; flex: none; align-self: flex-start; display: block; margin: 4px 0 10px; }
 .oc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 8px 0; }
 .oc { background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; box-shadow: 0 2px 8px rgba(15,23,42,.05); border-top: 5px solid #9aa5b5; }
 .oc-bad { border-top-color: #e5584d; background: linear-gradient(180deg, #fff6f5, #fff 55%); } .oc-warn { border-top-color: #f0a020; background: linear-gradient(180deg, #fff9ec, #fff 55%); } .oc-good { border-top-color: #2e9e5f; background: linear-gradient(180deg, #f0fbf4, #fff 55%); }
@@ -2046,3 +2046,4 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .mr-bad { background: #fff3f2; border-color: #f8c9c4; } .mr-warn { background: #fff8e9; border-color: #fde7b8; } .mr-good { background: #f0fbf4; border-color: #cfeedd; }
 .mr-parts { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 8px 14px; align-items: center; font-size: 13px; }
 .mr-track { height: 9px; background: #e8edf4; border-radius: 5px; overflow: hidden; } .mr-track i { display: block; height: 100%; border-radius: 5px; }
+.mr-hero svg { width: 132px; height: 132px; stroke: none; flex: none; }
