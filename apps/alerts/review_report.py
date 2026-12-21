@@ -37,6 +37,9 @@ APP = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 ISSUE = {"missing_items": "Missing items", "wrong_items": "Wrong items", "quality": "Food quality", "quantity": "Quantity",
          "packaging": "Packaging", "other": "Other", "": "Other"}
 TREND_DAYS = 7
+OPEN_DAYS = 7  # still-open complaints are listed from the report day and the six before it
+MAX_OPEN = 15
+HANDLED = ("RESOLVED", "FEEDBACK_SUBMITTED")  # Zomato states that no longer wait on the restaurant (it sends no closing time)
 MAX_EXAMPLES = 3  # reviews shown with the reply we sent
 LINK_DAYS = 30  # how long the report link in the email works
 
@@ -62,6 +65,25 @@ def _trend(brand, day: date, with_complaints: bool) -> list[dict]:
         out.append({"day": d, "reviews": len(ratings[d]), "low": sum(v < 3 for v in rated),
                     "avg": round(sum(rated) / len(rated), 2) if rated else None, "complaints": complaints[d]})
     return out
+
+
+def _case(c, now: datetime) -> dict:
+    """One complaint as the report shows it."""
+    return {"id": c.id, "type": ISSUE.get(c.issue_type, c.issue_type), "outlet": _outlet(c.outlet), "app": APP.get(c.platform_id, c.platform_id),
+            "order": c.order_id, "items": c.items[:160], "text": c.issue_detail.strip()[:300], "amount": float(c.refund_amount or 0),
+            "state": c.platform_status, "open": c.platform_resolved_at is None and c.platform_status.upper() not in HANDLED and c.status != "resolved",
+            "raised": c.raised_at.astimezone(IST), "expires": c.expires_at.astimezone(IST) if c.expires_at else None,
+            "late": bool(c.expires_at and c.expires_at <= now)}
+
+
+def _still_open(brand, day: date, now: datetime) -> list[dict]:
+    """Complaints of the last OPEN_DAYS days that still wait on the restaurant: those it can still answer first (soonest deadline
+    first), then the ones whose time has passed (newest first)."""
+    end = datetime.combine(day, time(0), tzinfo=IST) + timedelta(days=1)
+    qs = Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=end - timedelta(days=OPEN_DAYS), raised_at__lt=end,
+                                  platform_resolved_at__isnull=True).exclude(status="resolved").select_related("outlet")
+    cases = [x for x in (_case(c, now) for c in qs) if x["open"]]
+    return sorted(cases, key=lambda x: (x["late"], x["expires"].timestamp() if x["expires"] and not x["late"] else -x["raised"].timestamp()))
 
 
 def _replies(brand, day: date) -> dict | None:
@@ -138,15 +160,18 @@ def build(brand, day: date) -> dict | None:
     stars = Counter(min(5, max(1, int(float(r.rating) + 0.5))) for r in rows if r.rating is not None)
     trend = _trend(brand, day, with_complaints)
     money = lambda cs: round(sum(float(c.refund_amount or 0) for c in cs))
+    now = djtz.now()
+    still_open = _still_open(brand, day, now) if with_complaints else []
+    shown = {c.id for c in cases[:MAX_ACTION]}  # those are in the complaints table already, with their state
+    unlisted = [x for x in still_open if x["id"] not in shown]
     return {
         "replies": replies,
         "low_unreplied": sum(r.reply_status != "replied" for r in low), "has_complaints": with_complaints, "complaints": len(cases), "refunds": money(cases), "trend": trend, "scorecard": scorecard,
         "stars": {n: stars[n] for n in (5, 4, 3, 2, 1)},
         "complaint_types": [{"name": ISSUE.get(t, t.replace("_", " ").title()), "count": n} for t, n in Counter(c.issue_type for c in cases).most_common()],
-        "cases": [{"type": ISSUE.get(c.issue_type, c.issue_type), "outlet": _outlet(c.outlet), "app": APP.get(c.platform_id, c.platform_id),
-                   "order": c.order_id, "items": c.items[:160], "text": c.issue_detail.strip()[:300], "amount": float(c.refund_amount or 0),
-                   "state": c.platform_status, "open": c.platform_resolved_at is None,
-                   "expires": c.expires_at.astimezone(IST) if c.expires_at else None} for c in cases[:MAX_ACTION]],
+        "cases": [_case(c, now) for c in cases[:MAX_ACTION]],
+        "open_count": len(still_open), "open_late": sum(x["late"] for x in still_open), "open_above": len(still_open) - len(unlisted),
+        "open_list": unlisted[:MAX_OPEN], "open_more": max(0, len(unlisted) - MAX_OPEN),
         "cases_more": max(0, len(cases) - MAX_ACTION),
         "brand": brand.name, "day": day, "count": len(rows), "avg": round(sum(rated) / len(rated), 2) if rated else None,
         "low": bands["low"], "mid": bands["mid"], "high": bands["high"], "no_text": no_text,

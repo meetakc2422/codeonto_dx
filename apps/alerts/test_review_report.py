@@ -1,5 +1,6 @@
 import tempfile
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
@@ -56,6 +57,28 @@ class ReviewReportTests(TestCase):
         when = datetime.combine(self.day, datetime.min.time(), tzinfo=review_report.IST) + timedelta(hours=14)
         return Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id=f"o{n}:1", order_id=f"o{n}",
                                         issue_type="missing_items", issue_detail="Naan <missing>", refund_amount=120, raised_at=when)
+
+    def test_still_open_complaints_of_the_last_seven_days(self):
+        def make(key, days_before, **extra):
+            when = datetime.combine(self.day - timedelta(days=days_before), datetime.min.time(), tzinfo=review_report.IST) + timedelta(hours=14)
+            return Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id=key, order_id=key,
+                                            issue_type="missing_items", raised_at=when, **{"platform_status": "OPENED", **extra})
+        later = self.now + timedelta(days=30)
+        make("yesterday", 0, expires_at=later)
+        make("answerable", 3, expires_at=later)
+        make("late", 6, expires_at=self.now - timedelta(days=60))
+        make("too-old", 7)
+        make("closed", 1, platform_status="RESOLVED")
+        make("answered", 1, platform_status="FEEDBACK_SUBMITTED")
+        make("ours", 1, status="resolved")
+        make("swiggy-done", 1, platform_resolved_at=self.now)
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual((d["open_count"], d["open_late"], d["open_above"]), (3, 1, 1))  # "yesterday" is in the table above
+        self.assertEqual([x["order"] for x in d["open_list"]], ["answerable", "late"])
+        with patch.object(review_report, "MAX_ACTION", 0):  # not shown above, so listed with the open ones
+            self.assertEqual([x["order"] for x in review_report.build(self.brand, self.day)["open_list"]], ["yesterday", "answerable", "late"])
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+        self.assertIn("3 complaints still open", review_report.render(d)[2])
 
     def test_the_email_is_short_and_links_to_the_full_report(self):
         self.review(1, "Cold food")

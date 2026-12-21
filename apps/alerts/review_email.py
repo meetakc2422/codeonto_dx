@@ -74,6 +74,8 @@ def html_body(d: dict, when: str, link: str) -> str:
         inside.append("the low reviews")
     if d["complaints"]:
         inside.append("each complaint")
+    if d.get("open_count"):
+        inside.append(f"<b>{d['open_count']} complaint{'' if d['open_count'] == 1 else 's'} still open</b> from the last 7 days")
     ours = d.get("replies")
     if ours and ours["sent"]:
         inside.insert(0, f"<b>{ours['sent']} repl{'y' if ours['sent'] == 1 else 'ies'} we sent for you</b>")

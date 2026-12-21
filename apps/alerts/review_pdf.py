@@ -207,19 +207,38 @@ def _review_cards(data):
     return out or [Paragraph("No 1–2★ reviews. Well done.", _style("ok", 9, FS, GREEN))]
 
 
-def _case_table(data):
-    if not data["cases"]:
+def _case_table(cases, dated=False):
+    """dated: show when each was raised (the open ones come from several days)."""
+    if not cases:
         return Paragraph("No complaints. Well done.", _style("ok2", 9, FS, GREEN))
     rows = [[Paragraph(h, HEAD) for h in ("Outlet", "Problem", "What the customer said", f"Amount ({RUPEE.strip()})", "State")]]
-    for c in data["cases"]:
+    for c in cases:
         state = escape(c["state"] or ("Open" if c["open"] else "Closed"))
         if c["open"] and c["expires"]:
-            state += f'<br/><font color="#C4302B">answer by {c["expires"]:%d %b %H:%M}</font>'
+            state += (f'<br/><font color="#6B7585">time to answer passed {c["expires"]:%d %b}</font>' if c["late"]
+                      else f'<br/><font color="#C4302B">answer by {c["expires"]:%d %b %H:%M}</font>')
+        if dated:
+            state = f'raised {c["raised"]:%d %b}<br/>{state}'
         said = escape(c["text"] or "–") + (f'<br/><font color="#6B7585">{escape(c["items"])}</font>' if c["items"] else "")
         rows.append([Paragraph(f'{escape(c["outlet"])}<br/><font color="#6B7585">{escape(c["app"])} #{escape(c["order"])}</font>', BODY),
                      Paragraph(escape(c["type"]), BODY), Paragraph(said, BODY), indian(round(c["amount"])) if c["amount"] else "–", Paragraph(state, BODY)])
     t = _table(rows, [W * 0.21, W * 0.13, W * 0.38, W * 0.11, W * 0.17], [("FONTNAME", (3, 1), (3, -1), F), ("FONTSIZE", (3, 1), (3, -1), 8.5), ("VALIGN", (0, 1), (-1, -1), "TOP")])
     return t
+
+
+def _open_section(data):
+    n, late, above = data["open_count"], data["open_late"], data["open_above"]
+    out = [Paragraph(f"Still open, last 7 days ({n})", H)]
+    if not n:
+        return out + [Paragraph("Nothing is waiting. Well done.", _style("ok3", 9, FS, GREEN))]
+    notes = ([f"{above} of them are in the table above"] if above else []) + ([f"time to answer has passed for {late}"] if late else [])
+    if notes:
+        out += [Paragraph(escape("; ".join(notes).capitalize() + "."), SMALL), Spacer(1, 4)]
+    if data["open_list"]:
+        out.append(_case_table(data["open_list"], dated=True))
+    if data["open_more"]:
+        out.append(Paragraph(f"…and {data['open_more']} more on the Complaints page.", SMALL))
+    return out
 
 
 def _replies(data):
@@ -271,9 +290,10 @@ def build_review_pdf(data: dict) -> bytes:
         story.append(_bars(W, 126, "What reviews talk about", topics, BLUE, "No written reviews."))
     story += [*_replies(data), Paragraph("Outlet scorecard", H), _scorecard(data), Paragraph("Reviews that need a reply or a fix (1–2★)", H), *_review_cards(data)]
     if data["has_complaints"]:
-        story += [Paragraph("Complaints", H), _case_table(data)]
+        story += [Paragraph("Complaints", H), _case_table(data["cases"])]
         if data["cases_more"]:
             story.append(Paragraph(f"…and {data['cases_more']} more on the Complaints page.", SMALL))
+        story += _open_section(data)
 
     def footer(canvas, doc):
         canvas.saveState()
