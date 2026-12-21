@@ -45,7 +45,7 @@ JOBS = {
 }
 NO_DATES = {("zomato", "reviews")}
 RATE_LIMIT = re.compile(r"\b429\b|rate.?limit|too many requests|throttl|refus|akamai|access denied", re.I)
-EXPIRED = re.compile(r"session expired|run `run\.py \w+ session`", re.I)
+EXPIRED = re.compile(r"session expired|run `run\.py \w+ session`|rejected the saved login|CSRF mismatch|log in again on the Sessions page", re.I)  # checked before the rate-limit words, which also match "refusal"
 
 _lock = threading.Lock()
 
