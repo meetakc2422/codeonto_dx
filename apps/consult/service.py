@@ -25,7 +25,7 @@ from apps.outlets.models import BrandOutlet
 from apps.stockouts.models import StockOut
 from apps.uptime.models import OfflineEpisode
 
-from . import rules, templates
+from . import plans, rules, templates
 from .models import Advice, Consultation, ConsultSetting
 
 log = logging.getLogger(__name__)
@@ -103,6 +103,8 @@ def email_text(c: Consultation, top: list[dict], everything: list[dict], earlier
     if c.missing:
         out += [f"Some figures were not in yet: {c.missing}.", ""]
     out += ["MOST IMPORTANT TODAY"] + ([f"{i}. {f['line']}" for i, f in enumerate(top, 1)] or ["Nothing needs action today."]) + [""]
+    if c.plan:
+        out += [c.plan["title"].upper()] + [f"- {x}" for x in c.plan["lines"]] + [""]
     rest = [f for f in everything if not f["top"]]
     if rest:
         out.append("EVERYTHING ELSE WE FOUND")
@@ -169,6 +171,8 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
     found, data = rules.findings(outlets, day)
     if not data.has_day():
         return None
+    plan = plans.current(client, day, outlets)
+    found = [f for f in found if not plans.held(plan, f)]
     told = _told_recently(client, day)
     top, everything, more = [], [], defaultdict(int)
     for f in found:
@@ -187,6 +191,7 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
     c = existing or Consultation(client=client, day=day, token=secrets.token_urlsafe(24))
     c.header, c.header_hi = headlines(data)
     c.findings, c.missing = everything, missing
+    c.plan = plans.section(plan, day)
     c.whatsapp_params = [c.header] + shorts if shorts else [c.header]
     c.text = templates.render(c.whatsapp_params)  # exactly what the owner sees on WhatsApp
     c.email_text = email_text(c, [d for _, d in top], everything, earlier_advice(client, day))
@@ -336,6 +341,7 @@ def check(a: Advice) -> tuple[str, str]:
 def followups(today: date) -> int:
     """Check every piece of advice whose window ended before `today` (its figures have had a day to arrive)."""
     done = 0
+    plans.finish(today)
     for a in Advice.objects.filter(result="pending", due__lt=today, consultation__status="sent").select_related("outlet__brand"):
         try:
             a.result, a.result_text = check(a)

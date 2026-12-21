@@ -10,13 +10,14 @@ from rest_framework.response import Response
 from apps.outlets.models import Client
 from apps.outlets.staff_api import IsStaff
 
-from . import service
-from .models import Advice, Consultation, ConsultSetting
+from . import plans, service
+from .models import Advice, Consultation, ConsultPlan, ConsultSetting
 
 
 def _c(c: Consultation) -> dict:
     return {"id": c.id, "client_id": c.client_id, "client": c.client.name, "day": c.day.isoformat(), "status": c.status,
             "header": c.header, "text": c.text, "email_text": c.email_text, "findings": c.findings, "missing": c.missing,
+            "plan": c.plan, "plan_status": ConsultPlan.objects.filter(id=c.plan.get("id")).values_list("status", flat=True).first() if c.plan else None,
             "created_at": c.created_at, "sent_at": c.sent_at, "error": c.error, "tries": c.tries,
             "link": f"/c/{c.token}" if c.token else "", "link_live": bool(c.token) and service.is_live(c)}
 
@@ -91,3 +92,24 @@ def advice(request):
                                  "platform": a.platform, "rule": a.rule, "given_on": a.given_on.isoformat(), "due": a.due.isoformat(),
                                  "problem": a.problem, "action": a.action, "rupees": float(a.rupees) if a.rupees is not None else None,
                                  "result": a.result, "result_text": a.result_text} for a in rows]})
+
+
+@api_view(["POST"])
+@permission_classes([IsStaff])
+def plan_action(request):
+    """{plan, action: start | dismiss, date?}: start once the owner has made the change (default today); dismiss drops it."""
+    plan = get_object_or_404(ConsultPlan, id=request.data.get("plan"))
+    action = request.data.get("action")
+    today = service.djtz.now().astimezone(service.IST).date()
+    if action == "start" and plan.status == "proposed":
+        try:
+            plan.started_on = date.fromisoformat(request.data["date"]) if request.data.get("date") else today
+        except ValueError:
+            return Response({"detail": "Give the date as YYYY-MM-DD"}, status=400)
+        plan.status = "running"
+    elif action == "dismiss" and plan.status in ("proposed", "running"):
+        plan.status, plan.finished_on = "dismissed", today
+    else:
+        return Response({"detail": "That plan can't be changed this way"}, status=400)
+    plan.save()
+    return Response({"status": plan.status, "started_on": plan.started_on})

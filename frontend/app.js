@@ -3450,6 +3450,11 @@ async function renderConsult(page) {
   };
   $("#consBody").innerHTML = d.consultations.length ? d.consultations.map(consultCard).join("")
     : `<p class="muted">No consultations for ${esc(d.day)}. Switch clients on under <b>Who gets it</b>; they are sent each morning once yesterday's figures are in. <b>Preview this day</b> shows what a day's message would say, without sending it.</p>`;
+  $("#consBody").querySelectorAll("[data-plan]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { await apiJSON("/staff/consultations/plan", "POST", { plan: Number(b.dataset.plan), action: b.dataset.act }); toast(b.dataset.act === "start" ? "Plan marked as started" : "Plan closed"); renderConsult(page); }
+    catch (err) { toast(userMessage(err)); b.disabled = false; }
+  }));
 }
 
 function consultCard(c) {
@@ -3458,6 +3463,9 @@ function consultCard(c) {
       <span class="muted">${c.sent_at ? `sent ${timeAgo(c.sent_at)}` : `built ${timeAgo(c.created_at)}`}${c.status === "failed" ? ` · tried ${c.tries} time${c.tries === 1 ? "" : "s"}` : ""}</span>
       ${c.link ? (c.link_live ? `<a class="btn light" href="${esc(c.link)}" target="_blank" rel="noopener">Open owner's page</a>` : '<span class="muted">Owner\'s page expired</span>') : ""}</div>
     ${c.error ? `<p class="ov-bad">${esc(c.error)}</p>` : ""}${c.missing ? `<p class="muted">Figures still missing when built: ${esc(c.missing)}</p>` : ""}
+    ${c.plan?.title ? `<div class="cons-plan"><h4 class="act-sub">${esc(c.plan.title)}</h4><ul>${c.plan.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+      ${c.plan_status === "proposed" ? `<button class="btn blue" data-plan="${c.plan.id}" data-act="start">Owner started it today</button> <button class="btn light" data-plan="${c.plan.id}" data-act="dismiss">Dismiss</button>`
+        : c.plan_status === "running" ? `<span class="muted">Running.</span> <button class="btn light" data-plan="${c.plan.id}" data-act="dismiss">Stop the plan</button>` : ""}</div>` : ""}
     <div class="cons-cols"><div><h4 class="act-sub">WhatsApp</h4><pre class="cons-msg">${esc(c.text)}</pre></div>
       <div><h4 class="act-sub">Everything found (${c.findings.length})</h4>${c.findings.length ? `<ul class="cons-list">${c.findings.map((f) => `<li class="cons-${f.level}">
         <span class="cons-dot" title="${esc(CONSULT_LEVEL[f.level] || "")}"></span><div><b>${esc(f.outlet)}</b> <span class="muted">${esc(f.platform)} · ${esc(f.rule)}${f.rupees != null ? ` · ₹${Math.round(f.rupees).toLocaleString("en-IN")} at stake` : ""}${f.repeat ? " · told earlier" : ""}</span><br>${esc(f.problem)} <i>${esc(f.when)}: ${esc(f.action)}</i></div></li>`).join("")}</ul>` : '<p class="muted">Nothing crossed a threshold.</p>'}

@@ -9,10 +9,12 @@ from apps.alerts.notify import IST
 from apps.masters.models import Industry, Kpi
 from apps.metrics.models import MetricDaily
 from apps.outlets.models import Brand, BrandOutlet, Client
-from apps.uptime.models import OfflineEpisode
+from apps.insights.models import ItemSalesDaily
+from apps.stockouts.models import StockOut
+from apps.uptime.models import OfflineEpisode, UptimeDaily
 
-from . import rules, service
-from .models import Advice, Consultation, ConsultSetting
+from . import plans, rules, service
+from .models import Advice, Consultation, ConsultPlan, ConsultSetting
 
 DAY = date(2026, 11, 16)  # a Monday
 
@@ -25,7 +27,7 @@ class Base(TestCase):
         cls.brand = Brand.objects.create(client=cls.client_row, name="Biryani Co", industry=ind)
         cls.o1 = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Noida 104", area="Sector 104", city="Noida", address="Plot 1, Sector 104")
         cls.o2 = BrandOutlet.objects.create(brand=cls.brand, outlet_name="Noida 50", area="Sector 50", city="Noida", address="Plot 9, Sector 50")
-        cls.kpi = {k.code: k for k in Kpi.objects.filter(code__in=rules.KPIS)}
+        cls.kpi = {k.code: k for k in Kpi.objects.filter(code__in=rules.KPIS + ["menu_images_pct"])}
 
     def put(self, outlet, code, day, value, platform="zomato", weight=1):
         MetricDaily.objects.update_or_create(outlet=outlet, platform_id=platform, kpi=self.kpi[code], metric_date=day,
@@ -261,6 +263,143 @@ class FollowupTests(Base):
         service.followups(a.due + timedelta(days=1))
         a.refresh_from_db()
         self.assertEqual(a.result, "not_yet")
+
+
+class PlanTests(Base):
+    """One outlet whose ads earn little, one whose ads earn well."""
+
+    def ads(self, outlet, first, last, spend, sales, orders):
+        for i in range((last - first).days + 1):
+            d = first + timedelta(days=i)
+            self.put(outlet, "ad_spend", d, spend)
+            self.put(outlet, "ad_sales", d, sales)
+            self.put(outlet, "delivered_orders", d, orders)
+
+    def history(self, o1_sales=600):
+        start = DAY - timedelta(days=45)
+        self.ads(self.o1, start, DAY, 500, o1_sales, 5)
+        self.ads(self.o2, start, DAY, 300, 3000, 4)
+
+    def build(self, day=DAY):
+        return service.build(self.client_row, day)
+
+    def test_suggests_halving_where_ads_earn_little_and_compares(self):
+        self.history()
+        c = self.build()
+        plan = ConsultPlan.objects.get()
+        self.assertEqual([x["id"] for x in plan.outlets], [self.o1.id])
+        self.assertEqual([x["id"] for x in plan.compare], [self.o2.id])
+        self.assertIn("from about ₹500 to ₹250", " ".join(c.plan["lines"]))
+        self.assertIn("SUGGESTED PLAN", c.email_text)
+        self.assertFalse([f for f in c.findings if f["rule"] in ("A1", "A3")])  # no ad advice that contradicts the plan
+        self.build()
+        self.assertEqual(ConsultPlan.objects.count(), 1)
+
+    def test_no_plan_when_ads_earn_well(self):
+        self.history(o1_sales=5000)
+        self.assertEqual(self.build().plan, {})
+        self.assertFalse(ConsultPlan.objects.exists())
+
+    def running(self, orders_after):
+        self.history()
+        self.build()
+        plan = ConsultPlan.objects.get()
+        plan.status, plan.started_on = "running", DAY + timedelta(days=1)
+        plan.save()
+        end = plan.started_on + timedelta(days=13)
+        self.ads(self.o1, plan.started_on, end, 250, 400, orders_after)
+        self.ads(self.o2, plan.started_on, end, 300, 3000, 4)
+        return plan
+
+    def test_running_plan_reports_progress_then_keep(self):
+        plan = self.running(orders_after=5)
+        section = plans.section(plan, plan.started_on + timedelta(days=8))  # ad figures are 2 days behind: 8 are in
+        self.assertIn("Day 9 of 14", section["lines"][0])
+        self.assertIn("First 8 days: ad spend ₹2,000 (it was ₹4,000), 40 orders (it was 40).", section["lines"][1])
+        self.assertEqual(plans.finish(plan.started_on + timedelta(days=16)), 1)
+        plan.refresh_from_db()
+        self.assertEqual((plan.status, plan.result), ("done", "worked"))
+
+    def test_orders_falling_says_put_the_budget_back(self):
+        plan = self.running(orders_after=2)
+        self.assertIn("put the budget back now", " ".join(plans.section(plan, plan.started_on + timedelta(days=9))["lines"]))
+        plans.finish(plan.started_on + timedelta(days=16))
+        plan.refresh_from_db()
+        self.assertEqual(plan.result, "not_yet")
+
+    def offline(self, outlet, day, hour=13, minutes=60):
+        start = datetime(day.year, day.month, day.day, hour, 0, tzinfo=IST)
+        OfflineEpisode.objects.create(outlet=outlet, platform_id="zomato", is_active=False, log_date=day, first_detected_at=start,
+                                      last_detected_at=start + timedelta(minutes=minutes), restored_at=start + timedelta(minutes=minutes), downtime_minutes=minutes)
+
+    def test_offline_comes_before_ads(self):
+        self.history()
+        for i in (0, 2):
+            self.offline(self.o2, DAY - timedelta(days=i))
+        self.build()
+        plan = ConsultPlan.objects.get()
+        self.assertEqual((plan.kind, [x["id"] for x in plan.outlets]), ("open", [self.o2.id]))
+
+    def test_offline_outside_mealtimes_is_not_a_plan(self):
+        self.history(o1_sales=5000)
+        for i in (0, 2):
+            self.offline(self.o2, DAY - timedelta(days=i), hour=16, minutes=120)
+        self.assertEqual(self.build().plan, {})
+
+    def test_offline_result_needs_our_checks(self):
+        self.history()
+        for i in (0, 2):
+            self.offline(self.o2, DAY - timedelta(days=i))
+        self.build()
+        plan = ConsultPlan.objects.get()
+        plan.status, plan.started_on = "running", DAY + timedelta(days=1)
+        plan.save()
+        self.assertEqual(plans.BY_CODE["open"].verdict(plan)[0], "unclear")
+        for i in range(14):
+            UptimeDaily.objects.create(outlet=self.o2, platform_id="zomato", day=plan.started_on + timedelta(days=i), checks=100, online_checks=100)
+        self.assertEqual(plans.BY_CODE["open"].verdict(plan)[0], "worked")
+
+    def test_top_dish_running_out(self):
+        self.history()
+        for i in range(1, 15):
+            ItemSalesDaily.objects.create(outlet=self.o1, platform_id="zomato", item_name="Paneer Roll", day=DAY - timedelta(days=i), quantity=5)
+        for i in range(3):
+            d = DAY - timedelta(days=i)
+            at = datetime(d.year, d.month, d.day, 19, 0, tzinfo=IST)
+            StockOut.objects.create(outlet=self.o1, platform_id="zomato", item_name="Paneer Roll", is_active=False, log_date=d,
+                                    first_detected_at=at, last_detected_at=at, restored_at=at + timedelta(hours=2), downtime_minutes=120)
+        c = self.build()
+        self.assertEqual(ConsultPlan.objects.get().kind, "stock")
+        self.assertIn("Paneer Roll was out of stock for an hour or more on 3 of the last 7 days", " ".join(c.plan["lines"]))
+
+    def test_missing_photos(self):
+        self.history()
+        self.put(self.o1, "menu_images_pct", DAY, 60)
+        self.put(self.o2, "menu_images_pct", DAY, 100)
+        c = self.build()
+        self.assertEqual(ConsultPlan.objects.get().kind, "photos")
+        self.assertIn("only 60 of every 100 menu items have a photo", " ".join(c.plan["lines"]))
+
+    def test_dismissed_kind_gives_way_to_the_next(self):
+        self.history()
+        self.put(self.o1, "menu_images_pct", DAY, 60)
+        self.put(self.o2, "menu_images_pct", DAY, 100)
+        self.build()
+        ConsultPlan.objects.update(status="dismissed", finished_on=DAY)
+        self.build()
+        self.assertEqual(ConsultPlan.objects.exclude(status="dismissed").get().kind, "ads")
+
+    def test_staff_start_it(self):
+        self.history()
+        self.build()
+        api = APIClient()
+        api.force_authenticate(get_user_model().objects.create_user("s", password="x", is_staff=True))
+        plan = ConsultPlan.objects.get()
+        r = api.post("/api/staff/consultations/plan", {"plan": plan.id, "action": "start", "date": "2026-11-18"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        plan.refresh_from_db()
+        self.assertEqual((plan.status, plan.started_on.isoformat()), ("running", "2026-11-18"))
+        self.assertEqual(api.post("/api/staff/consultations/plan", {"plan": plan.id, "action": "start"}, format="json").status_code, 400)
 
 
 class ApiTests(Base):

@@ -71,6 +71,7 @@ api = [
     path("staff/activity/users/<int:user_id>", activity.user_detail),
     path("staff/consultations", consult.consultations),
     path("staff/consultations/build", consult.build),
+    path("staff/consultations/plan", consult.plan_action),
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
     path("staff/report-opens", report_opens.report_opens),

@@ -148,6 +148,13 @@ def _card(f: dict, top: bool) -> str:
     <p class="do"><b>{escape(f['when'])}:</b> {escape(f['action'][0].upper() + f['action'][1:])}</p></div></div>"""
 
 
+def _plan(plan: dict) -> str:
+    if not plan:
+        return ""
+    lines = "".join("<p>%s</p>" % escape(x) for x in plan["lines"])
+    return '<h2>Your plan</h2><div class="card watch"><div class="mark">🎯</div><div class="body"><div class="where">%s</div>%s</div></div>' % (escape(plan["title"]), lines)
+
+
 def _shell(title: str, body: str) -> str:
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>{escape(title)}</title><style>
@@ -208,7 +215,7 @@ def page(request, token: str):
 <h1>Greetings from Codeonto.</h1><p>{escape(c.header)}</p>
 <div class="listen"><b>Listen to today's advice</b><div class="play">{buttons}</div>
 <audio id="voice" controls preload="none"></audio><p class="muted" id="voiceMsg"></p></div>
-{cards}{missing}{links}{others}{results}
+{cards}{_plan(c.plan)}{missing}{links}{others}{results}
 <footer>Worked out from your Zomato and Swiggy figures. This page works until {until.day} {until:%b}, {until:%-I:%M %p}.</footer>
 <script>
 const audio = document.getElementById("voice"), msg = document.getElementById("voiceMsg");

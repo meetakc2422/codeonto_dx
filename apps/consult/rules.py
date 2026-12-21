@@ -270,18 +270,23 @@ def offline(data: Data) -> list[Finding]:
     return out
 
 
-def top_seller_out(data: Data) -> list[Finding]:
-    """O2: one of the outlet's 10 best sellers out of stock for an hour or more."""
-    since = data.day - timedelta(days=28)
-    top = defaultdict(list)
-    rows = (ItemSalesDaily.objects.filter(outlet__in=data.outlets, platform_id__in=PLATFORMS, day__range=(since, data.day - timedelta(days=1)))
+def top_dishes(outlets, day: date) -> dict[tuple, list]:
+    """{(outlet id, platform): its O2_TOP best-selling dishes of the 4 weeks before `day`, best first (normalised names)}."""
+    rows = (ItemSalesDaily.objects.filter(outlet__in=outlets, platform_id__in=PLATFORMS, day__range=(day - timedelta(days=28), day - timedelta(days=1)))
             .values_list("outlet_id", "platform_id", "item_name", "quantity"))
     qty = defaultdict(float)
     for o, p, item, q in rows:
         qty[(o, p, _norm(item))] += float(q)
-    for (o, p, item), q in sorted(qty.items(), key=lambda x: -x[1]):
+    top = defaultdict(list)
+    for (o, p, item), _ in sorted(qty.items(), key=lambda x: -x[1]):
         if len(top[(o, p)]) < O2_TOP:
             top[(o, p)].append(item)
+    return top
+
+
+def top_seller_out(data: Data) -> list[Finding]:
+    """O2: one of the outlet's 10 best sellers out of stock for an hour or more."""
+    top = top_dishes(data.outlets, data.day)
     outlets = {o.id: o for o in data.outlets}
     worst = {}
     for s in StockOut.objects.filter(outlet__in=data.outlets, platform_id__in=PLATFORMS, log_date=data.day):

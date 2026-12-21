@@ -38,6 +38,7 @@ class Consultation(models.Model):
     whatsapp_params = models.JSONField(default=list, help_text="The template's parameters: header, then one line per top finding")
     text = models.TextField(help_text="The short message as the owner reads it")
     email_text = models.TextField(blank=True)
+    plan = models.JSONField(default=dict, blank=True, help_text="What this consultation says about the client's plan: {id, state, title, lines}")
     missing = models.CharField(max_length=300, blank=True, help_text="Data that was still missing when it was built")
     created_at = models.DateTimeField(auto_now_add=True)
     tries = models.PositiveSmallIntegerField(default=0, help_text="Send attempts; a failed send is retried on the next runs")
@@ -74,3 +75,27 @@ class Advice(models.Model):
         db_table = "consult_advice"
         ordering = ["-given_on"]
         indexes = [models.Index(fields=["key", "given_on"]), models.Index(fields=["result", "due"])]
+
+
+class ConsultPlan(models.Model):
+    """One change suggested to a client, tried at a few outlets with others left alone to compare (see plans.py)."""
+
+    STATUS = [("proposed", "Suggested"), ("running", "Running"), ("done", "Finished"), ("dismissed", "Dismissed")]
+    RESULT = [("", "No result yet"), ("worked", "Worked"), ("not_yet", "Not yet"), ("unclear", "Can't tell")]
+    KIND = [("open", "Stay online at mealtimes"), ("stock", "Stop best sellers running out"), ("photos", "Add menu photos"), ("ads", "Cut weak ad spend")]
+
+    client = models.ForeignKey("outlets.Client", on_delete=models.CASCADE, related_name="consult_plans")
+    kind = models.CharField(max_length=10, choices=KIND)
+    platform = models.CharField(max_length=20)
+    status = models.CharField(max_length=10, choices=STATUS, default="proposed")
+    outlets = models.JSONField(default=list, help_text="Outlets to change: {id, name} and what was found at each")
+    compare = models.JSONField(default=list, help_text="Outlets left alone, to compare")
+    proposed_on = models.DateField()
+    started_on = models.DateField(null=True, blank=True)
+    finished_on = models.DateField(null=True, blank=True)
+    result = models.CharField(max_length=10, choices=RESULT, blank=True, default="")
+    result_text = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "consult_plans"
+        ordering = ["-id"]
