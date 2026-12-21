@@ -4039,10 +4039,12 @@ async function renderUptime(page) {
     api(`/brands/${state.brandId}/uptime/loss`, filterParams()).catch(() => null),
   ]);
   const lossOf = new Map((offLoss?.outlets || []).map((o) => [o.outlet_id, o]));
-  if (summary.uptime_pct == null && !episodes.length && !uptimeFilters.status && !uptimeFilters.outlet) {
+  if (summary.uptime_pct == null && !episodes.length && !uptimeFilters.status) {
     page.innerHTML = `<div class="card empty-state">${icon("store_uptime")}
       <h3>No uptime checks for this period</h3>
-      <p>Store uptime is checked live on Zomato every 5 minutes during opening hours. Numbers appear here after the first checks of this period.</p></div>`;
+      <p>Store uptime is checked live on Zomato every 5 minutes during opening hours. Numbers appear here after the first checks of this period.</p>
+      ${uptimeFilters.outlet ? '<button class="btn light" id="uClear">Show all outlets</button>' : ""}</div>`;
+    $("#uClear")?.addEventListener("click", () => { uptimeFilters.outlet = ""; renderUptime(page); });
     return;
   }
   const cityMap = new Map();
