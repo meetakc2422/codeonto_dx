@@ -293,7 +293,6 @@ def check(a: Advice) -> tuple[str, str]:
                "avg_prep_time": lambda x: f"{x / 60:.0f} minutes to get food ready", "listing_rating": lambda x: f"a {x:.1f} rating"}.get(fu["kpi"], lambda x: f"{x:,.0f}")
         return ("worked" if ok else "not_yet"), f"Then {fmt(fu['base'])}, {said} {fmt(v)}."
     orders = data.total(o, p, "delivered_orders", start, end)
-    sales = data.sales_total(o, p, start, end)
     days = max(1, (end - start).days + 1)
     if kind == "dpo":
         if not orders:
@@ -302,10 +301,11 @@ def check(a: Advice) -> tuple[str, str]:
         ok = dpo <= fu["base"] * fu["target"] and orders / days >= fu["orders_day"] * 0.95
         return ("worked" if ok else "not_yet"), f"Discount per order now {rules.rs(dpo)} (target {rules.rs(fu['base'])}), {orders / days:.0f} orders a day."
     if kind == "share":
-        if not sales:
+        billed, given, _ = data.before_discount(o, p, start, end)
+        if not billed:
             return "unclear", "No sales in the days after."
-        share = data.total(o, p, "discount_given", start, end) / sales
-        return ("worked" if share <= fu["target"] else "not_yet"), f"Discounts now {rules.rs(share * 100)} of every ₹100 of sales."
+        share = given / billed
+        return ("worked" if share <= fu["target"] else "not_yet"), f"Discounts now {rules.rs(share * 100)} of every ₹100 of orders."
     if kind == "roi":
         spend = data.total(o, p, "ad_spend", start, end)
         if not spend:
@@ -313,9 +313,10 @@ def check(a: Advice) -> tuple[str, str]:
         roi = data.total(o, p, "ad_sales", start, end) / spend
         return ("worked" if roi >= fu["target"] else "not_yet"), f"Ads now bring {rules.rs(roi * 100)} for every ₹100."
     if kind == "aov":
+        billed, _, orders = data.before_discount(o, p, start, end)
         if not orders:
             return "unclear", "No orders in the days after."
-        aov = sales / orders
+        aov = billed / orders
         return ("worked" if aov >= fu["base"] * fu["target"] else "not_yet"), f"Average bill now {rules.rs(aov)}, usually {rules.rs(fu['base'])}."
     if kind == "offline":
         bad = 0

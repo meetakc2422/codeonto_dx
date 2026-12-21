@@ -174,6 +174,14 @@ class Data:
     def sales_total(self, o, p, start, end) -> float:
         return self.total(o, p, SALES_KPI[p], start, end)
 
+    def before_discount(self, o, p, start, end) -> tuple[float, float, float]:
+        """(order value before discount, discount, orders). Both apps report sales after discount, so the discount is added back.
+        Only days with both figures count: discounts arrive about two days after sales."""
+        sales, given = self.v.get((o.id, p, SALES_KPI[p]), {}), self.v.get((o.id, p, "discount_given"), {})
+        days = [d for d in sales if start <= d <= end and d in given]
+        off = sum(given[d] for d in days)
+        return sum(sales[d] for d in days) + off, off, sum(self.get(o, p, "delivered_orders", d) or 0 for d in days)
+
 
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
@@ -333,17 +341,17 @@ def discount_share(data: Data) -> list[Finding]:
     out = []
     s7, e7 = _week(data)
     for o, p in data.pairs():
-        sales, given = data.sales_total(o, p, s7, e7), data.total(o, p, "discount_given", s7, e7)
-        orders = data.total(o, p, "delivered_orders", s7, e7)
-        if sales < 5000 or not orders or given / sales < D2_SHARE:
+        billed, given, orders = data.before_discount(o, p, s7, e7)
+        if billed < 5000 or not orders or given / billed < D2_SHARE:
             continue
-        aov = sales / orders
-        out.append(Finding("D2", o, p, f"{rs(given / sales * 100)} of every ₹100 of sales went on discounts in the last 7 days ({rs(given)} in all).",
-                           f"set the offer's minimum order a little above your average bill of {rs(aov)}.", rupees=given - sales * D2_SHARE, when="This week",
-                           title="Discounts too high", hi_problem=f"पिछले 7 दिनों में बिक्री के हर ₹100 में से {rs(given / sales * 100)} छूट में गए (कुल {rs(given)})।",
-                           hi_action=f"ऑफ़र का मिनिमम ऑर्डर अपने औसत बिल {rs(aov)} से थोड़ा ऊपर रखें।",
-                           facts={"given": given, "sales": sales, "aov": aov},
-                           followup={"type": "share", "kpi": "discount_given", "base": given / sales, "target": D2_SHARE, "direction": "down", "days": 14}))
+        aov = billed / orders
+        out.append(Finding("D2", o, p, f"{rs(given / billed * 100)} of every ₹100 of orders went on discounts in the last 7 days ({rs(given)} in all).",
+                           f"set the offer's minimum order a little above your average bill before discount, {rs(aov)}.", rupees=given - billed * D2_SHARE,
+                           when="This week", title="Discounts too high",
+                           hi_problem=f"पिछले 7 दिनों में ऑर्डर के हर ₹100 में से {rs(given / billed * 100)} छूट में गए (कुल {rs(given)})।",
+                           hi_action=f"ऑफ़र का मिनिमम ऑर्डर छूट से पहले के औसत बिल {rs(aov)} से थोड़ा ऊपर रखें।",
+                           facts={"given": given, "billed": billed, "aov": aov},
+                           followup={"type": "share", "kpi": "discount_given", "base": given / billed, "target": D2_SHARE, "direction": "down", "days": 14}))
     return out
 
 
@@ -421,14 +429,15 @@ def smaller_bills(data: Data) -> list[Finding]:
     s7, e7 = _week(data)
     s28, e28 = s7 - timedelta(days=28), s7 - timedelta(days=1)
     for o, p in data.pairs():
-        o7, o28 = data.total(o, p, "delivered_orders", s7, e7), data.total(o, p, "delivered_orders", s28, e28)
+        b7, _, o7 = data.before_discount(o, p, s7, e7)  # before discount, so a bigger offer doesn't read as a smaller bill
+        b28, _, o28 = data.before_discount(o, p, s28, e28)
         if o7 < F6_MIN_ORDERS or o28 < F6_MIN_ORDERS:
             continue
-        a7, a28 = data.sales_total(o, p, s7, e7) / o7, data.sales_total(o, p, s28, e28) / o28
+        a7, a28 = b7 / o7, b28 / o28
         if a28 and a7 <= a28 * F6_DROP:
-            out.append(Finding("F6", o, p, f"The average bill was {rs(a7)} in the last 7 days. Usually {rs(a28)}.",
+            out.append(Finding("F6", o, p, f"The average bill before discount was {rs(a7)} in the last 7 days. Usually {rs(a28)}.",
                                "add a combo of your two best sellers.", rupees=(a28 - a7) * o7, level="watch", when="This week", title="Smaller average bill",
-                               hi_problem=f"पिछले 7 दिनों में औसत बिल {rs(a7)} रहा। आम तौर पर {rs(a28)}।", hi_action="अपनी दो बेस्ट सेलर डिश का एक कॉम्बो जोड़ें।",
+                               hi_problem=f"पिछले 7 दिनों में छूट से पहले औसत बिल {rs(a7)} रहा। आम तौर पर {rs(a28)}।", hi_action="अपनी दो बेस्ट सेलर डिश का एक कॉम्बो जोड़ें।",
                                facts={"aov": a7, "usual": a28},
                                followup={"type": "aov", "base": a28, "target": 0.95, "direction": "up", "days": 14}))
     return out

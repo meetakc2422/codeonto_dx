@@ -82,7 +82,25 @@ class RuleTests(Base):
         self.today(self.o1)
         self.put(self.o1, "discount_given", DAY, 25000 * 0.3)
         f = [x for x in self.found() if x.rule == "D2"][0]
-        self.assertIn("₹30 of every ₹100", f.problem)
+        self.assertIn("₹23 of every ₹100", f.problem)  # sales are after discount: 7,500 off orders worth 32,500
+        self.assertIn("before discount, ₹650", f.action)
+
+    def test_bigger_discount_is_not_a_smaller_bill(self):
+        self.steady(self.o1)
+        self.today(self.o1)
+        for i in range(7):  # the same orders, more of each taken off as discount
+            self.put(self.o1, rules.SALES_KPI["zomato"], DAY - timedelta(days=i), 20000)
+            self.put(self.o1, "discount_given", DAY - timedelta(days=i), 7500)
+        self.assertFalse([x for x in self.found() if x.rule == "F6"])
+
+    def test_days_without_a_discount_figure_are_left_out_of_the_share(self):
+        self.steady(self.o1)
+        self.today(self.o1)
+        for i in range(2, 7):
+            self.put(self.o1, "discount_given", DAY - timedelta(days=i), 25000 * 0.3)
+        MetricDaily.objects.filter(outlet=self.o1, kpi=self.kpi["discount_given"], metric_date__gt=DAY - timedelta(days=2)).delete()
+        f = [x for x in self.found() if x.rule == "D2"][0]
+        self.assertIn("₹23 of every ₹100", f.problem)
 
     def test_offline_shared_kitchen_is_one_finding(self):
         other = Brand.objects.create(client=self.client_row, name="Rolls Co", industry=self.brand.industry)
