@@ -274,6 +274,20 @@ def partner_missing(platform: str, target: dict, offers: list[dict], now: dateti
     return due
 
 
+def still_set_up(platform: str, outlet_id: int, offers: list[dict], now: datetime) -> set:
+    """Codes of these offers that the partner dashboard still has active today. The menu page shows only a few offers and changes which
+    ones between reads, so an offer that leaves it is not removed while the outlet still has it set up."""
+    codes = {(o.get("code") or "").strip().upper() for o in offers} - {""}
+    if not codes:
+        return set()
+    today = now.astimezone(timezone(timedelta(minutes=cfg.timezone_offset_minutes()))).date()
+    with db.transaction() as cur:
+        cur.execute("""SELECT DISTINCT upper(tag) AS tag FROM partner_offers WHERE outlet_id = %s AND platform = %s AND is_active
+                       AND upper(tag) = ANY(%s) AND (start_date IS NULL OR start_date <= %s) AND (end_date IS NULL OR end_date >= %s)""",
+                    (outlet_id, platform, list(codes), today, today))
+        return {r["tag"] for r in cur.fetchall()}
+
+
 def previous(platform: str, outlet_id: int) -> list[dict]:
     with db.transaction() as cur:
         cur.execute("SELECT offers FROM outlet_offers WHERE outlet_id = %s AND platform = %s", (outlet_id, platform))
@@ -335,6 +349,11 @@ def run(platform: str, read, find_spot=None) -> bool:
                 offers = clean(offers + clean(read_paced(t)))
             now = datetime.now(timezone.utc)
             added, removed, _ = save(platform, t, offers, now)
+            if removed:
+                kept = still_set_up(platform, t["outlet_id"], removed, now)
+                if kept:
+                    log.info("%s offers %s: %s left the menu page but are still set up on the partner dashboard; not called removed", platform, t["name"], sorted(kept))
+                removed = [o for o in removed if (o.get("code") or "").strip().upper() not in kept]
             read_count += 1
             if os.getenv("OFFERS_SEED"):
                 log.info("%s offers %s: %s offer(s) added to the expected list", platform, t["name"], seed(platform, t, offers))
