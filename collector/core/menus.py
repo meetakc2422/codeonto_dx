@@ -1,0 +1,215 @@
+"""Menu damage on our own outlets: a dish that loses its photo, description or add-ons, stops showing, or changes price.
+
+The offers pass (core/offers.py) already loads each outlet's menu on Zomato and Swiggy every 2 hours, so this makes no extra call
+to the apps: it compares that menu with the last one seen and emails ops what was lost. Who made a change (the app, or the owner)
+can't be seen from the customer app.
+
+A loss counts only when two readings in a row show it, as the apps sometimes answer with a thin page; a dish has to be missing for a
+whole day, as some are shown only at certain hours."""
+
+import html
+import json
+import os
+import re
+from datetime import datetime, timedelta, timezone
+
+from . import alerts, db
+from .common import log
+
+GONE_AFTER = timedelta(hours=24)
+PERSONAL = ("your orders", "recommended", "most ordered", "order again", "previously", "items starting at", "pair with", "combos for", "your", "top picks")
+SWIGGY_CDN = "https://media-assets.swiggy.com/swiggy/image/upload/fl_lossy,f_auto,q_auto,w_600/"
+PHOTO_HOSTS = ("zmtcdn.com", "zomato.com", "swiggy.com")
+MAILED = {"photo": "Photo removed", "desc": "Description removed", "addon": "Add-ons removed", "gone": "Dish not showing"}
+
+_read: dict = {}  # (platform, outlet_id) -> (target, items) of this pass
+
+
+def _item(name, price, photo, desc, addon) -> dict:
+    return {"name": name or "", "price": price, "photo": photo or "", "desc": (desc or "").strip(), "addon": bool(addon)}
+
+
+def zomato_items(data: dict) -> dict:
+    out = {}
+    for sec in (data.get("menu") or {}).get("menus") or []:
+        sm = sec.get("menu") or {}
+        if (sm.get("name") or "").lower().startswith(PERSONAL):
+            continue
+        for c in sm.get("categories") or []:
+            for wrap in (c.get("category") or {}).get("items") or []:
+                it = wrap.get("item") or {}
+                if it.get("id"):
+                    out[str(it["id"])] = _item(it.get("name"), it.get("display_price", it.get("price")), it.get("item_image_url"),
+                                               it.get("desc"), it.get("modifier_group_ids"))
+    return out
+
+
+def swiggy_items(data: dict) -> dict:
+    cards = (data.get("success") or {}).get("cards") or (data.get("data") or {}).get("cards") or []
+    regular = next((((c.get("groupedCard") or {}).get("cardGroupMap") or {}).get("REGULAR") or {} for c in cards if c.get("groupedCard")), {})
+    out = {}
+    for c in regular.get("cards") or []:
+        cc = (c.get("card") or {}).get("card") or {}
+        if (cc.get("title") or "").lower().startswith(PERSONAL):
+            continue
+        for block in [cc, *(cc.get("categories") or [])]:
+            for ic in block.get("itemCards") or []:
+                it = (ic.get("card") or {}).get("info") or {}
+                if not it.get("id"):
+                    continue
+                paise = it.get("price") or it.get("defaultPrice") or it.get("finalPrice")
+                desc = re.sub(r"\s*\[Energy:.*?\]", "", it.get("description") or "")
+                addon = it.get("addons") or it.get("variants", {}).get("variantGroups") or (it.get("variantsV2") or {}).get("variantGroups")
+                out[str(it["id"])] = _item(it.get("name"), round(paise / 100) if paise else None,
+                                           SWIGGY_CDN + it["imageId"] if it.get("imageId") else "", desc, addon)
+    return out
+
+
+def _same(name: str) -> str:
+    return re.sub(r"\W+", "", name.lower())
+
+
+def find(now: dict, item_id: str, name: str) -> dict | None:
+    """The dish by its id, else by its name: a menu uploaded again can give every dish a new id."""
+    return now.get(item_id) or next((v for v in now.values() if _same(v["name"]) == _same(name)), None)
+
+
+def lost(old: dict, new: dict) -> dict:
+    """{kind: (old value, new value)} between two sightings of one dish."""
+    out = {}
+    if old["photo"] and not new["photo"]:
+        out["photo"] = (old["photo"], "")
+    if old["desc"] and not new["desc"]:
+        out["desc"] = (old["desc"], "")
+    if old["addon"] and not new["addon"]:
+        out["addon"] = ("yes", "")
+    if old["price"] and new["price"] and old["price"] != new["price"]:
+        out["price"] = (str(old["price"]), str(new["price"]))
+    return out
+
+
+def compare(base: dict, now: dict, at: datetime) -> tuple[dict, list[dict]]:
+    """(the menu to remember, confirmed changes). base is what compare returned last time; a change not yet confirmed keeps the old
+    value there, with when and how often it has been seen under "pending"."""
+    out, changes, used = {}, [], set()
+    for item_id, old in base.items():
+        seen = dict(old.get("pending") or {})
+        new = find(now, item_id, old["name"])
+        if new is None:
+            since, n = seen.get("gone") or (at.isoformat(), 0)
+            if n >= 1 and at - datetime.fromisoformat(since) >= GONE_AFTER:
+                changes.append({"item_id": item_id, "dish": old["name"], "kind": "gone", "old": str(old["price"] or ""), "new": "", "photo_url": old["photo"]})
+            else:
+                out[item_id] = {**old, "pending": {"gone": [since, n + 1]}}
+            continue
+        new_id = item_id if item_id in now else next(k for k, v in now.items() if v is new)
+        used.add(new_id)
+        kept, pending = dict(new), {}
+        for kind, (was, is_now) in lost(old, new).items():
+            since, n = seen.get(kind) or (at.isoformat(), 0)
+            if n >= 1:
+                changes.append({"item_id": new_id, "dish": new["name"], "kind": kind, "old": was, "new": is_now, "photo_url": was if kind == "photo" else ""})
+            else:
+                pending[kind] = [since, 1]
+                kept[kind] = old[kind]
+        out[new_id] = {**kept, "pending": pending} if pending else kept
+    for item_id, new in now.items():
+        if item_id not in used and item_id not in out:
+            out[item_id] = dict(new)
+    return out, changes
+
+
+def back(change: dict, now: dict) -> bool:
+    """Whether the menu has again what an open change says it lost."""
+    item = find(now, change["item_id"], change["dish"])
+    if item is None:
+        return False
+    if change["kind"] == "gone":
+        return True
+    if change["kind"] == "price":
+        return str(item["price"]) == change["old"]
+    return bool(item[change["kind"]])
+
+
+def note(platform: str, target: dict, items: dict) -> None:
+    if items:  # an empty page says nothing about the menu
+        _read[(platform, target["outlet_id"])] = (target, items)
+
+
+def _photo(url: str) -> tuple[bytes | None, str]:
+    """A copy of a removed photo, while the app's server still has it."""
+    import requests
+    from urllib.parse import urlparse
+
+    host = urlparse(url).hostname or ""
+    if not url.startswith("https://") or not any(host == h or host.endswith("." + h) for h in PHOTO_HOSTS):
+        return None, ""
+    try:
+        r = requests.get(url, timeout=20)
+        kind = r.headers.get("content-type", "").split(";")[0]
+        if r.status_code == 200 and kind.startswith("image/") and len(r.content) <= 3_000_000:
+            return r.content, kind[:40]
+    except requests.RequestException as e:
+        log.warning("menu photo %s: %s", url, e)
+    return None, ""
+
+
+def save(platform: str, outlet_id: int, items: dict, at: datetime) -> list[dict]:
+    """Compare one outlet's menu with the remembered one, store both the new memory and the changes. Returns the changes that are new."""
+    with db.transaction() as cur:
+        cur.execute("SELECT id, items FROM outlet_menus WHERE outlet_id = %s AND platform = %s", (outlet_id, platform))
+        row = cur.fetchone()
+        base = (json.loads(row["items"]) if isinstance(row["items"], str) else row["items"]) if row else {}
+        memory, changes = compare(base, items, at) if base else (items, [])
+        if row:
+            cur.execute("UPDATE outlet_menus SET items = %s, checked_at = %s WHERE id = %s", (json.dumps(memory), at, row["id"]))
+        else:
+            cur.execute("INSERT INTO outlet_menus (outlet_id, platform, items, checked_at) VALUES (%s, %s, %s, %s)",
+                        (outlet_id, platform, json.dumps(memory), at))
+        cur.execute("SELECT id, item_id, dish, kind, old FROM menu_changes WHERE outlet_id = %s AND platform = %s AND fixed_at IS NULL",
+                    (outlet_id, platform))
+        open_now = cur.fetchall()
+        for c in open_now:
+            if back(c, items):
+                cur.execute("UPDATE menu_changes SET fixed_at = %s, closed_how = 'fixed' WHERE id = %s", (at, c["id"]))
+    already = {(c["item_id"], c["kind"]) for c in open_now}
+    fresh = [c for c in changes if (c["item_id"], c["kind"]) not in already]
+    for c in fresh:
+        photo, kind = _photo(c["photo_url"]) if c["photo_url"] else (None, "")
+        with db.transaction() as cur:
+            cur.execute("""INSERT INTO menu_changes (outlet_id, platform, item_id, dish, kind, old, new, photo, photo_type, seen_at, closed_how)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, '')""",
+                        (outlet_id, platform, c["item_id"][:80], c["dish"][:300], c["kind"], c["old"], c["new"], photo, kind, at))
+    return fresh
+
+
+def alert(platform: str, found: list[tuple[str, dict]]) -> None:
+    """One mail for the whole pass: what was lost, where. Price moves are only shown on the site."""
+    found = [(name, c) for name, c in found if c["kind"] in MAILED]
+    if not found:
+        return
+    to = [e.strip() for e in os.getenv("ALERT_OPS_EMAILS", "").split(",") if e.strip()]
+    cell = 'style="padding:6px 10px;border:1px solid #d0d7de"'
+    rows = "".join(f"<tr><td {cell}>{html.escape(name)}</td><td {cell}>{html.escape(c['dish'])}</td><td {cell}><b>{MAILED[c['kind']]}</b></td></tr>"
+                   for name, c in found[:200])
+    more = f"<p>and {len(found) - 200} more on the site.</p>" if len(found) > 200 else ""
+    page = (f'<div style="font-family:Arial,sans-serif;max-width:900px"><h2>{platform.title()} menus: {len(found)} thing(s) lost</h2>'
+            f'<table style="border-collapse:collapse;font-size:13px;width:100%">{rows}</table>{more}'
+            f'<p style="color:#57606a">Open SocialSpork → Internal → Menu to see them, with copies of removed photos and descriptions.</p></div>')
+    alerts.send_email(to, f"[SocialSpork] {platform.title()} menus: {len(found)} thing(s) lost", page)
+
+
+def finish(platform: str) -> None:
+    """After a pass: compare every menu read in it. A failure here is logged and never stops the offers check."""
+    found = []
+    for key in [k for k in _read if k[0] == platform]:
+        target, items = _read.pop(key)
+        try:
+            found += [(target["name"], c) for c in save(platform, target["outlet_id"], items, datetime.now(timezone.utc))]
+        except Exception as e:  # noqa: BLE001
+            log.warning("%s menus: %s: %s", platform, target["name"], e)
+    try:
+        alert(platform, found)
+    except Exception as e:  # noqa: BLE001
+        log.warning("%s menus: the mail failed: %s", platform, e)
+    log.info("%s menus: %d new change(s)", platform, len(found))

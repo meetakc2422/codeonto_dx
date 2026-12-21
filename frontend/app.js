@@ -485,9 +485,7 @@ async function render() {
   if (route === "internal_menu") {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
-    page.innerHTML = `<div class="page-head"><h2>Menu</h2><p class="muted">The menu report for an outlet of the client picked at the top: its score, what to fix and whether to add ad money yet. For the SocialSpork team only.</p></div>
-      <div class="card"><div class="act-pick act-bar"><span id="consPick"></span></div><div id="consBody"><p class="muted">Loading…</p></div></div>`;
-    try { await consultMenu(); }
+    try { await renderMenuPage(page); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
@@ -3972,6 +3970,39 @@ async function renderDiscounts(page) {
     if (code === null) return;
     const text = code.trim() ? "" : (prompt("The offer's text as the app shows it, e.g. Items starting at ₹99:") || "");
     try { await apiJSON("/staff/discounts", "POST", { outlet_id: Number(outlet_id), platform, code, text }); again(); } catch (err) { fail(err); }
+  }));
+}
+
+// ---------- staff: menu damage found by the collector, and the menu report ----------
+const menuPage = { tab: "changes", all: true };
+const LOST = { photo: "Photo removed", desc: "Description removed", addon: "Add-ons removed", gone: "Dish not showing", price: "Price changed" };
+
+async function renderMenuPage(page) {
+  page.innerHTML = `<div class="page-head"><h2>Menu</h2><p class="muted">What our outlets' menus lost on Zomato and Swiggy, checked every 2 hours, and the menu report for one outlet. For the SocialSpork team only.</p></div>
+    <div class="card"><div class="act-pick act-bar"><div class="seg">${[["changes", "Changes"], ["report", "Menu report"]].map(([k, l]) => `<button class="btn ${menuPage.tab === k ? "blue" : "light"}" data-menu-tab="${k}">${l}</button>`).join("")}</div><span id="consPick"></span></div>
+    <div id="consBody"><p class="muted">Loading…</p></div></div>`;
+  page.querySelectorAll("[data-menu-tab]").forEach((b) => b.addEventListener("click", () => { menuPage.tab = b.dataset.menuTab; render(); }));
+  if (menuPage.tab === "report") return consultMenu();
+  const brand = state.brands.find((x) => x.id === state.brandId), only = brand && !menuPage.all;
+  const d = await api("/staff/menu-changes", only ? { brand: brand.id } : {});
+  if (menuPage.tab !== "changes" || !$("#consBody")) return;
+  const PN = { zomato: "Zomato", swiggy: "Swiggy" };
+  const was = (c) => c.kind === "price" ? `₹${esc(c.old)} → ₹${esc(c.new)}` : c.kind === "desc" ? `<span class="muted">${esc(c.old)}</span> <button class="btn light" data-copy="${c.id}">Copy</button>`
+    : c.has_photo ? `<a class="btn light" href="${API}/staff/menu-changes/${c.id}/photo" download>Download photo</a>` : "–";
+  const table = (rows, closed) => `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th>Dish</th><th>What happened</th><th>Before</th><th>${closed ? "Closed" : "Seen"}</th><th></th></tr></thead><tbody>
+    ${rows.map((c) => `<tr><td><b>${esc(c.outlet)}</b><div class="muted">${PN[c.platform]}</div></td><td>${esc(c.dish)}</td><td>${LOST[c.kind] || esc(c.kind)}</td><td>${was(c)}</td>
+      <td class="nowrap">${closed ? `${c.closed_how === "ok" ? "Marked OK" : "Back on the menu"}<div class="muted">${timeAgo(c.fixed_at)}</div>` : timeAgo(c.seen_at)}</td>
+      <td>${closed ? "" : `<button class="btn light" data-ok="${c.id}" title="The change was meant">It's fine</button>`}</td></tr>`).join("")}</tbody></table></div>`;
+  $("#consPick").innerHTML = brand ? `<select id="menuWho"><option value="all" ${only ? "" : "selected"}>All brands</option><option value="one" ${only ? "selected" : ""}>${esc(state.config?.brand?.name || "This brand")}</option></select>` : "";
+  if ($("#menuWho")) $("#menuWho").onchange = (e) => { menuPage.all = e.target.value === "all"; render(); };
+  $("#consBody").innerHTML = `<p class="muted">${d.watched ? `${d.watched} menus watched, last checked ${timeAgo(d.last_check)}. ${d.open_total} open.` : "No menu has been read yet. Changes show up once the collector has seen a menu twice."}</p>
+    ${d.open.length ? table(d.open, false) : d.watched ? '<p class="muted">Nothing is missing.</p>' : ""}
+    ${d.closed.length ? `<h4 class="act-sub">Closed this week</h4>${table(d.closed, true)}` : ""}`;
+  $("#consBody").querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(d.open.concat(d.closed).find((c) => String(c.id) === b.dataset.copy).old); toast("Description copied");
+  }));
+  $("#consBody").querySelectorAll("[data-ok]").forEach((b) => b.addEventListener("click", async () => {
+    try { await apiJSON(`/staff/menu-changes/${b.dataset.ok}`, "POST", {}); render(); } catch (err) { toast(userMessage(err)); }
   }));
 }
 

@@ -180,3 +180,38 @@ class ExpectedOffer(models.Model):
     class Meta:
         db_table = "expected_offers"
         unique_together = [("outlet", "platform", "key")]
+
+
+class OutletMenu(models.Model):
+    """An outlet's own menu on a delivery app as the collector last saw it (core/menus.py), to notice what gets damaged."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    platform = models.CharField(max_length=10, choices=PLATFORMS)
+    items = models.JSONField(default=dict)
+    checked_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "outlet_menus"
+        unique_together = [("outlet", "platform")]
+
+
+class MenuChange(models.Model):
+    """Something a menu lost or a price that moved. Open until the menu has it back (or staff say the change was meant)."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    platform = models.CharField(max_length=10, choices=PLATFORMS)
+    item_id = models.CharField(max_length=80)
+    dish = models.CharField(max_length=300)
+    kind = models.CharField(max_length=8, help_text="photo, desc, addon, gone or price")
+    old = models.TextField(blank=True)
+    new = models.TextField(blank=True)
+    photo = models.BinaryField(null=True, blank=True, help_text="A copy of the photo that was removed, to upload again")
+    photo_type = models.CharField(max_length=40, blank=True)
+    seen_at = models.DateTimeField()
+    fixed_at = models.DateTimeField(null=True, blank=True)
+    closed_how = models.CharField(max_length=5, blank=True, help_text="fixed: the menu has it back. ok: staff said it was meant")
+
+    class Meta:
+        db_table = "menu_changes"
+        ordering = ["-seen_at"]
+        indexes = [models.Index(fields=["fixed_at", "outlet"])]

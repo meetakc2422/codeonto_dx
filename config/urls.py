@@ -38,6 +38,7 @@ from apps.integrations import google_oauth, instagram
 from apps.assistant import api as assistant
 from apps.competition import api as competition
 from apps.competition import head_to_head, market_api, market_export, offers_api, photos
+from apps.competition import menu_changes_api
 from apps.activity import api as activity
 from apps.consult import api as consult
 from apps.consult import menu_api as consult_menu
@@ -80,6 +81,9 @@ api = [
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
     path("staff/report-opens", report_opens.report_opens),
+    path("staff/menu-changes", menu_changes_api.menu_changes),
+    path("staff/menu-changes/<int:change_id>", menu_changes_api.menu_change_ok),
+    path("staff/menu-changes/<int:change_id>/photo", menu_changes_api.menu_change_photo),
     path("staff/discounts", offers_api.discounts),
     path("staff/discounts/bulk", offers_api.bulk_expected),
     path("staff/discounts/expected/<int:offer_id>", offers_api.expected_offer),

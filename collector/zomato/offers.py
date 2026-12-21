@@ -9,6 +9,7 @@ import uuid
 import menu_proxy
 from core import alerts, db
 from core.common import ConfigError, log, require_env
+from core import menus as core_menus
 from core import offers as core_offers
 
 
@@ -106,11 +107,14 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             raise PermissionError(f"Zomato refused the customer-app login ({status}): refresh it on the site's Sessions page")
         if status != 200 or not data:
             raise RuntimeError(f"Zomato answered {status}")
+        core_menus.note("zomato", t, core_menus.zomato_items(data))
         return parse(data)
 
     try:
         find = lambda row: core_offers.locate("zomato", row, lambda *a: spot_from_pin(headers, *a), lambda q: spot_from_text(headers, q))
-        return core_offers.run("zomato", read, find)
+        ok = core_offers.run("zomato", read, find)
+        core_menus.finish("zomato")
+        return ok
     except PermissionError as e:
         log.error("zomato offers: %s", e)
         alerts.incident("Zomato offers: the customer-app login was refused", f"Offers on Zomato are not being checked. {e}",
