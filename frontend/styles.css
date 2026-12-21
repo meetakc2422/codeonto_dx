@@ -1957,6 +1957,17 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 @media (max-width: 900px) { .cons-cols { grid-template-columns: 1fr; } }
 .cons-plan { background: #fff8e8; border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
 .cons-funnel { background: #eef5ff; }
+.fn-app { margin-bottom: 12px; } .fn-title { font-weight: 700; margin-bottom: 6px; }
+.fn-row { display: flex; align-items: center; gap: 10px; margin: 3px 0; } .fn-row > div.fn-bar { flex: 0 0 auto; }
+.fn-bar { color: #fff; border-radius: 6px; padding: 5px 10px; font-size: 13px; text-align: center; min-width: 120px; }
+.fn-row .fn-bar { margin-left: 0; } .fn-chip { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: #fff; border: 1px solid #e6eaf0; white-space: nowrap; }
+.fn-chip.down { color: #c0392b; background: #fdecea; } .fn-chip.up { color: #1f7a45; background: #e7f6ec; } .fn-chip small { font-weight: 400; color: #6b7585; }
+.fn-stack { display: flex; height: 18px; border-radius: 4px; overflow: hidden; margin-top: 3px; } .fn-stack span { color: #fff; font-size: 11px; text-align: center; line-height: 18px; overflow: hidden; white-space: nowrap; }
+.fn-stack .disc { background: #e8910c; } .fn-stack .ad { background: #3b8bd0; } .fn-stack .kept { background: #1f7a45; }
+.fn-card { display: flex; gap: 10px; background: #fff; border-radius: 8px; border-left: 4px solid #e0a400; padding: 8px 10px; margin: 6px 0; }
+.fn-card.slip { border-left-color: #d64545; } .fn-card.ads { border-left-color: #2f7fd6; }
+.fn-num { flex: 0 0 24px; height: 24px; border-radius: 50%; background: #e0a400; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.fn-card.slip .fn-num { background: #d64545; } .fn-card.ads .fn-num { background: #2f7fd6; }
 .cons-plan ul { margin: 6px 0 10px; padding-left: 18px; }
 .cons-msg { white-space: pre-wrap; font: 13px/1.5 inherit; font-family: inherit; background: #f2f8f0; border-radius: 10px; padding: 12px; margin: 0; }
 .cons-list { list-style: none; padding: 0; margin: 0 0 8px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }

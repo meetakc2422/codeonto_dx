@@ -3462,14 +3462,39 @@ async function renderConsult(page) {
   }));
 }
 
+const CONSULT_PCT = (x) => (x * 100 >= 10 ? Math.round(x * 100) : Math.round(x * 1000) / 10);
+function consultPicture(f) {
+  if (!f?.apps?.length && !f?.cards?.length) return f?.lines?.length ? `<div class="cons-plan cons-funnel"><h4 class="act-sub">Funnel, last 4 weeks</h4><ul>${f.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+  const fmt = (n) => Math.round(n).toLocaleString("en-IN");
+  const apps = (f.apps || []).map((a) => {
+    const top = Math.max(a.stages[0].count, 10), shades = ["#1b5fa8", "#2f7fd6", "#5b9fe3", "#8dbcec"];
+    const rows = a.stages.map((x, i) => {
+      const w = 34 + 66 * Math.max(0, Math.min(1, Math.log10(Math.max(x.count, 1)) / Math.log10(top)));
+      const tone = !i ? "" : x.before && x.rate <= x.before * 0.9 ? "down" : x.before && x.rate >= x.before * 1.1 ? "up" : "";
+      return `<div class="fn-row"><div class="fn-bar" style="width:${w}%;background:${shades[Math.min(i, 3)]}"><b>${fmt(x.count)}</b> ${esc(x.name)}</div>
+        ${i ? `<span class="fn-chip ${tone}">${tone === "down" ? "▼" : tone === "up" ? "▲" : "→"} ${CONSULT_PCT(x.rate)}%${x.before ? ` <small>was ${CONSULT_PCT(x.before)}%</small>` : ""}</span>` : ""}</div>`;
+    }).join("");
+    const c = a.cost, kept = c ? Math.max(0, 1 - c.discount - c.ads) : 0;
+    const seg = c ? [["disc", c.discount, "Discounts"], ["ad", c.ads, "Ads"], ["kept", kept, "Left for you"]].filter((z) => z[1] > 0)
+      .map(([k, v, n]) => `<span class="${k}" style="width:${Math.min(v, 1) * 100}%">${v > 0.12 ? `${n} ${CONSULT_PCT(v)}` : v > 0.04 ? CONSULT_PCT(v) : ""}</span>`).join("") : "";
+    return `<div class="fn-app"><div class="fn-title">${esc(a.name)} <small class="muted">last 4 weeks, against the 4 weeks before</small></div>${rows}
+      ${c ? `<div class="fn-cost"><small class="muted">Where each ₹100 of orders goes</small><div class="fn-stack">${seg}</div></div>` : ""}
+      ${a.ads?.split ? `<small class="muted">${CONSULT_PCT(a.ads.views)}% of views and ${CONSULT_PCT(a.ads.orders)}% of orders credited to ads</small>` : ""}</div>`;
+  }).join("");
+  const cards = (f.cards || []).map((x, i) => `<div class="fn-card ${esc(x.kind)}"><span class="fn-num">${i + 1}</span><div><b>${esc(x.title)}</b> <small class="muted">${esc(x.app)}</small><br>${esc(x.why)}<br><b>Do:</b> ${esc(x.do)}</div></div>`).join("");
+  const leaks = (f.leaks || []).map((x) => `<li>${esc(x.line)}${x.evidence.map((e) => `<br><span class="muted">${esc(e)}</span>`).join("") || '<br><span class="muted">Nothing in our checks explains it yet.</span>'}</li>`).join("");
+  return `<div class="cons-plan cons-funnel"><h4 class="act-sub">What is happening</h4>${apps}${f.note ? `<p class="muted">${esc(f.note)}</p>` : ""}
+    ${cards ? `<h4 class="act-sub">What to do</h4>${cards}` : '<p class="muted">No funnel action to suggest from these figures.</p>'}
+    ${leaks ? `<h4 class="act-sub">Outlets to fix first</h4><ul>${leaks}</ul>` : ""}</div>`;
+}
+
 function consultCard(c) {
   return `<div class="cons-card">
     <div class="cons-head"><b>${esc(c.client)}</b><span class="pill ${c.status === "sent" ? "ok" : c.status === "failed" ? "bad" : ""}">${esc(CONSULT_STATUS[c.status] || c.status)}</span>
       <span class="muted">${c.sent_at ? `sent ${timeAgo(c.sent_at)}` : `built ${timeAgo(c.created_at)}`}${c.status === "failed" ? ` · tried ${c.tries} time${c.tries === 1 ? "" : "s"}` : ""}</span>
       ${c.link ? (c.link_live ? `<a class="btn light" href="${esc(c.link)}" target="_blank" rel="noopener">Open owner's page</a>` : '<span class="muted">Owner\'s page expired</span>') : ""}</div>
     ${c.error ? `<p class="ov-bad">${esc(c.error)}</p>` : ""}${c.missing ? `<p class="muted">Figures still missing when built: ${esc(c.missing)}</p>` : ""}
-    ${c.funnel?.lines?.length ? `<div class="cons-plan cons-funnel"><h4 class="act-sub">Funnel, last 4 weeks</h4><ul>${c.funnel.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
-      ${c.funnel.leaks.length ? `<h4 class="act-sub">Where customers are lost</h4><ul>${c.funnel.leaks.map((x) => `<li>${esc(x.line)}${x.evidence.map((e) => `<br><span class="muted">${esc(e)}</span>`).join("") || '<br><span class="muted">Nothing in our checks explains it yet.</span>'}</li>`).join("")}</ul>` : ""}</div>` : ""}
+    ${consultPicture(c.funnel)}
     ${c.plan?.title ? `<div class="cons-plan"><h4 class="act-sub">${esc(c.plan.title)}</h4><ul>${c.plan.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
       ${c.plan_status === "proposed" ? `<button class="btn blue" data-plan="${c.plan.id}" data-act="start">Owner started it today</button> <button class="btn light" data-plan="${c.plan.id}" data-act="dismiss">Dismiss</button>`
         : c.plan_status === "running" ? `<span class="muted">Running.</span> <button class="btn light" data-plan="${c.plan.id}" data-act="dismiss">Stop the plan</button>` : ""}</div>` : ""}
