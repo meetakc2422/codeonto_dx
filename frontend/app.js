@@ -4054,8 +4054,8 @@ async function renderMenuPage(page) {
   const outlet = outlets.find((o) => o.id === menuPage.outlet);
   const red = (r) => r.no_photo || r.no_desc || r.changes;
   const back = outlet ? `<button class="btn light" id="menuBack">← ${esc(outlet.brand)} outlets</button>` : brandId ? '<button class="btn light" id="menuBack">← All brands</button>' : "";
-  $("#menuPick").innerHTML = back + (d.outlets.length ? `<span class="ex-group" style="margin-left:auto"><span class="ex-glabel">Share the report</span>
-    <button class="btn light ex-btn" data-share="wa">${EX_ICON.wa}WhatsApp</button><button class="btn light ex-btn" data-share="mail">${EX_ICON.mail}Email</button>
+  $("#menuPick").innerHTML = back + (d.outlets.length ? `<span class="ex-group"><span class="ex-glabel">Report</span>
+    <button class="btn light ex-btn" data-share="file">Download Excel</button><button class="btn light ex-btn" data-share="wa">${EX_ICON.wa}WhatsApp</button><button class="btn light ex-btn" data-share="mail">${EX_ICON.mail}Email</button>
     <button class="btn light ex-btn" data-share="copy">Copy link</button></span>` : "");
   $("#menuPick").querySelectorAll("[data-share]").forEach((b) => b.addEventListener("click", () => shareMenuReport(b.dataset.share, b)));
   if ($("#menuBack")) $("#menuBack").onclick = () => { if (outlet) menuPage.outlet = 0; else menuPage.brand = 0; render(); };
@@ -4086,6 +4086,7 @@ async function shareMenuReport(via, btn) {
     const link = location.origin + r.path, msg = `${r.text}\n\nFull list (Excel, opens for ${r.expires_days} days): ${link}`;
     if (via === "wa") window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
     else if (via === "mail") location.href = `mailto:?subject=${encodeURIComponent("Menu check report")}&body=${encodeURIComponent(msg)}`;
+    else if (via === "file") { const a = document.createElement("a"); a.href = link; document.body.appendChild(a); a.click(); a.remove(); }
     else { await navigator.clipboard.writeText(msg); toast("Summary and link copied"); }
   } catch (err) { toast(userMessage(err)); }
   btn.disabled = false; btn.lastChild.textContent = label;
