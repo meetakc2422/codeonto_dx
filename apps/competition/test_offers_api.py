@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from apps.masters.models import Industry
 from apps.outlets.models import Brand, BrandOutlet, Client
 
-from .models import ExpectedOffer, OfferChange, OutletOffers
+from .models import ExpectedOffer, OfferChange, MenuWatch, OutletOffers
 
 User = get_user_model()
 
@@ -25,6 +25,14 @@ class DiscountsApi(TestCase):
         c = APIClient()
         c.force_login(user)
         return c
+
+    def test_only_picked_restaurants_are_listed_once_some_are_picked(self):
+        other = BrandOutlet.objects.create(brand=self.outlet.brand, outlet_name="Sector 50")
+        OutletOffers.objects.create(outlet=other, platform="zomato", res_id="2", checked_at=timezone.now(), offers=[])
+        listed = lambda: {r["outlet_id"] for r in self.api(self.staff).get("/api/staff/discounts").json()["rows"]}
+        self.assertEqual(listed(), {self.outlet.id, other.id})
+        MenuWatch.objects.create(outlet=other)
+        self.assertEqual(listed(), {other.id})
 
     def test_staff_only(self):
         self.assertEqual(self.api(self.other).get("/api/staff/discounts").status_code, 403)

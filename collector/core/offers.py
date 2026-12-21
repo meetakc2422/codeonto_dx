@@ -103,7 +103,8 @@ def diff(before: list[dict], now: list[dict]) -> tuple[list[dict], list[dict]]:
 
 
 def targets(platform: str, find_spot=None) -> list[dict]:
-    """Our active outlets that have a listing on this app and a spot to read it from:
+    """Our active outlets that have a listing on this app and a spot to read it from, limited to the restaurants picked on the
+    site (Choose restaurants). Nothing picked means every outlet, so coupon alerts never stop just because no one has chosen yet:
     {outlet_id, name, res_id, lat, lng, city_id, city}. find_spot(row) is asked for outlets with no saved spot yet."""
     column = {"zomato": "zomato_res_id", "swiggy": "swiggy_id"}[platform]
     with db.transaction() as cur:
@@ -114,7 +115,9 @@ def targets(platform: str, find_spot=None) -> list[dict]:
                         LEFT JOIN competition_marketspot s ON s.outlet_id = bo.id AND s.platform = %s
                         LEFT JOIN competition_outletplace op ON op.outlet_id = bo.id
                         LEFT JOIN competition_place p ON p.place_id = op.place_id
-                        WHERE bo.is_active AND bo.{column} IS NOT NULL ORDER BY bo.id""", (platform,))
+                        WHERE bo.is_active AND bo.{column} IS NOT NULL
+                          AND (bo.id IN (SELECT outlet_id FROM menu_watches) OR NOT EXISTS (SELECT 1 FROM menu_watches))
+                        ORDER BY bo.id""", (platform,))
         rows = cur.fetchall()
     out = []
     for r in rows:

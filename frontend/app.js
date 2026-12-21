@@ -285,7 +285,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}<div class="nav-group">Internal</div>${navLink("discounts", "Discounts")}${navLink("internal_menu", "Menu")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}<div class="nav-group">Internal</div>${navLink("internal_menu", "Menu & Discounts")}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -459,13 +459,7 @@ async function render() {
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
-  if (route === "discounts") {
-    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
-    $("#filters").style.display = "none";
-    try { await renderDiscounts(page); }
-    catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
-    return;
-  }
+  if (route === "discounts") { menuPage.tab = "discounts"; location.hash = "#/internal_menu"; return; }  // old links
   if (route === "activity") {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
@@ -485,7 +479,7 @@ async function render() {
   if (route === "internal_menu") {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
-    try { await renderMenuPage(page); }
+    try { await renderInternal(page); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
@@ -3903,7 +3897,7 @@ async function renderDiscounts(page) {
   const offerLine = (o) => `<div>${o.code ? `<b>${esc(o.code)}</b> ` : ""}<span class="muted">${esc(o.text)}</span></div>`;
   const rows = d.rows.filter((r) => (!discountsView.platform || r.platform === discountsView.platform) && (!discountsView.problems || r.missing));
   const s = d.summary;
-  page.innerHTML = `<div class="page-head"><h2>Discounts</h2><p class="muted">The coupons customers see on each outlet's Zomato and Swiggy page, read by the collector every 2 hours. List the coupons that are meant to run, and ops are emailed when one is missing.</p></div>
+  page.innerHTML = `<p class="muted">List the coupons that are meant to run, and ops are emailed when one is missing.</p>
     <div class="act-tiles"><div class="act-tile"><span class="muted">Outlets read</span><b>${s.outlets_checked} / ${s.outlets_listed}</b></div>
       <div class="act-tile"><span class="muted">Coupons missing</span><b style="${s.missing ? "color:var(--red)" : ""}">${s.missing}</b></div>
       <div class="act-tile"><span class="muted">Last check</span><b>${s.last_check ? timeAgo(s.last_check) : "never"}</b></div></div>
@@ -3975,7 +3969,7 @@ async function renderDiscounts(page) {
 }
 
 // ---------- staff: menu damage found by the collector ----------
-const menuPage = { all: true, brand: 0, outlet: 0, choosing: false };  // brand, outlet: what has been opened
+const menuPage = { all: true, brand: 0, outlet: 0, choosing: false, tab: "menu" };  // brand, outlet: what has been opened
 const LOST = { photo: "Photo removed", desc: "Description removed", addon: "Add-ons removed", gone: "Dish not showing", price: "Price changed" };
 
 // red: something is missing or changed. green: all good. grey: no menu of it has been read yet
@@ -3988,9 +3982,20 @@ function menuCard(attr, title, rows, sub) {
   return `<button class="mn-card mn-${state_}" ${attr}><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}<span>${said}</span></button>`;
 }
 
+// one page for both, with one list of restaurants: what the collector checks for coupons and for menus
+async function renderInternal(page) {
+  const tabs = [["menu", "Menu"], ["discounts", "Discounts"]];
+  page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy, checked every 2 hours. For the SocialSpork team only.</p></div>
+    <div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${menuPage.tab === k && !menuPage.choosing ? "blue" : "light"}" data-tab="${k}">${l}</button>`).join("")}</div>
+      <button class="btn ${menuPage.choosing ? "blue" : "light"}" id="menuChoose">Choose restaurants</button></div><div id="internalBody"><p class="muted">Loading…</p></div>`;
+  page.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { Object.assign(menuPage, { tab: b.dataset.tab, choosing: false }); render(); }));
+  page.querySelector("#menuChoose").onclick = () => { menuPage.choosing = true; render(); };
+  const body = page.querySelector("#internalBody");
+  if (menuPage.tab === "discounts" && !menuPage.choosing) await renderDiscounts(body); else await renderMenuPage(body);
+}
+
 async function renderMenuPage(page) {
-  page.innerHTML = `<div class="page-head"><h2>Menu</h2><p class="muted">Our outlets' menus on Zomato and Swiggy, checked every 2 hours. Red needs a look, green is fine. For the SocialSpork team only.</p></div>
-    <div class="card"><div class="act-pick act-bar"><span id="menuPick"></span></div><div id="menuBody"><p class="muted">Loading…</p></div></div>`;
+  page.innerHTML = `<div class="card"><div class="act-pick act-bar"><span id="menuPick"></span></div><div id="menuBody"><p class="muted">Loading…</p></div></div>`;
   if (menuPage.choosing) return menuChoose();
   const d = await api("/staff/menu-changes");
   if (!$("#menuBody")) return;
@@ -4000,8 +4005,7 @@ async function renderMenuPage(page) {
   const outlet = outlets.find((o) => o.id === menuPage.outlet);
   const red = (r) => r.no_photo || r.no_desc || r.changes;
   const back = outlet ? `<button class="btn light" id="menuBack">← ${esc(outlet.brand)} outlets</button>` : menuPage.all && brandId ? '<button class="btn light" id="menuBack">← All brands</button>' : "";
-  $("#menuPick").innerHTML = (picked ? `<select id="menuWho"><option value="all" ${menuPage.all ? "selected" : ""}>All brands</option><option value="one" ${menuPage.all ? "" : "selected"}>${esc(state.config?.brand?.name || "This brand")}</option></select>` : "") + back + '<button class="btn light" id="menuChoose">Choose restaurants</button>';
-  $("#menuChoose").onclick = () => { menuPage.choosing = true; render(); };
+  $("#menuPick").innerHTML = (picked ? `<select id="menuWho"><option value="all" ${menuPage.all ? "selected" : ""}>All brands</option><option value="one" ${menuPage.all ? "" : "selected"}>${esc(state.config?.brand?.name || "This brand")}</option></select>` : "") + back;
   if ($("#menuWho")) $("#menuWho").onchange = (e) => { Object.assign(menuPage, { all: e.target.value === "all", brand: 0, outlet: 0 }); render(); };
   if ($("#menuBack")) $("#menuBack").onclick = () => { if (outlet) menuPage.outlet = 0; else menuPage.brand = 0; render(); };
   const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? `Last checked ${timeAgo(d.last_check)}.` : "No menu has been read yet. They turn red or green once the Windows collector has checked them.";
@@ -4030,7 +4034,7 @@ async function menuChoose() {
   const brands = [...new Set(d.outlets.map((o) => o.brand_id))].map((id) => d.outlets.filter((o) => o.brand_id === id));
   $("#menuPick").innerHTML = '<button class="btn blue" id="menuSave">Save</button><button class="btn light" id="menuCancel">Cancel</button><input type="search" id="menuFind" placeholder="Find a restaurant">';
   $("#menuBody").onclick = null;
-  $("#menuBody").innerHTML = `<p class="muted">Only the ticked restaurants are watched for menu changes.</p>${brands.map((rows) => `<details class="mn-pick" data-name="${esc(rows.map((o) => `${o.brand} ${o.name}`).join(" ").toLowerCase())}">
+  $("#menuBody").innerHTML = `<p class="muted">One list for Discounts and Menu: only the ticked restaurants are checked. With none ticked, coupons are still checked for every outlet and no menu is watched.</p>${brands.map((rows) => `<details class="mn-pick" data-name="${esc(rows.map((o) => `${o.brand} ${o.name}`).join(" ").toLowerCase())}">
     <summary><input type="checkbox" data-all> <b>${esc(rows[0].brand)}</b> <span class="muted"></span></summary>
     <div class="mn-outs">${rows.map((o) => `<label><input type="checkbox" value="${o.id}" ${o.watched ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div></details>`).join("")}`;
   const sync = (box) => {
@@ -4047,10 +4051,11 @@ async function menuChoose() {
     });
   });
   $("#menuFind").oninput = (e) => $("#menuBody").querySelectorAll(".mn-pick").forEach((box) => { box.hidden = !box.dataset.name.includes(e.target.value.trim().toLowerCase()); });
-  $("#menuCancel").onclick = () => { menuPage.choosing = false; render(); };
+  const leave = () => { menuPage.choosing = false; render(); };
+  $("#menuCancel").onclick = leave;
   $("#menuSave").onclick = async () => {
     const ids = [...$("#menuBody").querySelectorAll("input[value]:checked")].map((i) => Number(i.value));
-    try { await apiJSON("/staff/menu-watch", "POST", { outlet_ids: ids }); menuPage.choosing = false; render(); } catch (err) { toast(userMessage(err)); }
+    try { await apiJSON("/staff/menu-watch", "POST", { outlet_ids: ids }); leave(); } catch (err) { toast(userMessage(err)); }
   };
 }
 

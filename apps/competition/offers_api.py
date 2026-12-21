@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from apps.outlets.access import is_staff
 from apps.outlets.models import BrandOutlet
 
-from .models import PLATFORMS, ExpectedOffer, OfferChange, OutletOffers
+from .models import PLATFORMS, ExpectedOffer, MenuWatch, OfferChange, OutletOffers
 
 CHANGES_SHOWN = 100
 PERCENT = re.compile(r"(\d{1,2})\s*%(\s*off)?", re.I)  # an entry "50%" means any 50% off offer
@@ -54,6 +54,9 @@ def discounts(request):
     brand = request.query_params.get("brand", "")
     if brand.isdigit():  # one brand; without it, every brand
         outlets, log = outlets.filter(brand_id=brand), log.filter(outlet__brand_id=brand)
+    picked = list(MenuWatch.objects.values_list("outlet_id", flat=True))
+    if picked:  # the collector reads only these; with none picked it reads every outlet
+        outlets, log = outlets.filter(id__in=picked), log.filter(outlet_id__in=picked)
     log = list(log.order_by("-seen_at")[:CHANGES_SHOWN])
     for o in outlets.select_related("brand").order_by("brand__name", "outlet_name"):
         for code, _ in PLATFORMS:
