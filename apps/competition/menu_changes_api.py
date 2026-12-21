@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from apps.outlets.models import BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
-from .models import PLATFORMS, MenuChange, MenuNote, MenuWatch, OutletMenu
+from .models import PLATFORMS, MenuChange, MenuNote, MenuWatch, OutletMenu, TeamNumber
 
 SHOWN = 500
 RECENT = timedelta(days=7)  # closed changes still listed this long
@@ -142,3 +142,25 @@ def menu_note(request):
     else:
         MenuNote.objects.filter(outlet_id=outlet, platform=platform, dish=dish).delete()
     return Response({})
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsStaff])
+def team_numbers(request):
+    """GET: the team's WhatsApp numbers. POST {numbers: [{phone, name}]}: the list becomes exactly these."""
+    if request.method == "POST":
+        rows = request.data.get("numbers")
+        if not isinstance(rows, list):
+            return Response({"detail": "Send the list of numbers"}, status=400)
+        wanted = {}
+        for row in rows:
+            phone = "".join(ch for ch in str(row.get("phone") or "") if ch.isdigit())
+            if len(phone) == 10:
+                phone = "91" + phone
+            if not 11 <= len(phone) <= 15:
+                return Response({"detail": f"'{row.get('phone')}' isn't a WhatsApp number. Use 10 digits, or add the country code."}, status=400)
+            wanted[phone] = str(row.get("name") or "").strip()[:80]
+        with transaction.atomic():
+            TeamNumber.objects.all().delete()
+            TeamNumber.objects.bulk_create([TeamNumber(phone=p, name=n) for p, n in wanted.items()])
+    return Response({"numbers": list(TeamNumber.objects.values("phone", "name"))})

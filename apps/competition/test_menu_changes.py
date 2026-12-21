@@ -61,6 +61,14 @@ class MenuChangesApi(TestCase):
         self.assertEqual(str(dish()["quiet_until"]), "2026-12-25")
         self.assertEqual(self.api.post("/api/staff/menu-notes", {**body, "quiet_until": "soon"}, format="json").status_code, 400)
 
+    def test_the_team_numbers_are_replaced_as_a_list(self):
+        url = "/api/staff/team-numbers"
+        post = lambda *phones: self.api.post(url, {"numbers": [{"phone": p, "name": "Ops"} for p in phones]}, format="json")
+        self.assertEqual([n["phone"] for n in post("90000 00001", "+91 9000000002").data["numbers"]], ["919000000001", "919000000002"])
+        self.assertEqual(post("123").status_code, 400)
+        self.assertEqual(len(self.api.get(url).data["numbers"]), 2)
+        self.assertEqual(post().data["numbers"], [])
+
     def test_only_staff_see_anything(self):
         self.api.force_authenticate(get_user_model().objects.create_user("o", password="x"))
         self.assertEqual(self.api.get(URL).status_code, 403)

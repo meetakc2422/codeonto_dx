@@ -1,6 +1,5 @@
 """Menu damage: what counts as lost, and when it is believed."""
 
-import os
 import sys
 import unittest
 from unittest import mock
@@ -68,10 +67,10 @@ class Team(unittest.TestCase):
     def test_whatsapp_goes_to_each_number_and_to_none_when_unset(self):
         lines = ["Kendo · Sector 29: Dal (photo removed)"]
         with mock.patch.object(notify, "_whatsapp", return_value=None) as send:
-            with mock.patch.dict(os.environ, {"ALERT_OPS_WHATSAPP": ""}):
+            with mock.patch.object(alerts, "team_numbers", return_value=[]):
                 alerts.ops_whatsapp("Menu damage", "Zomato", lines)
             self.assertEqual(send.call_count, 0)
-            with mock.patch.dict(os.environ, {"ALERT_OPS_WHATSAPP": "9000000001, 9000000002"}):
+            with mock.patch.object(alerts, "team_numbers", return_value=["9000000001", "9000000002"]):
                 alerts.ops_whatsapp("Menu damage", "Zomato", lines)
         self.assertEqual([c.args[0] for c in send.call_args_list], ["9000000001", "9000000002"])
         params = send.call_args.args[2]

@@ -4001,14 +4001,33 @@ function menuCard(attr, title, rows, sub) {
 
 // one page for both, with one list of restaurants: what the collector checks for coupons and for menus
 async function renderInternal(page) {
-  const tabs = [["menu", "Menu"], ["discounts", "Discounts"]];
+  const tabs = [["menu", "Menu"], ["discounts", "Discounts"], ["team", "Team alerts"]];
   page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy. Menus are checked at 8 am and 8 pm, coupons every 2 hours. For the SocialSpork team only.</p></div>
     <div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${menuPage.tab === k && !menuPage.choosing ? "blue" : "light"}" data-tab="${k}">${l}</button>`).join("")}</div>
       <button class="btn ${menuPage.choosing ? "blue" : "light"}" id="menuChoose">Choose restaurants</button></div><div id="internalBody"><p class="muted">Loading…</p></div>`;
   page.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { Object.assign(menuPage, { tab: b.dataset.tab, choosing: false }); render(); }));
   page.querySelector("#menuChoose").onclick = () => { menuPage.choosing = true; render(); };
   const body = page.querySelector("#internalBody");
-  if (menuPage.tab === "discounts" && !menuPage.choosing) await renderDiscounts(body); else await renderMenuPage(body);
+  if (menuPage.choosing || menuPage.tab === "menu") await renderMenuPage(body);
+  else if (menuPage.tab === "discounts") await renderDiscounts(body);
+  else await renderTeamNumbers(body);
+}
+
+// our own team's WhatsApp numbers; clients never see these (their recipients are under Alerts settings)
+async function renderTeamNumbers(body) {
+  const d = await api("/staff/team-numbers");
+  const row = (n) => `<div class="mn-noterow mn-team"><input type="tel" name="phone" placeholder="WhatsApp number" aria-label="WhatsApp number" value="${esc(n.phone)}">
+    <input type="text" name="name" maxlength="80" placeholder="Name" aria-label="Name" value="${esc(n.name)}"><button class="btn light" data-drop title="Remove">✕</button></div>`;
+  body.innerHTML = `<div class="card"><p class="muted">These numbers get a WhatsApp message when a menu loses something or a coupon goes missing. For the SocialSpork team only.</p>
+    <div id="teamRows">${(d.numbers.length ? d.numbers : [{ phone: "", name: "" }]).map(row).join("")}</div>
+    <div class="btn-row"><button class="btn light" id="teamAdd">+ Add number</button><button class="btn blue" id="teamSave">Save</button></div></div>`;
+  const rows = body.querySelector("#teamRows");
+  body.querySelector("#teamAdd").onclick = () => rows.insertAdjacentHTML("beforeend", row({ phone: "", name: "" }));
+  rows.onclick = (e) => e.target.closest("[data-drop]")?.parentElement.remove();
+  body.querySelector("#teamSave").onclick = async () => {
+    const numbers = [...rows.children].map((r) => ({ phone: r.querySelector('[name="phone"]').value.trim(), name: r.querySelector('[name="name"]').value })).filter((n) => n.phone);
+    try { await apiJSON("/staff/team-numbers", "POST", { numbers }); toast("Saved"); renderTeamNumbers(body); } catch (err) { toast(userMessage(err)); }
+  };
 }
 
 async function renderMenuPage(page) {

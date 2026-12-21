@@ -55,17 +55,25 @@ def send_email(to: list[str], subject: str, body_html: str) -> bool:
         return False
 
 
+def team_numbers() -> list[str]:
+    with db.transaction() as cur:
+        cur.execute("SELECT phone FROM team_alert_numbers ORDER BY id")
+        return [r["phone"] for r in cur.fetchall()]
+
+
 def ops_whatsapp(title: str, platform: str, lines: list[str]) -> None:
-    """The team's own WhatsApp copy of a menu or discount alert, to the numbers in ALERT_OPS_WHATSAPP (comma separated; none set
-    means email only). Uses the approved general alert template: title, who, when, app, details. Never raises."""
+    """The team's own WhatsApp copy of a menu or discount alert, to the numbers saved on the site under Menu & Discounts, Team
+    alerts (none saved means email only). Uses the approved general alert template: title, who, when, app, details. Never raises."""
     from datetime import datetime, timedelta, timezone
 
-    to = [n.strip() for n in os.getenv("ALERT_OPS_WHATSAPP", "").split(",") if n.strip()]
-    if not to or not lines:
+    if not lines:
         return
     try:
         from .notify import _fit, _whatsapp
 
+        to = team_numbers()
+        if not to:
+            return
         when = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %I:%M %p")
         params = [f"{title} ({len(lines)})", "SocialSpork team", when, platform, _fit(lines, cfg.integer("WHATSAPP_GENERIC_DETAILS_MAX", 420))]
         template = cfg.text("WHATSAPP_TEMPLATE_OPS", cfg.text("WHATSAPP_TEMPLATE_GENERIC", "restaurant_offline_alert"))

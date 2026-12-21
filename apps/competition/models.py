@@ -242,3 +242,14 @@ class MenuNote(models.Model):
     class Meta:
         db_table = "menu_notes"
         unique_together = [("outlet", "platform", "dish")]
+
+
+class TeamNumber(models.Model):
+    """Our own team's WhatsApp numbers for menu damage and missing offers. Apart from alert_recipients, which belongs to clients."""
+
+    phone = models.CharField(max_length=15, unique=True)
+    name = models.CharField(max_length=80, blank=True)
+
+    class Meta:
+        db_table = "team_alert_numbers"
+        ordering = ["id"]
