@@ -1,0 +1,34 @@
+"""Daily figures for the ad spend model, read from MetricDaily (read only)."""
+
+from collections import defaultdict
+from datetime import timedelta
+
+from apps.consult.rules import PLATFORMS, SALES_KPI
+from apps.metrics.models import MetricDaily
+from apps.outlets.models import BrandOutlet
+
+from .ad_model import Day
+
+KPIS = ["delivered_orders", "ad_spend", "discount_given", "gross_revenue", "net_revenue"]
+
+
+def days_for(outlets: list[BrandOutlet], end, history: int = 180) -> dict:
+    """{(outlet, platform): [Day]} for the days that have both orders and ad spend (a missing spend is not a zero)."""
+    v = defaultdict(dict)
+    rows = MetricDaily.objects.filter(outlet__in=outlets, platform_id__in=PLATFORMS, kpi__code__in=KPIS, metric_date__range=(end - timedelta(days=history), end))
+    for o, p, k, d, val in rows.values_list("outlet_id", "platform_id", "kpi__code", "metric_date", "value"):
+        v[(o, p, k)][d] = float(val)
+    out = {}
+    for o in outlets:
+        for p in PLATFORMS:
+            orders, spend = v.get((o.id, p, "delivered_orders"), {}), v.get((o.id, p, "ad_spend"), {})
+            sales, given = v.get((o.id, p, SALES_KPI[p]), {}), v.get((o.id, p, "discount_given"), {})
+            shares = [given[d] / (sales[d] + given[d]) for d in sales if d in given and sales[d] + given[d] > 0]
+            mean_share = sum(shares) / len(shares) if shares else 0.0
+            days = []
+            for d in sorted(set(orders) & set(spend)):
+                share = given[d] / (sales[d] + given[d]) if d in sales and d in given and sales[d] + given[d] > 0 else mean_share
+                days.append(Day(d, orders[d], spend[d], share))
+            if days:
+                out[(o, p)] = days
+    return out
