@@ -16,7 +16,7 @@ User = get_user_model()
 class DiscountsApi(TestCase):
     def setUp(self):
         client = Client.objects.create(name="Acme")
-        self.outlet = BrandOutlet.objects.create(brand=Brand.objects.create(client=client, name="Kendo", industry=Industry.objects.first()), outlet_name="Sector 29")
+        self.outlet = BrandOutlet.objects.create(brand=Brand.objects.create(client=client, name="Tandoor", industry=Industry.objects.first()), outlet_name="Sector 29")
         self.staff, self.other = User.objects.create_user("s", password="x", is_staff=True), User.objects.create_user("o", password="x")
         OutletOffers.objects.create(outlet=self.outlet, platform="zomato", res_id="1", checked_at=timezone.now(),
                                     offers=[{"text": "Flat ₹100 OFF", "code": "SAVE100"}])

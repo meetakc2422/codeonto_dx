@@ -13,7 +13,7 @@ $ErrorActionPreference = "Stop"
 
 $Collector = Split-Path $PSScriptRoot -Parent
 $Python = Join-Path $Collector ".venv\Scripts\python.exe"
-$Folder = "\SocialSpork collector\"
+$Folder = "\Codeonto collector\"
 $First = [datetime]::ParseExact($At, "HH:mm", $null)
 $Jobs = @(
     @{ Name = "Zomato business"; Args = "run.py zomato business --headless"; At = $First.ToString("HH:mm") },

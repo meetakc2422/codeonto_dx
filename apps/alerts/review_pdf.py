@@ -142,7 +142,7 @@ def _outlets(data):
 
 def build_review_pdf(data: dict) -> bytes:
     day = data["day"]
-    story = [_p(f'<font name="{FB}">SocialSpork</font> <font color="#6B7280">· {escape(data["brand"])} · {day:%a} {day.day} {day:%b}</font>', 9.5),
+    story = [_p(f'<font name="{FB}">Codeonto</font> <font color="#6B7280">· {escape(data["brand"])} · {day:%a} {day.day} {day:%b}</font>', 9.5),
              Spacer(1, 14), _p(escape(data["headline"]), 19, FB, lead=23), Spacer(1, 4)]
     if data["summary"]:
         story.append(_p(escape(data["summary"]), 10, color=SOFT))

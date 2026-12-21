@@ -1,4 +1,4 @@
-"""The dining slot alert as an email: table-only inline HTML, with the SocialSpork logo and a faint one behind (desktop
+"""The dining slot alert as an email: table-only inline HTML, with the Codeonto logo and a faint one behind (desktop
 Outlook ignores the background), plus the same words as plain text."""
 
 from html import escape
@@ -14,7 +14,7 @@ def _offer(text: str) -> str:
 
 def render(rows: list[dict], read_at) -> tuple[str, str, str]:
     """(subject, text, html). rows: {name, meal, offer, left, below}; read_at: when the slots were read (IST)."""
-    site = _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/")
+    site = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/")
     names = list(dict.fromkeys(r["name"] for r in rows))
     meals = list(dict.fromkeys(r["meal"] for r in rows))
     where = names[0] if len(names) == 1 else f"{len(names)} restaurants"
@@ -44,7 +44,7 @@ def render(rows: list[dict], read_at) -> tuple[str, str, str]:
         '<div style="background-color:#f3f4f6;padding:20px 12px;font-family:-apple-system,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;color:#111827">'
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;margin:0 auto;background-color:#ffffff;background-image:url(\'{mark}\');background-repeat:no-repeat;background-position:center 62%;background-size:360px;border-radius:14px">'
         '<tr><td style="padding:22px 22px 0">'
-        f'<div style="font-size:13px;color:#6b7280"><img src="{escape(site)}/assets/logo-mark.png" width="22" alt="" style="vertical-align:-6px;margin-right:6px"><b style="color:#111827">SocialSpork</b> · {escape(when)}</div>'
+        f'<div style="font-size:13px;color:#6b7280"><img src="{escape(site)}/assets/logo-mark.png" width="22" alt="" style="vertical-align:-6px;margin-right:6px"><b style="color:#111827">Codeonto</b> · {escape(when)}</div>'
         f'<div style="font-size:22px;font-weight:700;margin-top:14px;line-height:1.3">{escape(title)}</div>'
         f'<div style="font-size:14px;color:#6b7280;margin-top:4px">{escape(where)}</div></td></tr>'
         f"{boxes}"

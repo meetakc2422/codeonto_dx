@@ -17,7 +17,7 @@ PER_CALL = {"latitude", "longitude", "current-latitude", "current-longitude", "e
 
 
 def config(account: str) -> dict:
-    return require_env("SOCIALSPORK_DATABASE_URL")
+    return require_env("CODEONTO_DATABASE_URL")
 
 
 def parse(resp: dict) -> list[dict]:

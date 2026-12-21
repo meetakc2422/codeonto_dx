@@ -20,7 +20,7 @@ PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1"
 @override_settings(SHARED_REPORTS_DIR=tempfile.mkdtemp(), SITE_URL="https://app.example.test")
 class ReportOpens(TestCase):
     def setUp(self):
-        self.brand = Brand.objects.create(client=Client.objects.create(name="Acme"), name="Kendo", industry=Industry.objects.first())
+        self.brand = Brand.objects.create(client=Client.objects.create(name="Acme"), name="Tandoor", industry=Industry.objects.first())
         self.path = keep_shared_pdf(b"%PDF-1.4", "r.pdf")["path"]
         opens.note_link(self.path, self.brand.id, ReportLink.DAILY, sent_to="919999999999")
         self.staff = User.objects.create_user("s", password="x", is_staff=True)

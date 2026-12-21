@@ -14,7 +14,7 @@ URL = "/api/staff/menu-changes"
 class MenuChangesApi(TestCase):
     def setUp(self):
         client = Client.objects.create(name="Acme")
-        self.outlet = BrandOutlet.objects.create(brand=Brand.objects.create(client=client, name="Kendo", industry=Industry.objects.first()), outlet_name="Sector 29")
+        self.outlet = BrandOutlet.objects.create(brand=Brand.objects.create(client=client, name="Tandoor", industry=Industry.objects.first()), outlet_name="Sector 29")
         self.change = MenuChange.objects.create(outlet=self.outlet, platform="zomato", item_id="1", dish="Dal Makhani", kind="photo",
                                                 old="https://x/a.jpg", photo=b"jpegbytes", photo_type="image/jpeg", seen_at=timezone.now())
         MenuWatch.objects.create(outlet=self.outlet)

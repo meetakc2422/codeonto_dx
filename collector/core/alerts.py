@@ -95,7 +95,7 @@ def ops_whatsapp(title: str, platform: str, lines: list[tuple[int, str]]) -> Non
             mine = [text for outlet_id, text in lines if n["brands"] is None or brand_of.get(outlet_id) in n["brands"]]
             if not mine:
                 continue
-            params = [f"{title} ({len(mine)})", "SocialSpork team", when, platform, _fit(mine, cfg.integer("WHATSAPP_GENERIC_DETAILS_MAX", 420))]
+            params = [f"{title} ({len(mine)})", "Codeonto team", when, platform, _fit(mine, cfg.integer("WHATSAPP_GENERIC_DETAILS_MAX", 420))]
             error = _whatsapp(n["phone"], template, params)
             if error:
                 log.warning("WhatsApp to ...%s not sent: %s", n["phone"][-4:], error)

@@ -69,7 +69,7 @@ def spot_from_text(headers: dict, query: str) -> dict | None:
 
 
 def config(account: str) -> dict:
-    return require_env("SOCIALSPORK_DATABASE_URL")
+    return require_env("CODEONTO_DATABASE_URL")
 
 
 def _texts(o):

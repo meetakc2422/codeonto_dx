@@ -109,7 +109,7 @@ def brand_dining_limits(request, brand_id):
     """Staff set the slot alert limits of one dining outlet: {outlet_id, lunch, dinner}; empty switches that meal off."""
     get_brand(request.user, brand_id)
     if not is_staff(request.user):
-        raise PermissionDenied("Only SocialSpork staff can change alert limits.")
+        raise PermissionDenied("Only Compass staff can change alert limits.")
     bo = next((o for o in _dining_outlets(request, brand_id) if str(o.id) == str(request.data.get("outlet_id"))), None)
     if bo is None:
         return Response({"detail": "Not a dining outlet of this brand"}, status=400)

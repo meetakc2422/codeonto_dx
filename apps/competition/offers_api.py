@@ -30,7 +30,7 @@ def is_bank(code: str, text: str) -> bool:
 
 def _staff(request):
     if not is_staff(request.user):
-        raise PermissionDenied("Only SocialSpork staff can see discounts.")
+        raise PermissionDenied("Only Compass staff can see discounts.")
 
 
 def offer_key(code: str, text: str) -> str:

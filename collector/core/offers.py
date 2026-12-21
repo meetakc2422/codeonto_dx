@@ -348,7 +348,7 @@ def alert(platform: str, changes: list[dict]) -> None:
             f'<table style="border-collapse:collapse;font-size:13px;width:100%"><tr><th style="text-align:left;padding:6px 10px;background:#f6f8fa;border:1px solid #d0d7de">Outlet</th>'
             f'<th style="text-align:left;padding:6px 10px;background:#f6f8fa;border:1px solid #d0d7de">Change</th><th style="text-align:left;padding:6px 10px;background:#f6f8fa;border:1px solid #d0d7de">Offer</th></tr>{rows}</table>'
             f'<p style="color:#57606a">Read from the customer app, as a customer near the outlet sees it. A removed offer may be a platform pulling it or its budget running out: check the offers page of the partner dashboard.</p></div>')
-    subject = f"[SocialSpork] {platform.title()}: {gone} offer(s) missing or removed" if gone else f"[SocialSpork] {platform.title()}: {new} new offer(s)"
+    subject = f"[Compass] {platform.title()}: {gone} offer(s) missing or removed" if gone else f"[Compass] {platform.title()}: {new} new offer(s)"
     alerts.send_email(to, subject, page)
     # WhatsApp only for what is missing or gone; new offers stay in the mail
     alerts.ops_whatsapp("Offers missing", platform.title(), [(c.get("outlet_id"), f"{c['name']}: {_label(o)} ({how})") for c in changes

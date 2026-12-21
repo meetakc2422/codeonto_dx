@@ -36,7 +36,7 @@ LOCK_KEY = 7302  # Postgres advisory lock: one Swiggy replies run at a time
 
 
 def config(account: str) -> dict:
-    return require_env("SOCIALSPORK_DATABASE_URL")
+    return require_env("CODEONTO_DATABASE_URL")
 
 
 def mutation(res_id: str, order_id: str, text: str = REPLY_TEXT) -> str:
@@ -91,7 +91,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     import psycopg
 
     try:
-        url = config("")["SOCIALSPORK_DATABASE_URL"]
+        url = config("")["CODEONTO_DATABASE_URL"]
     except ConfigError as e:
         log.error("swiggy replies: %s", e)
         return False

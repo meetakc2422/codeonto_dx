@@ -32,7 +32,7 @@ STATUSES = {"ACTIVE", "SCHEDULED", "STOPPED", "REJECTED", "PAUSED", "EXPIRED", "
 
 
 def config(account: str) -> dict:
-    return require_env("SOCIALSPORK_DATABASE_URL")
+    return require_env("CODEONTO_DATABASE_URL")
 
 
 def fetch(headers: dict, res_id: str, all_ids: list[str] | None = None) -> dict:
@@ -130,7 +130,7 @@ def save(cur, outlet_id: int, rows: list[dict], now: datetime) -> int:
 
 
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
-    require_env("SOCIALSPORK_DATABASE_URL")
+    require_env("CODEONTO_DATABASE_URL")
     dry = os.getenv("SWIGGY_T1_DRY_RUN", "").strip() == "1"
     raw = os.getenv("SHOW_RAW") == "1"
     ok, saved = True, 0

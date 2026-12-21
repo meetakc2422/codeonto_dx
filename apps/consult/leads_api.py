@@ -106,7 +106,7 @@ def pitch_report(request):
         profile = {}  # the report only loses the cuisine, price and address lines
     res = HttpResponse(pitch.build(saved[res_id], [saved[i] for i in rivals], profile), content_type="application/pdf")
     name = re.sub(r"[^A-Za-z0-9]+", "-", saved[res_id].name).strip("-") or res_id
-    res["Content-Disposition"] = f'attachment; filename="{name}-SocialSpork.pdf"'
+    res["Content-Disposition"] = f'attachment; filename="{name}-Codeonto.pdf"'
     return res
 
 

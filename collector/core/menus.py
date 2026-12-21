@@ -193,8 +193,8 @@ def alert(platform: str, found: list[tuple[str, dict]]) -> None:
     more = f"<p>and {len(found) - 200} more on the site.</p>" if len(found) > 200 else ""
     page = (f'<div style="font-family:Arial,sans-serif;max-width:900px"><h2>{platform.title()} menus: {len(found)} thing(s) lost</h2>'
             f'<table style="border-collapse:collapse;font-size:13px;width:100%">{rows}</table>{more}'
-            f'<p style="color:#57606a">Open SocialSpork → Internal → Menu to see them, with copies of removed photos and descriptions.</p></div>')
-    alerts.send_email(to, f"[SocialSpork] {platform.title()} menus: {len(found)} thing(s) lost", page)
+            f'<p style="color:#57606a">Open Codeonto → Internal → Menu to see them, with copies of removed photos and descriptions.</p></div>')
+    alerts.send_email(to, f"[Compass] {platform.title()} menus: {len(found)} thing(s) lost", page)
     alerts.ops_whatsapp("Menu damage", platform.title(), [(c["outlet_id"], f"{name}: {c['dish']} ({MAILED[c['kind']].lower()})") for name, c in found])
 
 

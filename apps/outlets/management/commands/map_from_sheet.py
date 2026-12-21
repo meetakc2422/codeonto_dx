@@ -103,7 +103,7 @@ class Command(BaseCommand):
         parser.add_argument("--apply", action="store_true")
         parser.add_argument("--create", action="store_true", help="with --apply: also create the outlets the app does not have")
         parser.add_argument("--alias", action="append", default=[], metavar="SHEET NAME=APP BRAND",
-                            help="the sheet calls a brand something else than the app does, e.g. --alias \"Kendo Ramen Bar=Kendo\" (repeatable)")
+                            help="the sheet calls a brand something else than the app does, e.g. --alias \"Tandoor House=Tandoor\" (repeatable)")
 
     def handle(self, source, apply=False, create=False, alias=(), **opts):
         aliases = {}

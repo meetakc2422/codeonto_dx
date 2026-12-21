@@ -21,7 +21,7 @@ from . import menu, menu_facts
 TITLE = _style("pt", 16, FB)
 BODY, MUTED = _style("pb", 9), _style("pm", 7.5, color=GREY)
 CELL, BOLD, HEAD = _style("pc", 8), _style("pcb", 8, FS), _style("ph", 7.5, FS, colors.white)
-EMAIL, SITE = "consult@socialspork.com", "app.socialspork.com/about"
+EMAIL, SITE = "operations@codeonto.com", "compass.codeonto.com/about"
 WHATSAPP = ""  # our number with country code, digits only; when set, the QR opens a WhatsApp chat instead of an email
 NAMES = 8    # dish names listed under a gap
 SELLERS = 3  # dishes each restaurant is known for
@@ -65,13 +65,13 @@ def _table(head: list, rows: list, widths: list, ours: bool = True):
 
 def contact(name: str) -> Table:
     """How to reach us: a QR that opens a message already naming their restaurant, and the same in words for those reading on their phone."""
-    hello = f"Hello SocialSpork, I'd like to talk about {name}."
+    hello = f"Hello Codeonto, I'd like to talk about {name}."
     link = f"https://wa.me/{WHATSAPP}?text={quote(hello)}" if WHATSAPP else f"mailto:{EMAIL}?subject={quote(name)}&body={quote(hello)}"
     code, size = QrCodeWidget(link, barLevel="M"), 78
     x0, y0, x1, y1 = code.getBounds()
     d = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0), 0, 0])
     d.add(code)
-    a = lambda href, text: f'<a href="{escape(href)}" color="#1d4ed8">{escape(text)}</a>'
+    a = lambda href, text: f'<a href="{escape(href)}" color="#9a3412">{escape(text)}</a>'
     words = [Paragraph("Would you like to go through this together?", _style("pa", 11, FB)), Spacer(1, 3),
              Paragraph("Scan the code, or reply to this message, and we'll set up a short call.", BODY), Spacer(1, 6)]
     if WHATSAPP:
@@ -90,7 +90,7 @@ def build(prospect, rivals: list, profile: dict) -> bytes:
     orders = {r.res_id: (r.info or {}).get("orders_12m", "") for r in everyone}
     mine, items = facts[prospect.res_id], menu_facts._own(prospect.items)
     who = lambda r: _p("You" if r is prospect else r.name, BOLD)
-    story = [_p(prospect.name, TITLE), _p(f"How your Zomato listing compares nearby · {timezone.localdate():%d %b %Y} · SocialSpork", MUTED), Spacer(1, 6)]
+    story = [_p(prospect.name, TITLE), _p(f"How your Zomato listing compares nearby · {timezone.localdate():%d %b %Y} · Codeonto", MUTED), Spacer(1, 6)]
 
     from .leads_api import orders_number  # leads_api imports this module
     about = [", ".join(profile.get("cuisines") or []), profile.get("cost_text") or "", profile.get("address") or ""]
@@ -150,5 +150,5 @@ def build(prospect, rivals: list, profile: dict) -> bytes:
     story += [Spacer(1, 12), contact(prospect.name)]
     out = io.BytesIO()
     SimpleDocTemplate(out, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=MARGIN, bottomMargin=MARGIN,
-                      title=f"{prospect.name}: SocialSpork").build(story)
+                      title=f"{prospect.name}: Codeonto").build(story)
     return out.getvalue()

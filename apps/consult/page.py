@@ -151,7 +151,7 @@ def pdf(request, token: str):
     if not service.is_live(c):
         return _expired()
     resp = HttpResponse(build_consult_pdf(c), content_type="application/pdf")
-    resp["Content-Disposition"] = f'inline; filename="SocialSpork-consultation-{c.day:%Y-%m-%d}.pdf"'
+    resp["Content-Disposition"] = f'inline; filename="Codeonto-consultation-{c.day:%Y-%m-%d}.pdf"'
     return _headers(resp)
 
 
@@ -253,8 +253,8 @@ details summary{{cursor:pointer;color:#1d6b4f;font-weight:600;margin:14px 0}}.ad
 .stages{{display:flex;align-items:center;gap:0}}.stage{{flex:1;min-width:0;text-align:center;border:1px solid #e3e8f0;border-radius:10px;padding:8px 2px}}.stage b{{display:block;font-size:17px}}.stage small,.link small{{display:block;color:#6b7684;font-size:11px}}
 .link{{flex:0 0 58px;text-align:center;font-size:15px;position:relative}}.link:after{{content:"▶";display:block;font-size:9px;color:#1b2430;line-height:6px}}.link.down{{color:#b42323}}.link.down:after{{color:#b42323}}.link.up{{color:#1f7a45}}.link.up:after{{color:#1f7a45}}
 .cost{{margin-top:10px}}.cost small{{color:#6b7684;font-size:12px}}.bar{{display:flex;height:22px;border-radius:6px;overflow:hidden;margin:3px 0;background:#e3e8f0}}.bar span{{color:#fff;font-size:12px;font-weight:700;text-align:center;line-height:22px}}
-.bar .disc{{background:#e0a400}}.bar .ad{{background:#2f7fd6}}.bar .kept{{background:#2e9e5b}}.mini{{display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0}}.mini span{{flex:0 0 150px}}.mini i{{flex:1;height:8px;background:#e3e8f0;border-radius:4px;overflow:hidden}}.mini u{{display:block;height:8px;background:#2f7fd6}}
-.num{{flex:0 0 30px;height:30px;border-radius:50%;background:#e0a400;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}}.todo.slip{{border-left-color:#d64545}}.todo.slip .num{{background:#d64545}}.todo.ads{{border-left-color:#2f7fd6}}.todo.ads .num{{background:#2f7fd6}}.todo.discount,.todo.cost{{border-left-color:#e0a400}}\n.ok{{color:#1f7a45;font-weight:700}}.no{{color:#b42323;font-weight:700}}footer{{margin:24px 0 8px;font-size:13px;color:#6b7684;text-align:center}}
+.bar .disc{{background:#e0a400}}.bar .ad{{background:#d9480f}}.bar .kept{{background:#2e9e5b}}.mini{{display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0}}.mini span{{flex:0 0 150px}}.mini i{{flex:1;height:8px;background:#e3e8f0;border-radius:4px;overflow:hidden}}.mini u{{display:block;height:8px;background:#d9480f}}
+.num{{flex:0 0 30px;height:30px;border-radius:50%;background:#e0a400;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}}.todo.slip{{border-left-color:#d64545}}.todo.slip .num{{background:#d64545}}.todo.ads{{border-left-color:#d9480f}}.todo.ads .num{{background:#d9480f}}.todo.discount,.todo.cost{{border-left-color:#e0a400}}\n.ok{{color:#1f7a45;font-weight:700}}.no{{color:#b42323;font-weight:700}}footer{{margin:24px 0 8px;font-size:13px;color:#6b7684;text-align:center}}
 </style></head><body><main>{body}</main></body></html>"""
 
 

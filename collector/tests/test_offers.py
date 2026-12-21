@@ -68,7 +68,7 @@ class Alert(unittest.TestCase):
 
         gone = o("Flat ₹100 OFF", "SAVE100")
         with mock.patch.object(offers.alerts, "send_email") as send:
-            offers.alert("zomato", [{"name": "Kendo · Sector 29", "added": [], "removed": [gone], "missing": [gone]}])
+            offers.alert("zomato", [{"name": "Tandoor · Sector 29", "added": [], "removed": [gone], "missing": [gone]}])
         body = send.call_args[0][2]
         self.assertEqual(body.count("SAVE100"), 1)
         self.assertIn("Not running", body)

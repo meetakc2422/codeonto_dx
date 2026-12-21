@@ -14,7 +14,7 @@ EXAMPLE_CHARS = 150
 
 def top_topics(client_id, outlet_ids=None, brand: str = "", outlet: str = "", city: str = "", platform: str = "",
                start: str = "", end: str = "") -> dict:
-    """client_id None = SocialSpork staff (every client); outlet_ids = the only outlets this user may see (None = no limit).
+    """client_id None = Compass staff (every client); outlet_ids = the only outlets this user may see (None = no limit).
     start/end are YYYY-MM-DD and inclusive; a badly written date raises ValueError."""
     qs = Review.objects.all()
     if client_id is not None:

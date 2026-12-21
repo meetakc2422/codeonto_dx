@@ -65,9 +65,9 @@ class PunctuationMatch(TestCase):
 
 class Alias(TestCase):
     def test_alias_points_a_sheet_name_at_an_app_brand(self):
-        c = Client.objects.create(name="Kendo Ramen Bar")
-        Brand.objects.create(client=c, name="Kendo", industry=Industry.objects.first())
+        c = Client.objects.create(name="Tandoor House")
+        Brand.objects.create(client=c, name="Tandoor", industry=Industry.objects.first())
         path = "/tmp/_alias_test.csv"
-        open(path, "w").write("Brand Name,Outlets,Delivery,\n,,Z,S\nKendo Ramen Bar,Okhla,5,\n")
+        open(path, "w").write("Brand Name,Outlets,Delivery,\n,,Z,S\nTandoor House,Okhla,5,\n")
         self.assertEqual(plan(sheet_rows(path))[0]["status"], "brand not found")
-        self.assertEqual(plan(sheet_rows(path), {"kendoramenbar": "Kendo"})[0]["status"], "blocked")
+        self.assertEqual(plan(sheet_rows(path), {"tandoorhouse": "Tandoor"})[0]["status"], "blocked")

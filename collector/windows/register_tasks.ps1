@@ -41,6 +41,7 @@ $Jobs = @(
     @{ Name = "Swiggy reviews";         Args = "run.py swiggy reviews --headless --every 120"; When = "logon" },
     @{ Name = "Swiggy review replies";  Args = "run.py swiggy replies --every 15"; When = "logon" },
     @{ Name = "Google reviews";         Args = "run.py google reviews --headless --every 120"; When = "logon" },
+    @{ Name = "Google review replies";  Args = "run.py google replies --every 10"; When = "logon" },
     @{ Name = "All complaints";         Args = "run.py all complaints --headless --every 120"; When = "logon" },
     @{ Name = "All logins (daily)";     Args = "run.py all session";               When = "05:30" },
     @{ Name = "All outlets";            Args = "run.py all outlets --headless";    When = "06:00" },

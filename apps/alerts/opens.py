@@ -65,7 +65,7 @@ def go(request, token):
 @api_view(["GET"])
 def report_opens(request):
     if not is_staff(request.user):
-        raise PermissionDenied("Only SocialSpork staff can see report opens.")
+        raise PermissionDenied("Only Compass staff can see report opens.")
     forget_old_ips()
     links = (ReportLink.objects.filter(created_at__gte=timezone.now() - timedelta(days=SHOWN_DAYS))
              .select_related("brand", "brand__client").prefetch_related("opens"))

@@ -24,7 +24,7 @@ SENDING = "sending (if this stays, check Google for the reply)"
 
 
 def config(account: str) -> dict:
-    return require_env("SOCIALSPORK_DATABASE_URL")
+    return require_env("CODEONTO_DATABASE_URL")
 
 
 def review_name(row: dict) -> str:

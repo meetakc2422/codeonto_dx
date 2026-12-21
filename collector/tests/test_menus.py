@@ -65,7 +65,7 @@ class Quiet(unittest.TestCase):
 
 class Team(unittest.TestCase):
     def test_each_number_gets_the_lines_of_its_brands(self):
-        lines = [(1, "Kendo: Dal (photo removed)"), (2, "Danny: Wings (photo removed)")]
+        lines = [(1, "Tandoor: Dal (photo removed)"), (2, "Danny: Wings (photo removed)")]
         numbers = [{"phone": "9000000001", "brands": None}, {"phone": "9000000002", "brands": {20}}, {"phone": "9000000003", "brands": {99}}]
         with mock.patch.object(notify, "_whatsapp", return_value=None) as send, mock.patch.object(alerts, "outlet_brands", return_value={1: 10, 2: 20}):
             with mock.patch.object(alerts, "team_numbers", return_value=[]):

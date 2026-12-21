@@ -112,7 +112,7 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
 @api_view(["GET"])
 def portfolio(request):
     if not is_staff(request.user):
-        raise PermissionDenied("Only SocialSpork staff can see the client portfolio.")
+        raise PermissionDenied("Only Compass staff can see the client portfolio.")
     month, ref = read_params(request)
     platform = request.query_params.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):

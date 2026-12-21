@@ -36,8 +36,8 @@ def _header(c):
     d = Drawing(W, 52)
     d.add(Rect(0, 0, W, 52, rx=10, ry=10, fillColor=NAVY, strokeColor=None))
     _text(d, 14, 29, c.client.name, 16, FB, colors.white)
-    _text(d, 14, 12, f"Your SocialSpork consultation · {service._day(c.day)}", 9, F, colors.HexColor("#C7D2E5"))
-    _text(d, W - 14, 22, "SocialSpork", 10, FB, colors.HexColor("#8FC3EC"), "end")
+    _text(d, 14, 12, f"Your Codeonto consultation · {service._day(c.day)}", 9, F, colors.HexColor("#C7D2E5"))
+    _text(d, W - 14, 22, "Codeonto", 10, FB, colors.HexColor("#f6b493"), "end")
     return d
 
 
@@ -47,7 +47,7 @@ def _rate_colour(rate, before):
     return RED if rate <= before * 0.9 else GREEN if rate >= before * 1.1 else NAVY
 
 
-SHADES = ["#1B5FA8", "#2F7FD6", "#5B9FE3", "#8DBCEC"]
+SHADES = ["#9a3412", "#d9480f", "#f08a5d", "#f6b493"]
 
 
 def _gauge(d, cx, cy, r, value, top, zones, title, sub):
@@ -185,7 +185,7 @@ def _finding(f):
 def build_consult_pdf(c) -> bytes:
     top = [f for f in c.findings if f.get("top")]
     url = service.link(c)
-    listen = Paragraph(f'Listen to this in English or Hindi: <link href="{escape(url)}" color="#1D6FB8">{escape(url)}</link> '
+    listen = Paragraph(f'Listen to this in English or Hindi: <link href="{escape(url)}" color="#9a3412">{escape(url)}</link> '
                        f'(works until {service.expires_at(c).astimezone(IST):%-d %b}).', MUTED)
     f = c.funnel or {}
     story = [_header(c), Spacer(1, 8), Paragraph(escape(c.header), BODY), Spacer(1, 2), listen]

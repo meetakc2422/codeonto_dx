@@ -79,7 +79,7 @@ class PitchApiTests(LeadApiTests):
         self.read()
         res = self.ask()
         self.assertEqual((res.status_code, res["Content-Type"], res.content[:4]), (200, "application/pdf", b"%PDF"))
-        self.assertIn("R1-SocialSpork.pdf", res["Content-Disposition"])
+        self.assertIn("R1-Codeonto.pdf", res["Content-Disposition"])
 
     def test_unread_menus_and_no_rivals_are_refused(self):
         self.assertEqual(self.ask().status_code, 400)

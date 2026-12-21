@@ -18,7 +18,7 @@ from .models import MenuChange, MenuWatch, OutletMenu
 class MenuReportShare(TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Kendo", industry=Industry.objects.first())
+        brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Tandoor", industry=Industry.objects.first())
         self.ok = BrandOutlet.objects.create(brand=brand, outlet_name="Good", area="A")
         self.bad = BrandOutlet.objects.create(brand=brand, outlet_name="Bad", area="B")
         for o in (self.ok, self.bad):
@@ -35,7 +35,7 @@ class MenuReportShare(TestCase):
             self.assertEqual(r.status_code, 200)
             self.assertRegex(r.json()["path"], r"^/r/[A-Za-z0-9_-]{22}$")
             self.assertIn("1 of 2 outlets need attention", r.json()["text"])
-            self.assertIn("• Kendo: 1", r.json()["text"])
+            self.assertIn("• Tandoor: 1", r.json()["text"])
             f = APIClient().get(r.json()["path"])  # no login
             self.assertEqual(f.status_code, 200)
             self.assertIn("spreadsheetml", f["Content-Type"])

@@ -28,7 +28,7 @@ MAX_TOTAL = cfg.integer("SWIGGY_CART_MAX_TOTAL", 3000)  # never describe a cart 
 
 
 def config(account: str) -> dict:
-    return require_env("SOCIALSPORK_DATABASE_URL")
+    return require_env("CODEONTO_DATABASE_URL")
 
 
 # ---- protobuf: the reply is protobuf; only its text is needed, so read every string in it without a schema -------------------------
@@ -218,7 +218,7 @@ def ladder(headers: dict, t: dict, show=print) -> list[dict]:
 
 
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
-    require_env("SOCIALSPORK_DATABASE_URL")
+    require_env("CODEONTO_DATABASE_URL")
     if os.getenv("SWIGGY_T1_DRY_RUN", "").strip() != "1":
         log.error("swiggy cart offers: only --dry-run exists so far (it prints what the cart ladder finds); nothing is saved yet")
         return False

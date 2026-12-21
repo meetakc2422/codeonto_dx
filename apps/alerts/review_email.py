@@ -104,7 +104,7 @@ def html_body(d: dict, when: str, link: str) -> str:
     better = (f'<div style="background:#ecfdf3;color:{GOOD};border-radius:8px;padding:10px 12px;font-size:13px"><b>Getting better:</b> {e(d["better"])}</div>'
               if d["better"] else "")
     return (f'<div style="font-family:Arial,Helvetica,sans-serif;background:#ffffff;color:{INK};max-width:520px;margin:0 auto;padding:16px">'
-            f'<div style="font-size:12px;color:{SOFT};border-bottom:1px solid {RULE};padding-bottom:10px"><b style="color:{INK}">SocialSpork</b> · {e(d["brand"])} · {when}</div>'
+            f'<div style="font-size:12px;color:{SOFT};border-bottom:1px solid {RULE};padding-bottom:10px"><b style="color:{INK}">Codeonto</b> · {e(d["brand"])} · {when}</div>'
             f'<div style="font-size:23px;line-height:29px;font-weight:700;margin:16px 0 5px">{e(d["headline"])}</div>'
             f'<div style="font-size:14px;color:{SOFT}">{e(d["summary"])}</div>{unsafe}{_figures(d)}{_dishes(d)}{_actions(d)}{better}{_written(d)}{_outlets(d)}'
             f'<div style="text-align:center;margin-top:22px"><a href="{e(link)}" style="display:inline-block;background:{INK};color:#ffffff;text-decoration:none;'

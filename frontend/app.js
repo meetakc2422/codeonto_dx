@@ -3522,7 +3522,7 @@ function consultPicture(f) {
   if (!f?.apps?.length && !f?.cards?.length) return f?.lines?.length ? `<div class="cons-plan cons-funnel"><h4 class="act-sub">Funnel, last 4 weeks</h4><ul>${f.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
   const fmt = (n) => Math.round(n).toLocaleString("en-IN");
   const apps = (f.apps || []).map((a) => {
-    const top = Math.max(a.stages[0].count, 10), shades = ["#1b5fa8", "#2f7fd6", "#5b9fe3", "#8dbcec"];
+    const top = Math.max(a.stages[0].count, 10), shades = ["#9a3412", "#d9480f", "#f08a5d", "#f6b493"];
     const rows = a.stages.map((x, i) => {
       const w = 34 + 66 * Math.max(0, Math.min(1, Math.log10(Math.max(x.count, 1)) / Math.log10(top)));
       const tone = !i ? "" : x.before && x.rate <= x.before * 0.9 ? "down" : x.before && x.rate >= x.before * 1.1 ? "up" : "";
@@ -3598,7 +3598,7 @@ function consultScatter(f) {
     const tc = mine[0].conv.typical, maxo = Math.max(...mine.map((x) => x.orders), 1);
     const dots = mine.map((x) => {
       const more = x.discount > typ.discount, less = x.conv.rate < tc * 0.85;
-      const tone = more && less ? "#d64545" : !more && x.conv.rate > tc ? "#1f7a45" : "#7aa7d8";
+      const tone = more && less ? "#d64545" : !more && x.conv.rate > tc ? "#1f7a45" : "#f6b493";
       return `<circle cx="${sx(x.discount).toFixed(1)}" cy="${sy(x.conv.rate).toFixed(1)}" r="${(3 + 7 * Math.sqrt(x.orders / maxo)).toFixed(1)}" fill="${tone}" fill-opacity=".65" stroke="#fff"><title>${esc(x.outlet)}: discount ${CONSULT_PCT(x.discount)}%, ${CONSULT_PCT(x.conv.rate)}% ${x.cells.buy ? "of carts ordered" : "of menu opens ordered"}, ${x.orders} orders</title></circle>`;
     }).join("");
     const ticks = [0, 0.1, 0.2, 0.3, 0.4, 0.5].filter((v) => v <= xmax).map((v) => `<text x="${sx(v)}" y="${H - B + 14}" font-size="10" text-anchor="middle" fill="#6b7585">${Math.round(v * 100)}%</text>`).join("");
@@ -3997,7 +3997,7 @@ function menuCard(attr, title, rows, sub) {
 // one page for both, with one list of restaurants: what the collector checks for coupons and for menus
 async function renderInternal(page) {
   const tabs = [["menu", "Menu"], ["discounts", "Discounts"], ["team", "Team alerts"]];
-  page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy. Menus are checked at 8 am and 8 pm, coupons every 2 hours. For the SocialSpork team only.</p>
+  page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy. Menus are checked at 8 am and 8 pm, coupons every 2 hours. For the Codeonto team only.</p>
     <button class="btn light" id="dlMenuScores" title="The latest saved Zomato menu score of every mapped outlet">Download Zomato menu scores (Excel)</button></div>
     <div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${menuPage.tab === k && !menuPage.choosing ? "blue" : "light"}" data-tab="${k}">${l}</button>`).join("")}</div>
       <span id="brandPick"></span><button class="btn ${menuPage.choosing ? "blue" : "light"}" id="menuChoose">Choose restaurants</button></div><div id="internalBody"><p class="muted">Loading…</p></div>`;
@@ -4022,7 +4022,7 @@ async function renderTeamNumbers(body) {
     <input type="text" name="name" maxlength="80" placeholder="Name" aria-label="Name" value="${esc(n.name)}"><button class="btn light" data-drop title="Remove">✕</button></div>
     <details class="mn-pick"><summary></summary><div class="mn-outs"><label><input type="checkbox" data-all ${n.all_brands ? "checked" : ""}> <b>All brands</b></label>
     ${d.brands.map((b) => `<label><input type="checkbox" data-brand="${b.id}" ${!n.all_brands && n.brand_ids.includes(b.id) ? "checked" : ""}> ${esc(b.name)}</label>`).join("")}</div></details></div>`;
-  body.innerHTML = `<div class="card"><p class="muted">These numbers get a WhatsApp message when a menu loses something or a coupon goes missing, for the brands chosen under each. For the SocialSpork team only.</p>
+  body.innerHTML = `<div class="card"><p class="muted">These numbers get a WhatsApp message when a menu loses something or a coupon goes missing, for the brands chosen under each. For the Codeonto team only.</p>
     <div id="teamRows">${(d.numbers.length ? d.numbers : [blank]).map(row).join("")}</div>
     <div class="btn-row"><button class="btn light" id="teamAdd">+ Add number</button><button class="btn blue" id="teamSave">Save</button></div></div>`;
   const rows = body.querySelector("#teamRows");
