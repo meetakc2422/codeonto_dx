@@ -2060,8 +2060,10 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .mn-card { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); border-left-width: 5px; background: #fff; color: var(--text); cursor: pointer; font: inherit; }
 .mn-card small { color: var(--muted); }
 .mn-card span { font-size: 12px; font-weight: 600; }
-.mn-bad { border-left-color: var(--red); background: #fef5f5; } .mn-bad span { color: #c62828; }
-.mn-good { border-left-color: #12a150; background: #f4fbf6; } .mn-good span { color: #0b7a3b; }
+.mn-bad { border-left-color: var(--red); background: #fef5f5; }
+.mn-good { border-left-color: #12a150; background: #f4fbf6; }
+.mn-app { display: flex; align-items: flex-start; gap: 6px; } .mn-app img { flex: none; width: 16px; height: 16px; }
+.mn-card .mn-wrong { color: #c62828; } .mn-card .mn-fine { color: #0b7a3b; }
 .mn-none span { color: var(--muted); }
 .mn-pick { border-bottom: 1px solid var(--border); padding: 8px 0; } .mn-pick summary { cursor: pointer; }
 .mn-outs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; padding: 8px 0 2px 24px; }

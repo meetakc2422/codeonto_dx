@@ -36,6 +36,7 @@ class MenuChangesApi(TestCase):
             "1": dish("Fine"), "2": dish("Bare", photo="", desc=""), "3": dish("Just lost", pending={"desc": ["2026-12-17T10:00:00+00:00", 1]})})
         row = self.api.get(URL).data["outlets"][0]
         self.assertEqual((row["id"], row["no_photo"], row["no_desc"], row["changes"]), (self.outlet.id, 1, 2, 1))
+        self.assertEqual(row["apps"]["zomato"], {"no_photo": 1, "no_desc": 2, "changes": 1})
         app = self.api.get(URL, {"outlet": self.outlet.id}).data["apps"][0]
         self.assertEqual([d["name"] for d in app["dishes"]], ["Bare", "Just lost"])
 

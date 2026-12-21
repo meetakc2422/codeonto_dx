@@ -44,17 +44,19 @@ def _overview() -> dict:
     watched = MenuWatch.objects.values("outlet_id")
     for o in BrandOutlet.objects.filter(is_active=True, id__in=watched).select_related("brand").order_by("brand__name", "outlet_name"):
         out[o.id] = {"id": o.id, "brand_id": o.brand_id, "brand": o.brand.name, "name": o.display_name,
-                     "checked_at": None, "no_photo": 0, "no_desc": 0, "changes": 0}
+                     "checked_at": None, "no_photo": 0, "no_desc": 0, "changes": 0, "apps": {}}
     menus = list(OutletMenu.objects.filter(outlet_id__in=out))
     for m in menus:
-        row = out[m.outlet_id]
-        missing = gaps(m.items)
-        row["no_photo"] += sum(d["photo"] for d in missing)
-        row["no_desc"] += sum(d["desc"] for d in missing)
+        row, missing = out[m.outlet_id], gaps(m.items)
+        app = row["apps"][m.platform] = {"no_photo": sum(d["photo"] for d in missing), "no_desc": sum(d["desc"] for d in missing), "changes": 0}
+        row["no_photo"] += app["no_photo"]
+        row["no_desc"] += app["no_desc"]
         row["checked_at"] = max(filter(None, [row["checked_at"], m.checked_at]))
-    for c in MenuChange.objects.filter(fixed_at__isnull=True).values("outlet_id").annotate(n=Count("id")).order_by():
+    for c in MenuChange.objects.filter(fixed_at__isnull=True).values("outlet_id", "platform").annotate(n=Count("id")).order_by():
         if c["outlet_id"] in out:
-            out[c["outlet_id"]]["changes"] = c["n"]
+            row = out[c["outlet_id"]]
+            row["changes"] += c["n"]
+            row["apps"].setdefault(c["platform"], {"no_photo": 0, "no_desc": 0, "changes": 0})["changes"] = c["n"]
     return {"outlets": list(out.values()), "last_check": max((m.checked_at for m in menus), default=None)}
 
 

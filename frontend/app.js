@@ -3972,14 +3972,25 @@ async function renderDiscounts(page) {
 const menuPage = { all: true, brand: 0, outlet: 0, choosing: false, tab: "menu" };  // brand, outlet: what has been opened
 const LOST = { photo: "Photo removed", desc: "Description removed", addon: "Add-ons removed", gone: "Dish not showing", price: "Price changed" };
 
+// an outlet's name without the brand in it, however the brand is spelled there
+function outletTitle(o) {
+  const plain = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return o.name.split(" · ").filter((part) => plain(part) !== plain(o.brand)).join(" · ") || o.name;
+}
+
 // red: something is missing or changed. green: all good. grey: no menu of it has been read yet
 function menuCard(attr, title, rows, sub) {
   const read = rows.filter((r) => r.checked_at), bad = rows.filter((r) => r.no_photo || r.no_desc || r.changes);
   const state_ = bad.length ? "bad" : read.length ? "good" : "none";
-  const total = (k) => rows.reduce((n, r) => n + r[k], 0);
-  const said = state_ === "bad" ? [total("changes") && `${total("changes")} changed`, total("no_photo") && `${total("no_photo")} without a photo`, total("no_desc") && `${total("no_desc")} without a description`].filter(Boolean).join(", ")
-    : state_ === "good" ? "All good" : "Not checked yet";
-  return `<button class="mn-card mn-${state_}" ${attr}><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}<span>${said}</span></button>`;
+  // one line for each app this has been read on, under its logo
+  const said = ["zomato", "swiggy"].map((p) => {
+    const read_ = rows.map((r) => r.apps[p]).filter(Boolean);
+    if (!read_.length) return "";
+    const total = (k) => read_.reduce((n, a) => n + a[k], 0), name = p === "zomato" ? "Zomato" : "Swiggy";
+    const wrong = [total("changes") && `${total("changes")} changed`, total("no_photo") && `${total("no_photo")} without a photo`, total("no_desc") && `${total("no_desc")} without a description`].filter(Boolean).join(", ");
+    return `<span class="mn-app ${wrong ? "mn-wrong" : "mn-fine"}"><img class="pill-icon" src="assets/${p}.png" alt="${name}" title="${name}">${wrong || "All good"}</span>`;
+  }).join("");
+  return `<button class="mn-card mn-${state_}" ${attr}><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}${said || "<span>Not checked yet</span>"}</button>`;
 }
 
 // one page for both, with one list of restaurants: what the collector checks for coupons and for menus
@@ -4016,7 +4027,7 @@ async function renderMenuPage(page) {
     brands.sort((a, b) => b.filter(red).length - a.filter(red).length || a[0].brand.localeCompare(b[0].brand));
     cards = brands.map((rows) => menuCard(`data-brand="${rows[0].brand_id}"`, rows[0].brand, rows, `${rows.length} outlet${rows.length === 1 ? "" : "s"}${rows.filter(red).length ? `, ${rows.filter(red).length} red` : ""}`));
   } else {
-    cards = [...outlets].sort((a, b) => !!red(b) - !!red(a) || a.name.localeCompare(b.name)).map((o) => menuCard(`data-outlet="${o.id}"`, o.name, [o]));
+    cards = [...outlets].sort((a, b) => !!red(b) - !!red(a) || a.name.localeCompare(b.name)).map((o) => menuCard(`data-outlet="${o.id}"`, outletTitle(o), [o]));
   }
   $("#menuBody").innerHTML = `<p class="muted">${checked}</p>${cards.length ? `<div class="mn-grid">${cards.join("")}</div>` : d.outlets.length ? '<p class="muted">No outlet of this brand is being watched.</p>' : ""}`;
   $("#menuBody").onclick = (e) => {
@@ -4074,7 +4085,7 @@ async function menuOutlet(outlet) {
     ${a.dishes.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Dish</th><th>Photo</th><th>Description</th></tr></thead><tbody>
     ${a.dishes.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.photo ? '<b class="ld-weak">Missing</b>' : "Yes"}</td><td>${x.desc ? '<b class="ld-weak">Missing</b>' : "Yes"}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Every dish has both.</p>'}`;
   $("#menuBody").onclick = null;
-  $("#menuBody").innerHTML = `<h3>${esc(outlet.brand)} · ${esc(outlet.name)}</h3>
+  $("#menuBody").innerHTML = `<h3>${esc(outlet.brand)} · ${esc(outletTitle(outlet))}</h3>
     ${d.open.length ? `<h4 class="act-sub">Changed</h4>${table(d.open, false)}` : ""}
     ${d.apps.length ? d.apps.map(gaps).join("") : '<p class="muted">No menu of this outlet has been read yet.</p>'}
     ${d.closed.length ? `<h4 class="act-sub">Closed this week</h4>${table(d.closed, true)}` : ""}`;
