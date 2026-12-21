@@ -67,6 +67,10 @@ def _evidence(data, o, p, stage, day, ratings) -> list[str]:
         v = rules.latest_photos([o.id], p, day).get(o.id)
         if v is not None and v < rules.PHOTOS_DONE:
             out.append(f"Only {v:.0f} of every 100 menu items have a photo.")
+    if stage in ("open", "order"):
+        spend, got = data.total(o, p, "ad_spend", day - timedelta(days=WINDOW - 1), day), data.total(o, p, "ad_sales", day - timedelta(days=WINDOW - 1), day)
+        if spend >= rules.A1_MIN_SPEND and got / spend < rules.A1_ROI:
+            out.append(f"Ads: {rules.rs(spend)} spent in 4 weeks brought {rules.rs(got)} of sales credited to them, {rules.rs(got / spend * 100)} for every ₹100.")
     if stage in ("seen", "open"):
         r, typical = data.wavg(o, p, "listing_rating", day - timedelta(days=WINDOW - 1), day), ratings.get(p)
         if r and typical and r <= typical - RATING_GAP:

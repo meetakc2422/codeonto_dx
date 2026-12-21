@@ -325,18 +325,9 @@ def open_plan(client) -> ConsultPlan | None:
     return ConsultPlan.objects.filter(client=client, status__in=("proposed", "running")).order_by("-id").first()
 
 
-def current(client, day: date, outlets, focus=None) -> ConsultPlan | None:
-    """The plan the consultation for `day` talks about: the open one, else one that just finished, else a new suggestion.
-    A new one is looked for first at the outlets where the funnel is losing customers (`focus`), then anywhere."""
-    plan = open_plan(client)
-    if plan:
-        return plan
-    done = ConsultPlan.objects.filter(client=client, status="done", finished_on__gt=day - timedelta(days=RESULT_SHOWN)).order_by("-finished_on", "-id").first()
-    if done:
-        return done
-    data = rules.Data(outlets, day)  # only for the outlets' names
-    by_id = {o.id: o for o in outlets}
-    for scope in ([set(focus), None] if focus else [None]):
+def _find(client, day, by_id, data, scopes):
+    """The first (kind, suggestion) any kind of plan finds, looking at each scope of outlets in turn (None = anywhere)."""
+    for scope in scopes:
         for kind in KINDS:
             past = ConsultPlan.objects.filter(client=client, kind=kind.code)
             if past.filter(status="dismissed", finished_on__gt=day - timedelta(days=STALE)).exists():
@@ -344,8 +335,29 @@ def current(client, day: date, outlets, focus=None) -> ConsultPlan | None:
             skip = {x["id"] for p in past.filter(status="done", finished_on__gt=day - timedelta(days=COOL)) for x in p.outlets}
             found = kind.suggest(by_id, day, data, skip, scope)
             if found:
-                return ConsultPlan.objects.create(client=client, kind=kind.code, proposed_on=day, **found[1])
+                return kind, found[1]
     return None
+
+
+def current(client, day: date, outlets, focus=None) -> ConsultPlan | None:
+    """The plan the consultation for `day` talks about: the open one, else one that just finished, else a new suggestion.
+    A new one is looked for first at the outlets where the funnel is losing customers (`focus`), then anywhere. A suggestion
+    nobody has started is replaced when it doesn't touch those outlets and one that does can be made."""
+    data = rules.Data(outlets, day)  # only for the outlets' names
+    by_id = {o.id: o for o in outlets}
+    plan = open_plan(client)
+    if plan and plan.status == "proposed" and focus and not {x["id"] for x in plan.outlets} & set(focus):
+        better = _find(client, day, by_id, data, [set(focus)])
+        if better:
+            plan.delete()
+            return ConsultPlan.objects.create(client=client, kind=better[0].code, proposed_on=day, **better[1])
+    if plan:
+        return plan
+    done = ConsultPlan.objects.filter(client=client, status="done", finished_on__gt=day - timedelta(days=RESULT_SHOWN)).order_by("-finished_on", "-id").first()
+    if done:
+        return done
+    found = _find(client, day, by_id, data, [set(focus), None] if focus else [None])
+    return ConsultPlan.objects.create(client=client, kind=found[0].code, proposed_on=day, **found[1]) if found else None
 
 
 def held(plan: ConsultPlan | None, finding) -> bool:

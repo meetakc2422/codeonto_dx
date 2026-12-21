@@ -638,3 +638,28 @@ class FunnelTests(Base):
         self.assertLess(c.email_text.index("YOUR FUNNEL"), c.email_text.index("WHERE CUSTOMERS ARE LOST"))
         self.assertLess(c.email_text.index("WHERE CUSTOMERS ARE LOST"), c.email_text.index("SUGGESTED PLAN"))
         self.assertIn("   - Offline at lunch or dinner on 3 of the last 14 days.", c.email_text)
+
+    def test_ads_that_earn_little_are_shown_as_a_possible_reason(self):
+        self.flow(self.weak, orders=1, ad_spend=200, ad_sales=300)
+        leak = self.compute()["leaks"][0]
+        self.assertEqual(leak["evidence"], ["Ads: ₹5,600 spent in 4 weeks brought ₹8,400 of sales credited to them, ₹150 for every ₹100."])
+
+    def test_a_plan_nobody_started_gives_way_to_one_aimed_at_the_weak_outlets(self):
+        ConsultPlan.objects.create(client=self.client_row, kind="open", platform="zomato", outlets=[{"id": self.o2.id, "name": "Sector 50", "days": 3}],
+                                   proposed_on=DAY - timedelta(days=1))
+        self.flow(self.weak, orders=1)
+        self.put(self.weak, "menu_images_pct", DAY, 60)
+        self.put(self.o1, "menu_images_pct", DAY, 100)
+        c = service.build(self.client_row, DAY)
+        plan = ConsultPlan.objects.get()
+        self.assertEqual((plan.kind, [x["id"] for x in plan.outlets]), ("photos", [self.weak.id]))
+        self.assertEqual(c.plan["id"], plan.id)
+
+    def test_a_running_plan_is_never_replaced(self):
+        ConsultPlan.objects.create(client=self.client_row, kind="open", platform="zomato", outlets=[{"id": self.o2.id, "name": "Sector 50", "days": 3}],
+                                   proposed_on=DAY - timedelta(days=3), status="running", started_on=DAY - timedelta(days=2))
+        self.flow(self.weak, orders=1)
+        self.put(self.weak, "menu_images_pct", DAY, 60)
+        self.put(self.o1, "menu_images_pct", DAY, 100)
+        service.build(self.client_row, DAY)
+        self.assertEqual(ConsultPlan.objects.get().kind, "open")
