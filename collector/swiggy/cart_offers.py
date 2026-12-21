@@ -23,7 +23,7 @@ from core.common import ConfigError, log, require_env
 from .offers import PER_CALL, _context, fetch as fetch_menu, spot_from_pin, spot_from_text
 
 URL = cfg.text("SWIGGY_CART_NUDGE_URL", "https://disc.swiggy.com/api/v1/layout-section/MENU_ITEM_CART_UPDATE_POP_CROUTON")
-MAX_STEPS = cfg.integer("SWIGGY_CART_STEPS", 8)        # coupons looked for per outlet
+MAX_STEPS = cfg.integer("SWIGGY_CART_STEPS", 10)       # calls per outlet at most
 MAX_TOTAL = cfg.integer("SWIGGY_CART_MAX_TOTAL", 3000)  # never describe a cart above this (₹)
 
 
@@ -112,7 +112,7 @@ def cheapest_item(menu: dict) -> dict | None:
             info = o.get("info") if isinstance(o.get("info"), dict) else None
             if info and info.get("id") and (info.get("price") or info.get("defaultPrice")) and info.get("inStock", 1) not in (0, False):
                 rupees = (info.get("price") or info.get("defaultPrice")) / 100
-                if rupees >= 20 and (best is None or rupees < best["price"]):
+                if rupees >= 100 and (best is None or rupees < best["price"]):
                     best = {"id": str(info["id"]), "price": rupees, "name": info.get("name", "")}
             for v in o.values():
                 walk(v)
@@ -121,7 +121,7 @@ def cheapest_item(menu: dict) -> dict | None:
                 walk(v)
 
     walk(menu)
-    return best
+    return best  # items under ₹100 are left out: they are often the freebie itself, and small carts get a "small order" nudge
 
 
 def zone_of(menu: dict) -> str:
@@ -165,30 +165,46 @@ def ask(headers: dict, t: dict, item: dict, count: int, zone: str) -> list[str]:
     return strings(r.content)
 
 
+STEPS = [int(x) for x in cfg.text("SWIGGY_CART_TOTALS", "199,349,499,599,749,999,1499,1999").split(",") if x.strip().isdigit()]
+
+
+def _readable(texts: list[str]) -> list[str]:
+    """The texts a person would read (ids, tokens and file names left out), for --show-raw."""
+    return [x for x in texts if " " in x.strip() and len(x) < 300]
+
+
 def ladder(headers: dict, t: dict, show=print) -> list[dict]:
-    """Walk up from one item: each answer names the next coupon and how much more it needs. [{code, title, min_order}]."""
+    """Describe carts of rising value (SWIGGY_CART_TOTALS, plus each "add ₹X more" the answers point to) and collect every coupon the
+    answers name as next to unlock. A small cart gets a "small order" nudge instead of a coupon, so a single small cart is not enough.
+    [{code, title, min_order}]."""
     menu = fetch_menu(headers, t)
     item, zone = cheapest_item(menu), zone_of(menu)
     if not item:
         show("  no priced item found on the menu; skipped")
         return []
     show(f"  item {item['id']} ({item['name'][:40]}) at ₹{item['price']:g}; zone {zone or 'unknown'}")
-    found, count, seen = [], 1, set()
-    for _ in range(MAX_STEPS):
+    found, seen, asked = [], set(), set()
+    queue = [math.ceil(x / item["price"]) for x in STEPS if x <= MAX_TOTAL]
+    calls = 0
+    while queue and calls < MAX_STEPS:
+        count = queue.pop(0)
+        if count in asked or count < 1 or item["price"] * count > MAX_TOTAL:
+            continue
+        asked.add(count)
+        calls += 1
         total = item["price"] * count
         texts = ask(headers, t, item, count, zone)
         got = read_nudge(texts)
         show(f"  cart ₹{total:g}: unlocked {got['unlocked'] or '-'}; next {got['next'] or 'none'}")
         if os.getenv("SHOW_RAW") == "1":
-            show("    texts: " + " | ".join(x[:80] for x in texts if len(x) < 200)[:1500])
+            show("    texts: " + " | ".join(_readable(texts)))
         nxt = got["next"]
-        if not nxt or (nxt["code"] or nxt["title"]) in seen:
-            break
-        seen.add(nxt["code"] or nxt["title"])
-        found.append({"code": nxt["code"], "title": nxt["title"], "min_order": round(total + nxt["more"])})
-        count = max(count + 1, math.ceil((total + nxt["more"]) / item["price"]))
-        if item["price"] * count > MAX_TOTAL:
-            break
+        if nxt and (nxt["code"] or nxt["title"]) not in seen:
+            seen.add(nxt["code"] or nxt["title"])
+            found.append({"code": nxt["code"], "title": nxt["title"], "min_order": round(total + nxt["more"])})
+            beyond = math.ceil((total + nxt["more"]) / item["price"])
+            if beyond not in asked:  # the cart that unlocks it shows what comes after it
+                queue.insert(0, beyond)
     return found
 
 

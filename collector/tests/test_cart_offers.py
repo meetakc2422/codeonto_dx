@@ -27,9 +27,9 @@ class CartOffers(unittest.TestCase):
         self.assertEqual(c.read_nudge(["Saved ₹200 on your order!"]), {"next": None, "unlocked": []})
 
     def test_cheapest_priced_item_in_stock(self):
-        menu = {"cards": [{"info": {"id": 1, "name": "Water", "price": 1000}},  # ₹10: too cheap to be a real dish
+        menu = {"cards": [{"info": {"id": 1, "name": "Choco Lava", "price": 9900}},  # under ₹100: often the freebie itself
                           {"info": {"id": 2, "name": "Cake", "price": 59900}}, {"info": {"id": 3, "name": "Brownie", "defaultPrice": 14900}},
-                          {"info": {"id": 4, "name": "Sold out", "price": 9900, "inStock": 0}}]}
+                          {"info": {"id": 4, "name": "Sold out", "price": 12900, "inStock": 0}}]}
         self.assertEqual(c.cheapest_item(menu), {"id": "3", "price": 149.0, "name": "Brownie"})
 
     def test_body_describes_the_cart(self):
