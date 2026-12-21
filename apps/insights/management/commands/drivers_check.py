@@ -60,5 +60,13 @@ class Command(BaseCommand):
             w(f"\nDO TOTAL VIEWS RISE WITH SPEND? ({ch['series']} outlet-apps)")
             w(f"  +Rs100 a day: views from ads {ch['ad_gain']:+.1%} (t = {ch['ad_t']:.1f}); total views {ch['total_gain']:+.1%} (t = {ch['total_t']:.1f})")
             if ch["per_ad_view"] is not None:
-                w(f"  each extra ad view comes with {ch['per_ad_view']:.2f} extra total views" + ("; the extra ad views are mostly people who would have seen the store anyway" if ch["per_ad_view"] < 0.5 else "; most of the extra ad views are new views"))
+                r = ch["per_ad_view"]
+                if r > 1.0:
+                    note = ("; suspicious: an extra ad view cannot bring more than one extra view, so spend and total views are moving together for another reason "
+                            "(for example outlets growing), and this does not show that ads create the views")
+                elif r < 0.5:
+                    note = "; the extra ad views are mostly people who would have seen the store anyway"
+                else:
+                    note = "; about half or more of the extra ad views look like new views"
+                w(f"  each extra ad view comes with {r:.2f} extra total views" + note)
         w("\nRead with care: a model that predicts sales well still does not prove that ad spend causes them. Short history (about 4 weeks) makes every result provisional.")

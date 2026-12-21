@@ -137,4 +137,5 @@ class DriversCommandTests(TestCase):
         self.assertIn("HOW WELL EACH MODEL PREDICTED THE HIDDEN DAYS", text)
         self.assertIn("WHAT ADDS", text)
         self.assertIn("DO TOTAL VIEWS RISE WITH SPEND?", text)
+        self.assertIn("suspicious: an extra ad view cannot bring more than one extra view", text)
         self.assertEqual(MetricDaily.objects.count(), before)
