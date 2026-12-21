@@ -96,16 +96,25 @@ def _action(i, a):
     return _box([[dot, body]], [28, INNER - 28], ("LINEABOVE", (0, 0), (-1, 0), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 11), ("BOTTOMPADDING", (0, 0), (-1, -1), 11))
 
 
+def _written(data):
+    rows = [[[_p(f'<font name="{FS}" color="#D92D20">{w["stars"]} ★</font> <font color="#6B7280">{escape(w["outlet"])} · {escape(w["app"])}</font>', 8.5),
+              _p(f"“{escape(w['text'])}”", 9.5)]] for w in data["wrote"]]
+    return _box(rows, [INNER], ("LINEABOVE", (0, 0), (-1, -1), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7))
+
+
 def _outlets(data):
-    rows = []
+    both = data["has_complaints"]
+    head = [_p("", 8), _p("", 8), _p("Reviews", 8, color=SOFT, alignment=2)] + ([_p("Complaints", 8, color=SOFT, alignment=2)] if both else []) + [_p("", 8)]
+    rows = [head]
     for o in data["outlets"]:
         squares, top = Drawing(100, 11), max(max(x["days"]) for x in data["outlets"]) or 1
         for i, n in enumerate(o["days"]):
             squares.add(Rect(i * 13, 0, 11, 11, rx=2, ry=2, fillColor=SHADES[0 if not n else min(3, 1 + int(2.999 * (n - 1) / top))], strokeColor=None))
         c = o["change"]
         change = "" if c is None or not c else f"{'▲' if c > 0 else '▼'} {abs(c)}"
-        rows.append([_p(escape(o["name"]), 9.5, FS), squares, _p(str(o["count"]), 10, FB, alignment=2), _p(change, 9, color=BAD if (c or 0) > 0 else GOOD, alignment=2)])
-    return _box(rows, [INNER - 100 - 34 - 40, 100, 34, 40], ("LINEABOVE", (0, 0), (-1, -1), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 6),
+        rows.append([_p(escape(o["name"]), 9.5, FS), squares, _p(str(o["reviews"]), 10, FB, alignment=2)] + ([_p(str(o["complaints"]), 10, FB, alignment=2)] if both else []) + [_p(change, 9, color=BAD if (c or 0) > 0 else GOOD, alignment=2)])
+    widths = [96, 42] + ([54] if both else []) + [34]
+    return _box(rows, [INNER - sum(widths), *widths], ("LINEABOVE", (0, 0), (-1, -1), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 6),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 6), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"))
 
 
@@ -123,6 +132,8 @@ def build_review_pdf(data: dict) -> bytes:
         story += [_p("Needs action today", 12, FB), Spacer(1, 7), *[_action(i, a) for i, a in enumerate(data["actions"], 1)]]
     if data["better"]:
         story += [Spacer(1, 4), _panel(f'<font name="{FB}">Getting better:</font> {escape(data["better"])}', GOOD_BG, GOOD)]
+    if data["wrote"]:
+        story += [Spacer(1, 16), _p("What customers wrote yesterday", 12, FB), Spacer(1, 7), _written(data)]
     if data["outlets"]:
         story += [Spacer(1, 18), _p(f'<font name="{FB}">Outlets</font> <font size="8.5" color="#6B7280">last 7 days, darker = more problems</font>', 12), Spacer(1, 7), _outlets(data)]
 

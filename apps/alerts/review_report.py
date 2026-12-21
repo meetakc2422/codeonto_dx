@@ -37,6 +37,7 @@ SEND_FROM, SEND_UNTIL = time(10), time(20)
 QUOTE_CHARS = 140
 MAX_ACTIONS = 3
 MAX_OUTLETS = 5
+MAX_WRITTEN = 3  # of yesterday's bad reviews, shown in the customers' own words
 USUAL_WEEKS = 3  # "usually" for an outlet's fault is the average of this many weeks before the last one
 # The kinds of problem, as the report words them, and which complaint types and review topics fall under each
 PROBLEMS = (("missing", "missing or wrong", {"missing_items", "wrong_items", "items"}),
@@ -53,7 +54,7 @@ FAULT = {"safety": ("Food reported unsafe", "Check ingredients and storage today
          "cold": ("Food arriving cold", "Check how long packed orders wait for the rider."),
          "packaging": ("Packaging failing", "Check lids and seals, and pack sauces separately."),
          "quantity": ("Portions too small", "Weigh a few portions against your standard."),
-         "taste": ("Taste or quality complaints", "Taste a fresh batch against your standard recipe.")}
+         "taste": ("Taste or quality problems", "Taste a fresh batch against your standard recipe.")}
 LINK_DAYS = 30  # how long the report link in the email works
 # Illness or something unsafe in the food. Stricter than the Food safety topic: "sick of waiting" or "hairstyle" do not count.
 SAFETY = re.compile(r"(^|[^a-z])(vomit|puk(e|ed|ing)|food.?poison|stomach|diarrh|nause|gagg|sick(?! (of|and tired))|ill(ness)?($|[^a-z])|hospital|infection|allerg|insect|cockroach|worm|fung|mou?ld"
@@ -84,7 +85,7 @@ def _items(brand, start: datetime, end: datetime, with_complaints: bool, names: 
     for r in _low_reviews(brand, start, end):
         body = " ".join((r.body or "").split())
         out.append({"kind": "review", "at": r.reviewed_at, "day": r.reviewed_at.astimezone(IST).date(), "outlet": _outlet(r.outlet), "text": body,
-                    "dishes": review_dishes(r, names)[0], "faults": _problems(set(topics_of(body)), body), "refund": 0.0})
+                    "stars": int(r.rating), "app": APP.get(r.platform_id, r.platform_id), "dishes": review_dishes(r, names)[0], "faults": _problems(set(topics_of(body)), body), "refund": 0.0})
     if with_complaints:
         for c in Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).select_related("outlet"):
             said = f"{c.issue_detail} {c.items}"
@@ -101,6 +102,23 @@ def _history(brand, day: date, with_complaints: bool) -> int:
         firsts.append(Complaint.objects.filter(outlet__brand=brand).aggregate(x=Min("raised_at"))["x"])
     firsts = [x.astimezone(IST).date() for x in firsts if x]  # the later of the two starts
     return (day - max(firsts)).days + 1 if firsts else 0
+
+
+def _split(rows: list[dict]) -> str:
+    """"7 bad reviews, 4 complaints" """
+    reviews = sum(x["kind"] == "review" for x in rows)
+    return ", ".join(([_counted(reviews, "bad review")] if reviews else []) + ([_counted(len(rows) - reviews, "complaint")] if len(rows) > reviews else []))
+
+
+def _written(yesterday: list[dict], used: set) -> list[dict]:
+    """Yesterday's bad reviews that have words, unsafe food first then the newest, without those already quoted above."""
+    said = sorted((x for x in yesterday if x["kind"] == "review" and len(x["text"]) >= 15 and _cut(x["text"]) not in used),
+                  key=lambda x: ("safety" not in x["faults"], -x["at"].timestamp()))
+    return [{"text": _cut(x["text"]), "stars": x["stars"], "outlet": x["outlet"], "app": x["app"]} for x in said[:MAX_WRITTEN]]
+
+
+def _cut(text: str) -> str:
+    return text[:QUOTE_CHARS] + ("…" if len(text) > QUOTE_CHARS else "")
 
 
 def _actions(week: list[dict], before: list[dict], known: bool) -> list[dict]:
@@ -120,11 +138,11 @@ def _actions(week: list[dict], before: list[dict], known: bool) -> list[dict]:
             continue
         dish, n = (Counter(d for x in rows for d in x["dishes"]).most_common(1) or [("", 0)])[0]
         title, do = FAULT[fault]
-        fact = f"{len(rows)} this week" + (f" · usually {round(usual[(outlet, fault)] / USUAL_WEEKS)}" if known else "")
+        fact = f"This week: {_split(rows)}" + (f" · usually {round(usual[(outlet, fault)] / USUAL_WEEKS)}" if known else "")
         said = sorted((x for x in rows if len(x["text"]) >= 15), key=lambda x: (len(x["faults"]), -x["at"].timestamp()))  # words about this fault alone read best
         quote = said[0]["text"] if said else ""
         out.append({"outlet": outlet, "title": f"{dish}: {title[0].lower()}{title[1:]}" if n >= 2 and n * 2 >= len(rows) else title,
-                    "fact": fact, "quote": quote[:QUOTE_CHARS] + ("…" if len(quote) > QUOTE_CHARS else ""), "do": do})
+                    "fact": fact, "quote": _cut(quote), "do": do})
         outlets.add(outlet)
         if len(out) == MAX_ACTIONS:
             break
@@ -183,7 +201,7 @@ def build(brand, day: date) -> dict | None:
     outlets = {}
     for x in week:
         outlets.setdefault(x["outlet"], []).append(x)
-    table = [{"name": name, "days": [sum(x["day"] == d for x in rows) for d in last7], "count": len(rows),
+    table = [{"name": name, "days": [sum(x["day"] == d for x in rows) for d in last7], "count": len(rows), "reviews": sum(x["kind"] == "review" for x in rows), "complaints": sum(x["kind"] == "complaint" for x in rows),
               "change": len(rows) - sum(x["outlet"] == name and 7 <= back(x) < 14 for x in items) if history >= 14 else None}
              for name, rows in sorted(outlets.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:MAX_OUTLETS]]
 
@@ -193,7 +211,7 @@ def build(brand, day: date) -> dict | None:
         "low": count("review")(yesterday), "complaints": count("complaint")(yesterday), "refunds": round(sum(x["refund"] for x in yesterday)),
         "headline": f"{mood}, with {todo}." if mood != "Yesterday" else f"Yesterday: {todo}.", "summary": summary,
         "figures": figures, "actions": actions, "better": _better(week, before) if history >= 7 * (USUAL_WEEKS + 1) else "",
-        "outlets": table, "unsafe": len(unsafe), "unsafe_at": max(unsafe, key=lambda x: x["at"])["outlet"] if unsafe else "",
+        "outlets": table, "wrote": _written(yesterday, {a["quote"] for a in actions}), "unsafe": len(unsafe), "unsafe_at": max(unsafe, key=lambda x: x["at"])["outlet"] if unsafe else "",
     }
 
 

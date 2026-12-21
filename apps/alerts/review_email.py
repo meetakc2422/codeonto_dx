@@ -34,11 +34,23 @@ def _actions(d: dict) -> str:
     return out
 
 
+def _written(d: dict) -> str:
+    if not d["wrote"]:
+        return ""
+    out = '<div style="font-size:15px;font-weight:700;margin:20px 0 8px">What customers wrote yesterday</div>'
+    for w in d["wrote"]:
+        out += (f'<div style="border-top:1px solid {RULE};padding:8px 0"><div style="font-size:12px;color:{SOFT}"><b style="color:{BAD}">{w["stars"]} ★</b> {e(w["outlet"])} · {e(w["app"])}</div>'
+                f'<div style="font-size:13px;margin-top:3px">“{e(w["text"])}”</div></div>')
+    return out
+
+
 def _outlets(d: dict) -> str:
     if not d["outlets"]:
         return ""
     top = max(max(o["days"]) for o in d["outlets"]) or 1
-    rows = ""
+    both = d["has_complaints"]
+    label = f'align="right" style="font-size:11px;color:{SOFT};padding:0 0 4px 8px"'
+    rows = f'<tr><td></td><td></td><td {label}>Reviews</td>' + (f"<td {label}>Complaints</td>" if both else "") + "<td></td></tr>"
     for o in d["outlets"]:
         squares = "".join(f'<span style="display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:2px;font-size:1px;'
                           f'background:{SHADES[0 if not n else min(3, 1 + int(2.999 * (n - 1) / top))]}">&nbsp;</span>' for n in o["days"])
@@ -46,7 +58,8 @@ def _outlets(d: dict) -> str:
         change = "" if not c else f"{'▲' if c > 0 else '▼'} {abs(c)}"
         cell = f"padding:8px 0;border-top:1px solid {RULE}"
         rows += (f'<tr><td style="{cell};font-size:13px;font-weight:700">{e(o["name"])}</td><td style="{cell};white-space:nowrap">{squares}</td>'
-                 f'<td align="right" style="{cell};font-size:14px;font-weight:700;padding-left:8px">{o["count"]}</td>'
+                 f'<td align="right" style="{cell};font-size:14px;font-weight:700;padding-left:8px">{o["reviews"]}</td>'
+                 + (f'<td align="right" style="{cell};font-size:14px;font-weight:700;padding-left:8px">{o["complaints"]}</td>' if both else "") +
                  f'<td align="right" width="48" style="{cell};font-size:12px;color:{BAD if (c or 0) > 0 else GOOD}">{change}</td></tr>')
     return (f'<div style="font-size:15px;font-weight:700;margin:20px 0 8px">Outlets <span style="font-size:12px;font-weight:400;color:{SOFT}">last 7 days, darker = more problems</span></div>'
             f'<table {TABLE} width="100%">{rows}</table>')
@@ -63,6 +76,6 @@ def html_body(d: dict, when: str, link: str) -> str:
     return (f'<div style="font-family:Arial,Helvetica,sans-serif;background:#ffffff;color:{INK};max-width:520px;margin:0 auto;padding:16px">'
             f'<div style="font-size:12px;color:{SOFT};border-bottom:1px solid {RULE};padding-bottom:10px"><b style="color:{INK}">SocialSpork</b> · {e(d["brand"])} · {when}</div>'
             f'<div style="font-size:23px;line-height:29px;font-weight:700;margin:16px 0 5px">{e(d["headline"])}</div>'
-            f'<div style="font-size:14px;color:{SOFT}">{e(d["summary"])}</div>{unsafe}{_figures(d)}{_actions(d)}{better}{_outlets(d)}'
+            f'<div style="font-size:14px;color:{SOFT}">{e(d["summary"])}</div>{unsafe}{_figures(d)}{_actions(d)}{better}{_written(d)}{_outlets(d)}'
             f'<div style="text-align:center;margin-top:22px"><a href="{e(link)}" style="display:inline-block;background:{INK};color:#ffffff;text-decoration:none;'
             f'padding:13px 26px;border-radius:8px;font-size:14px;font-weight:700">Open the report</a></div></div>')

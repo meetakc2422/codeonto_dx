@@ -77,9 +77,10 @@ class ReviewReportTests(TestCase):
         self.order(2, "Cold food again today", ["Momos"], day=self.day - timedelta(days=5))
         self.order(1, "Cold and old, very bad", ["Momos"], day=self.day - timedelta(days=9))  # before this week: not counted
         d = review_report.build(self.brand, self.day)
-        self.assertEqual(d["actions"], [{"outlet": "Dwarka", "title": "Momos: food arriving cold", "fact": "2 this week",  # too little history to say "usually"
+        self.assertEqual(d["actions"], [{"outlet": "Dwarka", "title": "Momos: food arriving cold", "fact": "This week: 2 bad reviews",  # too little history to say "usually"
                                          "quote": "The momos were completely cold", "do": "Check how long packed orders wait for the rider."}])
-        self.assertEqual([(o["name"], o["count"], o["change"]) for o in d["outlets"]], [("Dwarka", 2, None)])
+        self.assertEqual([(o["name"], o["reviews"], o["complaints"], o["change"]) for o in d["outlets"]], [("Dwarka", 2, 0, None)])
+        self.assertEqual(d["wrote"], [])  # yesterday's one review is already quoted in the action
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
     def test_usual_figures_need_history_and_say_what_got_worse_and_better(self):
@@ -90,7 +91,7 @@ class ReviewReportTests(TestCase):
         d = review_report.build(self.brand, self.day)
         self.assertEqual((d["figures"][0]["value"], d["figures"][0]["usual"], d["figures"][0]["change"]), ("5", "1", 1))
         self.assertEqual(d["headline"], "A worse day than usual, with 1 thing to fix.")
-        self.assertEqual(d["actions"][0]["fact"], "5 this week · usually 0")
+        self.assertEqual(d["actions"][0]["fact"], "This week: 5 bad reviews · usually 0")
         self.assertEqual(d["better"], "Packaging failing at Dwarka fell from 7 a week to 0.")
         html = review_report.render(d)[2]
         for part in ("usual 1", "Needs action today", "Getting better"):
@@ -101,6 +102,17 @@ class ReviewReportTests(TestCase):
         when = datetime.combine(self.day, datetime.min.time(), tzinfo=review_report.IST) + timedelta(hours=14)
         return Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id=f"o{n}:1", order_id=f"o{n}",
                                         issue_type="missing_items", issue_detail="Naan <missing>", refund_amount=120, raised_at=when)
+
+    def test_yesterdays_bad_reviews_are_quoted_and_counted_apart_from_complaints(self):
+        self.review(2, "The burger patty was raw inside")
+        self.complaint()
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual([(w["text"], w["stars"], w["outlet"]) for w in d["wrote"]], [("The burger patty was raw inside", 2, "Dwarka")])
+        self.assertEqual((d["outlets"][0]["reviews"], d["outlets"][0]["complaints"]), (1, 1))
+        html = review_report.render(d)[2]
+        for part in ("What customers wrote yesterday", "The burger patty was raw inside"):
+            self.assertIn(part, html)
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
     def test_unsafe_food_is_flagged_and_comes_first(self):
         self.review(1, "your food made the person sick and made the person vomit", day=self.day - timedelta(days=6))
@@ -119,6 +131,7 @@ class ReviewReportTests(TestCase):
         self.assertIn("1 bad review and 1 complaint", subject)
         for part in ("Complaints", "Open the report", "https://x.test/r/abc"):
             self.assertIn(part, html)
+        self.assertEqual([w["text"] for w in d["wrote"]], [])  # "Awful meal" is too short to quote
         for part in ("Naan",):  # the complaint's text stays in the dashboard
             self.assertNotIn(part, html)
 
