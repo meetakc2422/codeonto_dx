@@ -64,6 +64,19 @@ def _apps(d: dict) -> str:
     return _card(f'<table {TABLE} width="100%"><tr><td></td>{head}</tr>{rows}</table>', "By app")
 
 
+def _week(d: dict) -> str:
+    """The week's praise and complaints in two short lines."""
+    w = d.get("week") or {}
+    lines = []
+    if w.get("praised"):
+        lines.append(f'<div style="font-size:13px;line-height:20px"><b style="color:{GREEN}">Praised:</b> ' + ", ".join(f'{e(x["name"])} ({x["count"]})' for x in w["praised"][:4]) + "</div>")
+    if w.get("criticised"):
+        lines.append(f'<div style="font-size:13px;line-height:20px"><b style="color:{RED}">Complained about:</b> ' + ", ".join(f'{e(x["name"])} ({x["count"]})' for x in w["criticised"][:4]) + "</div>")
+    if w.get("complaint_types"):
+        lines.append(f'<div style="font-size:13px;line-height:20px"><b style="color:{RED}">Complaints raised:</b> ' + ", ".join(f'{e(x["name"])} ({x["count"]})' for x in w["complaint_types"][:4]) + "</div>")
+    return _card("".join(lines), "What customers said, last 7 days", f'{w["reviews"]} reviews') if lines else ""
+
+
 def _verdict(d: dict) -> str:
     unanswered = d.get("low_unreplied", 0)
     parts = []
@@ -100,4 +113,4 @@ def html_body(d: dict, when: str, link: str) -> str:
               f'padding:15px 34px;border-radius:10px;font-size:16px;font-weight:700">View full report →</a>'
               f'<div style="font-size:12px;color:{GREY};margin-top:12px;line-height:18px">Inside: {", ".join(inside)}.</div></div>')
     return (f'<div style="font-family:Arial,Helvetica,sans-serif;background:#eef1f7;padding:14px 8px;color:{NAVY}">'
-            f'<div style="max-width:600px;margin:0 auto">{header}{_verdict(d)}{_kpis(d)}{_apps(d)}{_card(button)}</div></div>')
+            f'<div style="max-width:600px;margin:0 auto">{header}{_verdict(d)}{_kpis(d)}{_apps(d)}{_week(d)}{_card(button)}</div></div>')

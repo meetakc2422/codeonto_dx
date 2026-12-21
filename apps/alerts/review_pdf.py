@@ -311,6 +311,13 @@ def build_review_pdf(data: dict) -> bytes:
                            _bars(half, 126, "What complaints are about", types, RED, "No complaints.")]))
     else:
         story.append(_bars(W, 126, "What reviews talk about", topics, BLUE, "No written reviews."))
+    week = data.get("week") or {}
+    if week.get("praised") or week.get("criticised"):
+        story += [Spacer(1, GAP), _row([_bars(half, 126, "Praised in reviews, last 7 days", [(x["name"], x["count"], "") for x in week["praised"]], GREEN, "Nothing stood out."),
+                                        _bars(half, 126, "Complained about in reviews, last 7 days", [(x["name"], x["count"], "") for x in week["criticised"]], RED, "Nothing stood out.")])]
+    if data["has_complaints"] and week.get("complaint_types"):
+        story += [Spacer(1, GAP), _row([_bars(W, 30 + 16 * len(week["complaint_types"]), f"Complaints raised, last 7 days ({week['complaints']})",
+                                              [(x["name"], x["count"], "") for x in week["complaint_types"]], RED, "No complaints.")])]
     story += [*_replies(data), Paragraph("Outlet scorecard", H), *_scorecard(data), Paragraph("Reviews that need a reply or a fix (1–2★)", H), *_review_cards(data)]
     if data["has_complaints"]:
         story += [Paragraph("Complaints", H), _case_table(data["cases"])]

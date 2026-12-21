@@ -19,6 +19,7 @@ from apps.complaints.models import Complaint
 from apps.metrics.report import keep_shared_pdf
 from apps.outlets.models import Brand
 from apps.reviews.models import ReplyService, Review, ReviewReply
+from apps.reviews.topics import topics_of as keyword_topics
 from apps.reviews.topics import TOPIC_LABELS, topics_of
 
 from . import opens
@@ -67,6 +68,35 @@ def _trend(brand, day: date, with_complaints: bool) -> list[dict]:
         out.append({"day": d, "reviews": len(ratings[d]), "low": sum(v < 3 for v in rated),
                     "avg": round(sum(rated) / len(rated), 2) if rated else None, "complaints": complaints[d]})
     return out
+
+
+# Topics that make sense as praise (a 5-star review saying "cold" is about ice cream, not a fault)
+PRAISE = ("taste", "freshness", "quality", "cooking", "quantity", "price", "packaging", "service")
+WEEK_DAYS = 7
+
+
+def week_voice(brand, day: date, with_complaints: bool) -> dict:
+    """What customers said over the 7 days to `day`: topics in 4-5 star reviews (praised), topics in 1-2 star reviews (complained
+    about), and the complaints raised by type. A review is about a topic when its words say so (reviews.topics); how it felt is
+    its rating."""
+    end = datetime.combine(day, time(0), tzinfo=IST) + timedelta(days=1)
+    start = end - timedelta(days=WEEK_DAYS)
+    praised, criticised, reviews = Counter(), Counter(), 0
+    for rating, body in Review.objects.filter(outlet__brand=brand, outlet__is_active=True, reviewed_at__gte=start, reviewed_at__lt=end).values_list("rating", "body"):
+        reviews += 1
+        if rating is None or 3 <= rating < 4:
+            continue
+        for t in keyword_topics(body or ""):
+            if rating >= 4 and t in PRAISE:
+                praised[t] += 1
+            elif rating < 3:
+                criticised[t] += 1
+    types = Counter()
+    if with_complaints:
+        types.update(Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).values_list("issue_type", flat=True))
+    named = lambda c: [{"name": TOPIC_LABELS[t], "count": n} for t, n in c.most_common(TOP_TOPICS)]
+    return {"days": WEEK_DAYS, "reviews": reviews, "praised": named(praised), "criticised": named(criticised),
+            "complaints": sum(types.values()), "complaint_types": [{"name": ISSUE.get(t, t.replace("_", " ").title()), "count": n} for t, n in types.most_common()]}
 
 
 def status(o: dict) -> str:
@@ -202,6 +232,7 @@ def build(brand, day: date) -> dict | None:
                   "complaints": case_apps[p]} for p in sorted(set(by_app) | set(case_apps), key=lambda p: (-len(by_app.get(p, [])), p))],
         "outlets": [{"name": n, "count": len(rs), "avg": avg(rs), "low": sum(band(x) == "low" for x in rs)} for n, rs in outlets[:MAX_OUTLETS]],
         "outlets_more": max(0, len(outlets) - MAX_OUTLETS),
+        "week": week_voice(brand, day, with_complaints),
         "topics": [{"name": TOPIC_LABELS.get(t, "No specific topic" if t == "other" else t), "count": n, "low": topic_low[t]}
                    for t, n in topics.most_common(TOP_TOPICS)],
         "action": [{"stars": int(r.rating) if r.rating is not None else None, "outlet": _outlet(r.outlet), "app": APP.get(r.platform_id, r.platform_id),

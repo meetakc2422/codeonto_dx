@@ -109,8 +109,27 @@ class ReviewReportTests(TestCase):
         self.assertIn(d["scorecard"][0]["apps"], ("Zomato 1", "Swiggy 1"))
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
+    def test_the_week_says_what_customers_praised_and_complained_about(self):
+        self.review(5, "Tasty food and quick service")
+        self.review(5, "Loved the taste", day=self.day - timedelta(days=3))
+        self.review(1, "Food was cold and the packing was bad")
+        self.review(2, "Cold again", day=self.day - timedelta(days=5))
+        self.review(1, "Cold food", day=self.day - timedelta(days=9))  # more than 7 days ago: left out
+        self.complaint()
+        w = review_report.build(self.brand, self.day)["week"]
+        self.assertEqual(w["reviews"], 4)
+        self.assertEqual(w["praised"][0], {"name": "Taste", "count": 2})
+        self.assertEqual(w["criticised"][0], {"name": "Cold food", "count": 2})
+        self.assertIn({"name": "Packaging", "count": 1}, w["criticised"])
+        self.assertEqual((w["complaints"], w["complaint_types"]), (1, [{"name": "Missing items", "count": 1}]))
+        d = review_report.build(self.brand, self.day)
+        html = review_report.render({**d, "link": "https://x.test/r/abc"})[2]
+        for part in ("last 7 days", "Praised:", "Taste (2)", "Complained about:", "Cold food (2)", "Complaints raised:"):
+            self.assertIn(part, html)
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+
     def test_the_email_is_short_and_links_to_the_full_report(self):
-        self.review(1, "Cold food")
+        self.review(1, "Awful meal")
         self.complaint()
         d = review_report.build(self.brand, self.day)
         self.assertEqual((d["complaints"], d["refunds"], d["low_unreplied"]), (1, 120, 1))
@@ -119,7 +138,7 @@ class ReviewReportTests(TestCase):
         self.assertIn("1 complaint)", subject)
         for part in ("Needs you today", "COMPLAINTS", "View full report", "https://x.test/r/abc"):
             self.assertIn(part, html)
-        for part in ("Naan", "Cold food", "Last 7 days"):  # those are in the report, not the mail
+        for part in ("Naan", "Awful meal", "Last 7 days"):  # those are in the report, not the mail
             self.assertNotIn(part, html)
 
     def test_each_person_gets_their_own_link_to_the_pdf_and_is_sent_once(self):
