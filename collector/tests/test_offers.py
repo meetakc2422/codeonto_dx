@@ -92,6 +92,37 @@ class Pacing(unittest.TestCase):
         self.assertTrue(all(b - a >= 0.19 for a, b in zip(stamps, stamps[1:])), stamps)
 
 
+class Locate(unittest.TestCase):
+    ROW = {"outlet_id": 7, "brand": "Mamagoto", "outlet_name": "Khan Market", "area": "", "city": "", "pin_lat": None, "pin_lng": None, "pin_name": None, "pin_address": None}
+
+    def locate(self, row, spot):
+        from unittest import mock
+
+        from core import offers
+
+        calls = []
+        with mock.patch.object(offers.db, "transaction") as tx:
+            got = offers.locate("zomato", row, lambda *a: calls.append(("pin", a[:2])) or spot, lambda q: calls.append(("text", q)) or spot)
+        return got, calls, tx
+
+    def test_google_pin_is_used_first_and_the_spot_is_saved(self):
+        spot = {"lat": 28.6, "lng": 77.2, "city_id": 1, "serviceable": True}
+        got, calls, tx = self.locate({**self.ROW, "pin_lat": 28.6, "pin_lng": 77.2, "city": "Delhi"}, spot)
+        self.assertEqual((got, calls), (spot, [("pin", (28.6, 77.2))]))
+        tx.assert_called_once()
+
+    def test_without_a_pin_it_searches_area_and_city(self):
+        got, calls, _ = self.locate({**self.ROW, "city": "Delhi"}, {"lat": 1.0, "lng": 2.0, "serviceable": True})
+        self.assertEqual(calls, [("text", "Khan Market Delhi")])
+
+    def test_nothing_to_search_by_or_not_served_saves_nothing(self):
+        got, calls, tx = self.locate(self.ROW, {"serviceable": True})
+        self.assertEqual((got, calls), (None, []))
+        got, _, tx = self.locate({**self.ROW, "city": "Delhi"}, {"lat": 1.0, "lng": 2.0, "serviceable": False})
+        self.assertIsNone(got)
+        tx.assert_not_called()
+
+
 @unittest.skipIf(zomato_parse is None, "collector venv not active")
 class ZomatoParse(unittest.TestCase):
     def test_code_line_attaches_to_the_offer_before_it(self):

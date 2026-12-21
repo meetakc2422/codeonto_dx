@@ -14,6 +14,7 @@ import html
 import json
 import os
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from . import alerts, config as cfg, db
@@ -22,6 +23,49 @@ from .common import log
 RECHECK_WAIT_SEC = cfg.integer("OFFERS_RECHECK_WAIT_SEC", 20)
 REMIND_HOURS = cfg.integer("OFFERS_REMIND_HOURS", 6)  # a missing coupon is mailed again this often until it is back
 PAUSE_SEC = cfg.integer("OFFERS_PAUSE_SEC", 1)  # at least this long between any two calls to the app, so it is never hit in a burst
+
+
+_last_call = [0.0]
+
+
+@contextmanager
+def paced():
+    """Wrap every call to an app in this: it starts no sooner than PAUSE_SEC after the previous one ended, whatever the call is."""
+    wait = _last_call[0] + PAUSE_SEC - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    try:
+        yield
+    finally:
+        _last_call[0] = time.monotonic()
+
+
+def locate(platform: str, row: dict, from_pin, from_text) -> dict | None:
+    """Where to stand in the app for an outlet nobody has opened on the Competition page: at its Google pin, else at the app's first
+    match for its area and city (the same order the Competition page uses). Saved in the table that page reads, so it is looked up
+    once. None when the outlet has nothing to search by, or the app doesn't serve the place found.
+    from_pin(lat, lng, title, address) and from_text(query) return a spot {lat, lng, city_id, serviceable, title, address, ...}."""
+    name = f'{row["brand"]} {row["outlet_name"]}'
+    if row["pin_lat"] is not None:
+        spot, how = from_pin(row["pin_lat"], row["pin_lng"], row["pin_name"] or "", row["pin_address"] or ""), "Google pin"
+    else:
+        area, city = (row["area"] or "").strip(), (row["city"] or "").strip()
+        if not (area or city):  # an outlet name alone could match a street in any city
+            log.warning("%s offers: %s has no Google listing, area or city to find it by; skipped (add one, or open its Competition page)", platform, name)
+            return None
+        query = " ".join(x for x in (area or row["outlet_name"], city) if x)
+        spot, how = from_text(query), f'search for "{query}"'
+    if not spot or not spot.get("serviceable"):
+        log.warning("%s offers: %s: no place the app serves found by %s; skipped (set it on its Competition page)", platform, name, how)
+        return None
+    with db.transaction() as cur:
+        cur.execute("""INSERT INTO competition_marketspot (created_at, updated_at, outlet_id, platform, title, address, lat, lng, city_id, details)
+                       VALUES (now(), now(), %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (outlet_id, platform) DO NOTHING""",
+                    (row["outlet_id"], platform, (spot.get("title") or name)[:255], spot.get("address") or "", spot["lat"], spot["lng"],
+                     str(spot.get("city_id") or "")[:20], json.dumps(spot)))
+    log.info("%s offers: %s placed at %s (%s, %.4f, %.4f) by %s", platform, name, spot.get("title") or "?", spot.get("address") or "",
+             spot["lat"], spot["lng"], how)
+    return spot
 
 
 def key(offer: dict) -> str:
@@ -47,15 +91,18 @@ def diff(before: list[dict], now: list[dict]) -> tuple[list[dict], list[dict]]:
     return [o for k, o in new.items() if k not in old], [o for k, o in old.items() if k not in new]
 
 
-def targets(platform: str) -> list[dict]:
+def targets(platform: str, find_spot=None) -> list[dict]:
     """Our active outlets that have a listing on this app and a spot to read it from:
-    {outlet_id, name, res_id, lat, lng, city_id, city}."""
+    {outlet_id, name, res_id, lat, lng, city_id, city}. find_spot(row) is asked for outlets with no saved spot yet."""
     column = {"zomato": "zomato_res_id", "swiggy": "swiggy_id"}[platform]
     with db.transaction() as cur:
-        cur.execute(f"""SELECT bo.id AS outlet_id, b.name AS brand, bo.outlet_name, bo.area, bo.{column} AS res_id,
-                               s.lat, s.lng, s.city_id, s.details
+        cur.execute(f"""SELECT bo.id AS outlet_id, b.name AS brand, bo.outlet_name, bo.area, bo.city, bo.{column} AS res_id,
+                               s.lat, s.lng, s.city_id, s.details,
+                               p.lat AS pin_lat, p.lng AS pin_lng, p.name AS pin_name, p.address AS pin_address
                         FROM brand_outlets bo JOIN brands b ON b.id = bo.brand_id
                         LEFT JOIN competition_marketspot s ON s.outlet_id = bo.id AND s.platform = %s
+                        LEFT JOIN competition_outletplace op ON op.outlet_id = bo.id
+                        LEFT JOIN competition_place p ON p.place_id = op.place_id
                         WHERE bo.is_active AND bo.{column} IS NOT NULL ORDER BY bo.id""", (platform,))
         rows = cur.fetchall()
     out = []
@@ -64,8 +111,17 @@ def targets(platform: str) -> list[dict]:
             log.info("%s offers: %s %s has no numeric listing id (%s); skipped", platform, r["brand"], r["outlet_name"], r["res_id"])
             continue
         if r["lat"] is None:
-            log.warning("%s offers: %s %s has no spot yet (open its Competition page once); skipped", platform, r["brand"], r["outlet_name"])
-            continue
+            spot = None
+            if find_spot:
+                try:
+                    spot = find_spot(r)
+                except PermissionError:
+                    raise
+                except Exception as e:  # tried again on the next pass
+                    log.warning("%s offers: could not find a location for %s %s: %s", platform, r["brand"], r["outlet_name"], e)
+            if not spot:
+                continue
+            r = {**r, "lat": spot["lat"], "lng": spot["lng"], "city_id": str(spot.get("city_id") or ""), "details": spot}
         details = r["details"] if isinstance(r["details"], dict) else {}
         out.append({"outlet_id": r["outlet_id"], "name": " · ".join(x for x in (r["brand"], r["outlet_name"], r["area"]) if x),
                     "res_id": str(r["res_id"]), "lat": r["lat"], "lng": r["lng"], "city_id": r["city_id"] or "", "city": details.get("city", "")})
@@ -161,32 +217,25 @@ def alert(platform: str, changes: list[dict]) -> None:
     alerts.send_email(to, subject, page)
 
 
-def run(platform: str, read) -> bool:
+def run(platform: str, read, find_spot=None) -> bool:
     """One pass. read(target) -> the offers [{text, code}] the app shows for that outlet; it raises for anything it could not read."""
-    todo = targets(platform)
+    todo = targets(platform, find_spot)
     if not todo:
-        log.info("%s offers: no outlets with a listing and a spot", platform)
+        log.info("%s offers: no outlets with a listing and a location", platform)
         return True
     ok, changes, read_count = True, [], 0
-    last_call = [0.0]
 
-    def paced(t: dict) -> list[dict]:
-        """read(t), but never sooner than PAUSE_SEC after the previous call: every call goes through here, seeding and re-reads included."""
-        wait = last_call[0] + PAUSE_SEC - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        try:
+    def read_paced(t: dict) -> list[dict]:
+        with paced():
             return read(t)
-        finally:
-            last_call[0] = time.monotonic()
 
     for t in todo:
         try:
-            offers = clean(paced(t))
+            offers = clean(read_paced(t))
             was = previous(platform, t["outlet_id"])
             if was and diff(was, offers)[1]:  # something looks gone: read again, and call it gone only if both reads lack it
                 time.sleep(RECHECK_WAIT_SEC)
-                offers = clean(offers + clean(paced(t)))
+                offers = clean(offers + clean(read_paced(t)))
             now = datetime.now(timezone.utc)
             added, removed, _ = save(platform, t, offers, now)
             read_count += 1

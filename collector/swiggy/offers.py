@@ -39,6 +39,48 @@ def _context(t: dict) -> str:
     return base64.b64encode(json.dumps(ctx, separators=(",", ":")).encode()).decode()
 
 
+INDIA = (20.5937, 78.9629)  # where to search from before an outlet has a location
+
+
+def _get(headers: dict, url: str, lat: float, lng: float, params) -> dict:
+    import requests
+
+    h = {**{k: v for k, v in headers.items() if k not in PER_CALL}, "latitude": str(lat), "longitude": str(lng),
+         "current-latitude": str(lat), "current-longitude": str(lng),
+         "encoded-location-context": _context({"lat": lat, "lng": lng, "city_id": "", "city": ""})}
+    with core_offers.paced():
+        r = requests.get(url, headers=h, params=params, timeout=30)
+    if r.status_code in (401, 403):
+        raise PermissionError(f"Swiggy rejected the customer-app login ({r.status_code}): refresh it on the site's Sessions page")
+    if r.status_code != 200:
+        raise RuntimeError(f"Swiggy answered {r.status_code}")
+    return r.json()
+
+
+def spot_from_pin(headers: dict, lat: float, lng: float, title: str = "", address: str = "") -> dict:
+    r = _get(headers, "https://disc.swiggy.com/api/v1/location_based_features", lat, lng, [("lat", lat), ("lng", lng), ("features", "CITY_INFO")])
+    info = ((r.get("data") or {}).get("CITY_INFO")) or {}
+    city_id = str(info.get("city_id") or "")
+    return {"lat": lat, "lng": lng, "city_id": city_id, "city": info.get("city_name", ""), "title": title or info.get("city_name", ""),
+            "address": address, "serviceable": bool(city_id)}
+
+
+def spot_from_text(headers: dict, query: str) -> dict | None:
+    """The first match in the app's own address search."""
+    lat, lng = INDIA
+    r = _get(headers, "https://maps.swiggy.com/place/autocomplete", lat, lng, {"input": query, "location": f"{lat:.4f},{lng:.4f}", "radius": 15000})
+    hit = next((p for p in r.get("data") or [] if p.get("place_id")), None)
+    if not hit:
+        return None
+    d = (_get(headers, "https://maps.swiggy.com/address/recommend", lat, lng,
+              {"place_id": hit["place_id"], "enrich_poi_components": "true"}).get("data") or [{}])[0]
+    loc = (d.get("geometry") or {}).get("location") or {}
+    if loc.get("lat") is None:
+        return None
+    address = d.get("formatted_address", "")
+    return spot_from_pin(headers, loc["lat"], loc["lng"], address.split(",")[0], address)
+
+
 def fetch(headers: dict, t: dict) -> dict:
     import requests
 
@@ -63,7 +105,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if not headers:
         raise ConfigError("No Swiggy customer-app login saved: add it on the site's Sessions page (Swiggy · customer app)")
     try:
-        return core_offers.run("swiggy", lambda t: parse(fetch(headers, t)))
+        find = lambda row: core_offers.locate("swiggy", row, lambda *a: spot_from_pin(headers, *a), lambda q: spot_from_text(headers, q))
+        return core_offers.run("swiggy", lambda t: parse(fetch(headers, t)), find)
     except PermissionError as e:
         log.error("swiggy offers: %s", e)
         alerts.incident("Swiggy offers: the customer-app login was refused", f"Offers on Swiggy are not being checked. {e}",

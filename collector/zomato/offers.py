@@ -4,11 +4,67 @@ Asks Zomato's menu API the way menu_proxy.py does (this machine's IP is not a da
 token of the app login saved on the site's Sessions page (Zomato · customer app). Parsing mirrors apps/competition/zomato.py."""
 
 import re
+import uuid
 
 import menu_proxy
 from core import alerts, db
 from core.common import ConfigError, log, require_env
 from core import offers as core_offers
+
+
+API = "https://api.zomato.com/gw"
+INDIA = (20.5937, 78.9629)  # where to search from before an outlet has a location
+# set per call, never taken from the saved session
+PER_CALL = {"x-request-id", "x-present-lat", "x-present-long", "x-user-defined-lat", "x-user-defined-long",
+            "x-present-horizontal-accuracy", "x-city-id", "x-o2-city-id", "x-location-token", "content-length", "host"}
+
+
+def _post(headers: dict, path: str, body: dict, lat: float, lng: float) -> dict:
+    import requests
+
+    h = {**{k: v for k, v in headers.items() if k.lower() not in PER_CALL}, "x-request-id": str(uuid.uuid4()),
+         "content-type": "application/json; charset=UTF-8", "x-present-lat": str(lat), "x-present-long": str(lng),
+         "x-user-defined-lat": str(lat), "x-user-defined-long": str(lng), "x-present-horizontal-accuracy": "15"}
+    with core_offers.paced():
+        r = requests.post(f"{API}/{path}", headers=h, json=body, timeout=30)
+    if r.status_code in (401, 403):
+        raise PermissionError(f"Zomato refused the customer-app login ({r.status_code}): refresh it on the site's Sessions page")
+    if r.status_code != 200:
+        raise RuntimeError(f"Zomato answered {r.status_code}")
+    return r.json()
+
+
+def _details(headers: dict, raw: dict, lat: float, lng: float) -> dict:
+    """Confirm a location as the app does on tap: what later calls are placed with."""
+    resp = _post(headers, "user/location/details", {"location": raw, "source": "delivery_home", "lang": "en"}, lat, lng)
+    loc = (resp.get("response") or {}).get("location") or {}
+    place = loc.get("place") or {}
+    return {"lat": loc.get("entity_latitude", lat), "lng": loc.get("entity_longitude", lng), "city_id": loc.get("city_id"),
+            "entity_id": loc.get("entity_id"), "entity_type": loc.get("entity_type"), "poi_id": loc.get("current_poi_id"),
+            "delivery_subzone_id": place.get("delivery_subzone_id"), "serviceable": place.get("o2_serviceablity"),
+            "cell_id": place.get("cell_id"), "place_type": place.get("place_type", "DSZ"), "title": loc.get("entity_title", ""),
+            "address": loc.get("entity_subtitle", "")}
+
+
+def spot_from_pin(headers: dict, lat: float, lng: float, title: str = "", address: str = "") -> dict:
+    raw = {"entity_latitude": lat, "entity_longitude": lng, "user_defined_latitude": lat, "user_defined_longitude": lng,
+           "entity_id": 0, "entity_type": "", "location_type": "geocode", "entity_title": "", "entity_subtitle": "", "place": {}}
+    return _details(headers, raw, lat, lng)
+
+
+def spot_from_text(headers: dict, query: str) -> dict | None:
+    """The first match in the app's own location search."""
+    lat, lng = INDIA
+    body = {"search_text": query, "source": "delivery_home", "lang": "en", "postback_params": "{}", "recent_locations": [],
+            "device_location": {"latitude": lat, "longitude": lng, "accuracy": 15},
+            "location_permissions": {"device_location_on": True, "location_permission_available": True, "precise_location_permission_available": True}}
+    for item in (_post(headers, "user/location/search", body, lat, lng).get("response") or {}).get("results", []):
+        kind = (item.get("layout_config") or {}).get("snippet_type") or ""
+        raw = (((item.get(kind) or {}).get("click_action") or {}).get("update_location_result") or {}).get("location")
+        if kind.startswith("location_text") and raw and raw.get("entity_latitude") is not None:
+            d = _details(headers, raw, raw["entity_latitude"], raw["entity_longitude"])
+            return {**d, "title": d["title"] or raw.get("entity_title", ""), "address": d["address"] or raw.get("entity_subtitle", "")}
+    return None
 
 
 def config(account: str) -> dict:
@@ -53,7 +109,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         return parse(data)
 
     try:
-        return core_offers.run("zomato", read)
+        find = lambda row: core_offers.locate("zomato", row, lambda *a: spot_from_pin(headers, *a), lambda q: spot_from_text(headers, q))
+        return core_offers.run("zomato", read, find)
     except PermissionError as e:
         log.error("zomato offers: %s", e)
         alerts.incident("Zomato offers: the customer-app login was refused", f"Offers on Zomato are not being checked. {e}",
