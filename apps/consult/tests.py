@@ -633,6 +633,26 @@ class FunnelTests(Base):
         self.assertEqual(f["focus"], [self.weak.id])
         self.assertIn("Zomato, last 4 weeks: 168,000 views, 5,040 menu opens (3 of every 100 views), 308 orders (6.1 of every 100 menu opens).", f["lines"][0])
 
+    def test_carts_that_do_not_become_orders_are_a_leak_and_the_discount_is_the_first_reason(self):
+        for o in self.peers:
+            self.flow(o, orders=2, add_to_cart=12, gross_revenue=1000, discount_given=100)
+        self.flow(self.weak, orders=0.6, add_to_cart=12, gross_revenue=1000, discount_given=10)
+        f = self.compute()
+        leak = f["leaks"][0]
+        self.assertEqual((leak["outlet"], leak["stage"]), ("Weak area", "buy"))
+        self.assertIn("of every 100 people who added something to the cart, 5 ordered. Your typical outlet: 17.", leak["line"])
+        self.assertTrue(leak["evidence"][0].startswith("Discount: this outlet gives 1 off on every ₹100 of orders, your typical outlet gives 9.1."), leak["evidence"][0])
+        self.assertIn("added something to the cart", f["lines"][0])
+        self.assertIn("of every 100 carts became an order", f["lines"][0])
+        self.assertTrue(any(x.startswith("Zomato: discounts took") for x in f["lines"]))
+        self.assertEqual(f["short"], "🔴 Fewer carts turn into orders than your typical outlet at Weak area (Zomato)")
+
+    def test_an_outlet_with_no_discount_at_all_is_told_so(self):
+        for o in self.peers:
+            self.flow(o, orders=2, add_to_cart=12, gross_revenue=1000, discount_given=100)
+        self.flow(self.weak, orders=0.6, add_to_cart=12, gross_revenue=1000, discount_given=0)
+        self.assertIn("gives no discount", self.compute()["leaks"][0]["evidence"][0])
+
     def test_leak_at_the_menu_opening_step(self):
         self.flow(self.weak, mv=12, orders=1)
         leak = self.compute()["leaks"][0]
