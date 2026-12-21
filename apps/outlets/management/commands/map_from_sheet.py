@@ -41,7 +41,7 @@ def key(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())
 
 
-def plan(rows: list[dict]) -> list[dict]:
+def plan(rows: list[dict], aliases: dict[str, str] | None = None) -> list[dict]:
     """One decision per sheet row: {row, status, note, outlet, set}. Changes nothing."""
     brands = {}
     for b in Brand.objects.select_related("client"):
@@ -53,7 +53,7 @@ def plan(rows: list[dict]) -> list[dict]:
         if not row["zomato"] and not row["swiggy"]:
             add("no ids", "closed or empty in the sheet")
             continue
-        found = brands.get(key(row["brand"]), [])
+        found = brands.get(key((aliases or {}).get(key(row["brand"]), row["brand"])), [])  # an alias points a sheet name at the brand the app already has
         if len(found) != 1:
             add("brand not found" if not found else "brand ambiguous", f"{len(found)} brands called '{row['brand']}'")
             continue
@@ -102,9 +102,17 @@ class Command(BaseCommand):
         parser.add_argument("source")
         parser.add_argument("--apply", action="store_true")
         parser.add_argument("--create", action="store_true", help="with --apply: also create the outlets the app does not have")
+        parser.add_argument("--alias", action="append", default=[], metavar="SHEET NAME=APP BRAND",
+                            help="the sheet calls a brand something else than the app does, e.g. --alias \"Kendo Ramen Bar=Kendo\" (repeatable)")
 
-    def handle(self, source, apply=False, create=False, **opts):
-        decisions = plan(sheet_rows(source))
+    def handle(self, source, apply=False, create=False, alias=(), **opts):
+        aliases = {}
+        for a in alias:
+            left, _, right = a.partition("=")
+            if not right.strip():
+                raise CommandError(f"--alias needs SHEET NAME=APP BRAND, got '{a}'")
+            aliases[key(left)] = right.strip()
+        decisions = plan(sheet_rows(source), aliases)
         counts = {}
         for d in decisions:
             counts[d["status"]] = counts.get(d["status"], 0) + 1
