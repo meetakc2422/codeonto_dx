@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 
 from apps.complaints.models import Complaint
 from apps.masters.models import Industry
+from apps.orders.models import OrderLine
 from apps.outlets.models import Brand, BrandOutlet, Client, ClientUser, ZomatoOutlet
 
 from .models import Review
@@ -52,9 +53,12 @@ class ExportTests(TestCase):
                                    raw={"itemsInfo": [{"name": "Burger", "quantity": 2}, {"name": "Fries", "quantity": 1}]})
         Complaint.objects.create(outlet=self.outlet, platform_id="zomato", external_id="c9", order_id="Z77", items="1 x Pizza", raised_at=now(), raw={})
         Review.objects.create(outlet=self.outlet, platform_id="zomato", external_review_id="zr", rating=2, body="bad", reviewed_at=now(), raw={"order_id": "Z77"})
+        Review.objects.create(outlet=self.outlet, platform_id="zomato", external_review_id="zh", rating=3, body="hist", reviewed_at=now(), raw={"order_id": "Z88"})
+        OrderLine.objects.create(outlet=self.outlet, platform_id="zomato", order_id="Z88", placed_at=now(), order_date=now().date(), item_name="Momos", quantity=2)
         rows = {r[2] + r[6]: r for r in self.get("reviews/xlsx")[1:]}
         self.assertEqual(rows["swiggyok"][10:], ("9001", "2 x Burger, 1 x Fries"))
         self.assertEqual(rows["zomatobad"][10:], ("Z77", "1 x Pizza"))
+        self.assertEqual(rows["zomatohist"][10:], ("Z88", "2 x Momos"))  # from the order history
 
     def test_complaints_follow_the_filters(self):
         self.assertEqual(len(self.get("complaints/xlsx")), 3)

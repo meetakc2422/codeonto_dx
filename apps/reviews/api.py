@@ -244,6 +244,11 @@ def brand_reviews_xlsx(request, brand_id):
 
     rows = list(qs.order_by("-reviewed_at")[:20000])
     orders = {review_order_id(r) for r in rows} - {""}
+    from apps.orders.models import OrderLine
+
+    lines = {}  # the order history (Zomato's reviews carry no dishes): every item of the order, by order number
+    for plat, oid, name, qty in OrderLine.objects.filter(outlet__brand_id=brand_id, order_id__in=orders).order_by("id").values_list("platform_id", "order_id", "item_name", "quantity"):
+        lines.setdefault((plat, oid), []).append(f"{qty} x {name}")
     from_complaints = {(c.platform_id, c.order_id): c.items for c in  # an order's dishes from its complaint, when the review's own record has none
                        in_scope(Complaint.objects.filter(outlet__brand_id=brand_id, order_id__in=orders).exclude(items=""), request.user)}
     for r in rows:
@@ -253,7 +258,7 @@ def brand_reviews_xlsx(request, brand_id):
         ws.append([r.reviewed_at.replace(tzinfo=None) if r.reviewed_at else None, r.outlet.display_name, r.platform_id,
                    "Dine-in" if is_dine_in(r) else "Delivery", float(r.rating) if r.rating is not None else None, r.title or "",
                    r.body or "", r.author_name or "", r.reply_status, latest, order_id if allowed else "",
-                   (_items_text(raw) or from_complaints.get((r.platform_id, order_id), "")) if allowed else ""])
+                   (_items_text(raw) or ", ".join(lines.get((r.platform_id, order_id), [])) or from_complaints.get((r.platform_id, order_id), "")) if allowed else ""])
     for col, w in zip("ABCDEFGHIJKL", (18, 42, 10, 10, 8, 20, 70, 22, 14, 60, 18, 60)):
         ws.column_dimensions[col].width = w
     for row in ws.iter_rows(min_row=2):
