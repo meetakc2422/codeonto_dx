@@ -3909,10 +3909,10 @@ async function renderDiscounts(page) {
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Outlets</h3>
       <div><select id="dscPlatform"><option value="">Both platforms</option><option value="zomato">Zomato</option><option value="swiggy">Swiggy</option></select>
       <label style="margin-left:10px"><input type="checkbox" id="dscProblems"> Only outlets with a missing coupon</label></div></div>
-      ${rows.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th>Running now</th><th>Meant to run (▸ set on the partner dashboard)</th><th>Checked</th></tr></thead><tbody>
+      ${rows.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th>Running now</th><th>Meant to run (▸ set on the partner dashboard, ✓ on the menu page, ○ not on the menu page)</th><th>Checked</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td><b>${esc(r.outlet)}</b><div class="muted">${PN[r.platform]}${r.res_id ? ` · ID ${esc(r.res_id)}` : ""}</div></td>
         <td>${r.checked_at ? (r.offers.length ? r.offers.map(offerLine).join("") : '<span class="muted">No offers shown</span>') : '<span class="muted">not read yet</span>'}</td>
-        <td>${(r.partner || []).map((x) => `<div class="muted" title="Set on the partner dashboard${x.end ? `, until ${x.end}` : ""}">▸ ${esc(x.text)}${x.tag ? ` · ${esc(x.tag)}` : ""}</div>`).join("")}
+        <td>${(r.partner || []).map((x) => `<div class="${x.showing === false ? "" : "muted"}" style="${x.showing === false ? "color:#b7791f;font-weight:600" : ""}" title="Set on the partner dashboard${x.end ? `, until ${x.end}` : ""}${x.showing === false ? ". Not on the menu page for our test customer. The menu page lists only a few offers, so it may still show in the cart" : x.showing ? ". On the menu page" : ""}">${x.showing === false ? "○ " : x.showing ? "✓ " : "▸ "}${esc(x.text)}${x.tag ? ` · ${esc(x.tag)}` : ""}${x.showing === false ? " — not on the menu page" : ""}</div>`).join("")}
           ${r.expected.map((e) => `<div style="${e.missing ? "color:var(--red);font-weight:600" : e.is_active ? "" : "opacity:.5"}">
             ${e.missing ? "⚠ " : ""}${e.code ? `<b>${esc(e.code)}</b> ` : ""}${esc(e.text)}${e.missing ? " — not running" : e.is_active ? "" : " (ended)"}
             <button class="btn light" data-toggle="${e.id}|${e.is_active ? 0 : 1}" style="padding:0 6px">${e.is_active ? "Ended" : "Resume"}</button>

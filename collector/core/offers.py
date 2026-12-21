@@ -130,7 +130,7 @@ def targets(platform: str, find_spot=None) -> list[dict]:
                         WHERE bo.is_active AND bo.{column} IS NOT NULL
                           AND (bo.id IN (SELECT outlet_id FROM menu_watches) OR NOT EXISTS (SELECT 1 FROM menu_watches))
                         ORDER BY bo.id""", (platform,))
-        rows = cur.fetchall()
+        rows = cfg.keep_stores(cur.fetchall())  # --res-id / ONLY_RES_IDS: just these listings
     out = []
     for r in rows:
         if not str(r["res_id"]).isdigit():  # demo or still-being-set-up ids are not real listings
@@ -208,6 +208,9 @@ def missing(platform: str, target: dict, offers: list[dict], now: datetime) -> l
     return due
 
 
+# The menu page lists only the best few offers for the customer account the collector uses; the rest (FLAT125...) show in the cart. So a
+# discount set up on the partner dashboard that is not on the menu page is information, not proof of a fault: no alert unless this is 1.
+PARTNER_ALERTS = os.getenv("OFFERS_PARTNER_ALERTS", "0").strip() == "1"
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -229,10 +232,13 @@ def _on_now(slots: list[dict], when: datetime) -> bool | None:
 def partner_missing(platform: str, target: dict, offers: list[dict], now: datetime) -> list[dict]:
     """Discounts the outlet has set up on the partner dashboard, that should be on right now, and are not on the customer app. Same
     reminder rule as `missing`. Judged: a percentage (1 to 100) and a flat amount (Swiggy sends it in paise: 15000 = Rs 150), for all users,
-    on all items. It counts as showing when the customer app has the partner's code, or an offer of that size. Anything else is left alone."""
+    on all items. It counts as showing when the customer app has the partner's code; failing that, an offer of the same size, but only when
+    no other discount of this outlet has that size (three 60% discounts must each be found by their own code). The result is kept on the row
+    (showing, compared_at) for the Discounts page. Anything not judged is left alone. Mails only when OFFERS_PARTNER_ALERTS=1."""
     local = now.astimezone(timezone(timedelta(minutes=cfg.timezone_offset_minutes())))
-    running, due = running_keys(offers), []
+    running = running_keys(offers)
     texts = " ".join((o.get("text") or "") for o in offers).lower()
+    judged, due = [], []
     with db.transaction() as cur:
         cur.execute("""SELECT id, tag, discount_pct, discount_cap, min_order, start_date, end_date, slots, user_segment, status, for_items, last_alerted_at
                        FROM partner_offers WHERE outlet_id = %s AND platform = %s AND is_active""", (target["outlet_id"], platform))
@@ -244,9 +250,20 @@ def partner_missing(platform: str, target: dict, offers: list[dict], now: dateti
                 and (p["user_segment"] or "ALL").upper().replace("_", " ") in ("ALL", "ALL USERS") \
                 and not (p["start_date"] and local.date() < p["start_date"]) and not (p["end_date"] and local.date() > p["end_date"]) \
                 and _on_now(p["slots"] or [], local) is True
-            if not live:
+            if live:
+                judged.append((p, pct, size))
+            else:
+                cur.execute("UPDATE partner_offers SET showing = NULL, compared_at = %s WHERE id = %s", (now, p["id"]))
+        same = {}
+        for _, _, size in judged:
+            same[size] = same.get(size, 0) + 1
+        for p, pct, size in judged:
+            by_code = bool((p["tag"] or "").strip()) and p["tag"].strip().upper() in running
+            by_size = same[size] == 1 and (size in running if size.endswith("%") else bool(re.search(rf"flat\s*₹\s*{int(pct // 100)}\s*off", texts)))
+            shown = by_code or by_size
+            cur.execute("UPDATE partner_offers SET showing = %s, compared_at = %s WHERE id = %s", (shown, now, p["id"]))
+            if not PARTNER_ALERTS:
                 continue
-            shown = (p["tag"] or "").strip().upper() in running or (size in running if size.endswith("%") else bool(re.search(rf"flat\s*₹\s*{int(pct // 100)}\s*off", texts)))
             if shown:
                 if p["last_alerted_at"]:
                     cur.execute("UPDATE partner_offers SET last_alerted_at = NULL WHERE id = %s", (p["id"],))

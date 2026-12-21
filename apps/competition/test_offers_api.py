@@ -64,6 +64,15 @@ class DiscountsApi(TestCase):
         self.assertEqual(row["missing"], 0)
         self.assertEqual(d["changes"], [])
 
+    def test_a_partner_discount_not_on_the_menu_page_is_marked_but_not_counted_as_missing(self):
+        PartnerOffer.objects.create(outlet=self.outlet, platform="zomato", subscription_id="a", tag="SAVE100", discount_pct=10, showing=True)
+        PartnerOffer.objects.create(outlet=self.outlet, platform="zomato", subscription_id="b", tag="SWIGGYIT", discount_pct=60, showing=False)
+        PartnerOffer.objects.create(outlet=self.outlet, platform="zomato", subscription_id="c", tag="LATER", discount_pct=20)  # not judged: not on now
+        d = self.api(self.staff).get("/api/staff/discounts").json()
+        row = next(r for r in d["rows"] if r["platform"] == "zomato")
+        self.assertEqual({p["tag"]: p["showing"] for p in row["partner"]}, {"SAVE100": True, "SWIGGYIT": False, "LATER": None})
+        self.assertEqual((row["missing"], d["summary"]["missing"]), (0, 0))  # information only: the menu page shows just a few offers
+
     def test_each_row_carries_the_platform_id_of_the_listing(self):
         row = next(r for r in self.api(self.staff).get("/api/staff/discounts").json()["rows"] if r["platform"] == "zomato")
         self.assertEqual(row["res_id"], "1")  # the listing the collector read (OutletOffers.res_id), when the outlet has no id of its own

@@ -203,6 +203,8 @@ class PartnerOffer(models.Model):
     is_active = models.BooleanField(default=True, help_text="False once a later read no longer lists it")
     seen_at = models.DateTimeField(null=True, blank=True)
     last_alerted_at = models.DateTimeField(null=True, blank=True, help_text="When ops were last told it is not showing")
+    showing = models.BooleanField(null=True, blank=True, help_text="At the last comparison: shown on the customer app? Empty when it was not judged (not on now, flat or item-only)")
+    compared_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "partner_offers"
