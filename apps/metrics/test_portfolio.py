@@ -86,6 +86,23 @@ class PortfolioTests(TestCase):
     def test_the_sheet_stops_at_today(self):
         self.assertEqual(self.sheet()["days"][-1], "2026-12-19")
 
+    def test_one_platform_alone(self):
+        z = portfolio.build(date(2026, 12, 1), date(2026, 12, 16), today=TODAY, platform="zomato")
+        self.assertEqual(self.at(z, "Alpha Foods", "net_sales", "2026-12-16"), 900)
+        self.assertEqual(self.at(z, "Alpha Foods", "gross_sales", "2026-12-16"), 1000)
+        self.assertEqual(self.at(z, "Alpha Foods", "orders", "2026-12-16"), 10)
+        s = portfolio.build(date(2026, 12, 1), date(2026, 12, 16), today=TODAY, platform="swiggy")
+        self.assertEqual(self.at(s, "Alpha Foods", "net_sales", "2026-12-16"), 500)
+        self.assertEqual(self.at(s, "Alpha Foods", "gross_sales", "2026-12-16"), 550)
+        self.assertIsNone(self.at(s, "Alpha Foods", "ad_spend", "2026-12-16"))  # the ads were Zomato's
+        self.assertEqual(s["platform"], "swiggy")
+
+    def test_an_unknown_platform_is_refused(self):
+        c = APIClient()
+        c.force_authenticate(self.user)
+        self.assertEqual(c.get("/api/staff/portfolio", {"platform": "district"}).status_code, 400)
+        self.assertEqual(c.get("/api/staff/portfolio", {"platform": "swiggy"}).status_code, 200)
+
     def test_only_staff_can_open_it(self):
         c = APIClient()
         c.force_authenticate(self.plain)

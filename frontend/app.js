@@ -4116,7 +4116,7 @@ async function menuOutlet(outlet) {
 
 // ---------- staff: which clients open the reports we send ----------
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
-const portfolioPage = { month: "", ref: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null };
+const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null };
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4217,6 +4217,7 @@ async function loadPortfolio(page) {
   const qs = new URLSearchParams();
   if (portfolioPage.month) qs.set("month", portfolioPage.month);
   if (portfolioPage.ref) qs.set("date", portfolioPage.ref);
+  if (portfolioPage.platform) qs.set("platform", portfolioPage.platform);
   portfolioPage.data = await api(`/staff/portfolio${qs.toString() ? `?${qs}` : ""}`);
   portfolioPage.month = portfolioPage.data.month;
   portfolioPage.ref = portfolioPage.data.ref;
@@ -4226,14 +4227,21 @@ async function loadPortfolio(page) {
 
 async function renderPortfolio(page) {
   page.innerHTML = `<div class="page-head"><h2>Client portfolio</h2><p class="muted">Every client on one sheet, a column for each day. Click a day to compare it with the week and the month so far (weeks run Monday to Sunday).
-      Zomato and Swiggy are added together: net sales is Zomato sales less its discounts plus Swiggy net sales; gross sales is Zomato sales plus Swiggy net sales and discounts. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can look low. A dash means no figures for that day yet.</p></div>
+      Zomato and Swiggy are added together unless you pick one: net sales is Zomato sales less its discounts plus Swiggy net sales; gross sales is Zomato sales plus Swiggy net sales and discounts. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can look low. A dash means no figures for that day yet.</p></div>
     <div class="act-pick act-bar"><div class="seg">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>
+      <div class="seg">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>
       <input type="month" id="pfMonth" class="pf-month"><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}"></div>
     <div id="pfBody"></div>`;
   page.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => {
     portfolioPage.metric = b.dataset.metric;
     page.querySelectorAll("[data-metric]").forEach((x) => { x.className = `btn ${x === b ? "blue" : "light"}`; });
     drawPortfolioBody(page);
+  }));
+  page.querySelectorAll("[data-platform]").forEach((b) => b.addEventListener("click", () => {
+    if (portfolioPage.platform === b.dataset.platform) return;
+    portfolioPage.platform = b.dataset.platform;
+    page.querySelectorAll("[data-platform]").forEach((x) => { x.className = `btn ${x === b ? "blue" : "light"}`; });
+    loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; });
   }));
   page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
   page.querySelector("#pfMonth").addEventListener("change", (e) => { if (e.target.value) { portfolioPage.month = e.target.value; portfolioPage.ref = ""; loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this month</h3><p>${esc(userMessage(err))}</p></div>`; }); } });
