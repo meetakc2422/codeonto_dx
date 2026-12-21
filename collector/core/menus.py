@@ -1,28 +1,30 @@
-"""Menu damage on the outlets picked on the site's Menu page: a dish that loses its photo, description or add-ons, stops showing, or changes price.
+"""Menu damage on the outlets picked on the site's Menu page: a dish that loses its photo, description or add-ons, stops showing,
+or changes price. Ops are emailed what was lost. Run at 8 am and 8 pm (the "Menu check" task):
 
-The offers pass (core/offers.py) already loads each outlet's menu on Zomato and Swiggy every 2 hours, so this makes no extra call
-to the apps: it compares that menu with the last one seen and emails ops what was lost. Who made a change (the app, or the owner)
-can't be seen from the customer app.
+    python run.py all menus
 
-A loss counts only when two readings in a row show it, as the apps sometimes answer with a thin page; a dish has to be missing for a
-whole day, as some are shown only at certain hours."""
+Who made a change (the app, or the owner) can't be seen from the customer app. A loss counts only when two readings show it, as
+the apps sometimes answer with a thin page, so outlets where something looks lost are read once more a few minutes later. A dish
+has to be missing for a day, as some are shown only at certain hours."""
 
 import html
 import json
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 from . import alerts, db
+from . import config as cfg
+from . import offers as core_offers
 from .common import log
 
-GONE_AFTER = timedelta(hours=24)
+GONE_AFTER = timedelta(hours=23)  # not 24: tomorrow's run at the same hour may start a few minutes sooner
+RECHECK_SEC = cfg.integer("MENU_RECHECK_WAIT_SEC", 600)  # how long before reading again an outlet where something looks lost
 PERSONAL = ("your orders", "recommended", "most ordered", "order again", "previously", "items starting at", "pair with", "combos for", "your", "top picks")
 SWIGGY_CDN = "https://media-assets.swiggy.com/swiggy/image/upload/fl_lossy,f_auto,q_auto,w_600/"
 PHOTO_HOSTS = ("zmtcdn.com", "zomato.com", "swiggy.com")
 MAILED = {"photo": "Photo removed", "desc": "Description removed", "addon": "Add-ons removed", "gone": "Dish not showing"}
-
-_read: dict = {}  # (platform, outlet_id) -> (target, items) of this pass
 
 
 def _item(name, price, photo, desc, addon) -> dict:
@@ -131,11 +133,6 @@ def back(change: dict, now: dict) -> bool:
     return bool(item[change["kind"]])
 
 
-def note(platform: str, target: dict, items: dict) -> None:
-    if items:  # an empty page says nothing about the menu
-        _read[(platform, target["outlet_id"])] = (target, items)
-
-
 def _photo(url: str) -> tuple[bytes | None, str]:
     """A copy of a removed photo, while the app's server still has it."""
     import requests
@@ -154,8 +151,9 @@ def _photo(url: str) -> tuple[bytes | None, str]:
     return None, ""
 
 
-def save(platform: str, outlet_id: int, items: dict, at: datetime) -> list[dict]:
-    """Compare one outlet's menu with the remembered one, store both the new memory and the changes. Returns the changes that are new."""
+def save(platform: str, outlet_id: int, items: dict, at: datetime) -> tuple[list[dict], bool]:
+    """Compare one outlet's menu with the remembered one, store both the new memory and the changes. Returns the changes that are
+    new, and whether something looks lost but is not yet confirmed."""
     with db.transaction() as cur:
         cur.execute("SELECT id, items FROM outlet_menus WHERE outlet_id = %s AND platform = %s", (outlet_id, platform))
         row = cur.fetchone()
@@ -180,7 +178,7 @@ def save(platform: str, outlet_id: int, items: dict, at: datetime) -> list[dict]
             cur.execute("""INSERT INTO menu_changes (outlet_id, platform, item_id, dish, kind, old, new, photo, photo_type, seen_at, closed_how)
                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, '')""",
                         (outlet_id, platform, c["item_id"][:80], c["dish"][:300], c["kind"], c["old"], c["new"], photo, kind, at))
-    return fresh
+    return fresh, any(i.get("pending") for i in memory.values())
 
 
 def alert(platform: str, found: list[tuple[str, dict]]) -> None:
@@ -219,24 +217,42 @@ def _quiet_dishes(platform: str) -> set[tuple[int, str]]:
         return {(r["outlet_id"], r["dish"]) for r in cur.fetchall()}
 
 
-def finish(platform: str) -> None:
-    """After a pass: compare every menu read in it. A failure here is logged and never stops the offers check."""
-    found = []
-    try:
-        watched = _watched()
-    except Exception as e:  # noqa: BLE001
-        log.warning("%s menus: the list of watched outlets can't be read: %s", platform, e)
-        watched = set()
-    for key in [k for k in _read if k[0] == platform]:
-        target, items = _read.pop(key)
-        if target["outlet_id"] not in watched:
-            continue
+def run(platform: str, read, find_spot=None) -> bool:
+    """One check of the picked outlets on one app. read(target) -> {item_id: dish}; it raises for anything it could not read."""
+    watched = _watched()
+    todo = [t for t in core_offers.targets(platform, find_spot) if t["outlet_id"] in watched]
+    if not todo:
+        log.info("%s menus: no restaurant picked on the site's Menu page has a listing here", platform)
+        return True
+    ok, found, again, done = True, [], [], set()
+
+    def check(t: dict) -> bool:
+        nonlocal ok
         try:
-            found += [(target["outlet_id"], target["name"], c) for c in save(platform, target["outlet_id"], items, datetime.now(timezone.utc))]
-        except Exception as e:  # noqa: BLE001
-            log.warning("%s menus: %s: %s", platform, target["name"], e)
-    try:
-        alert(platform, quiet(found, _quiet_dishes(platform)))
-    except Exception as e:  # noqa: BLE001
-        log.warning("%s menus: the mail failed: %s", platform, e)
-    log.info("%s menus: %d new change(s)", platform, len(found))
+            with core_offers.paced():
+                items = read(t)
+            if not items:  # an empty page says nothing about the menu
+                log.warning("%s menus %s (%s): the page came back with no dishes", platform, t["name"], t["res_id"])
+                return False
+            fresh, unsure = save(platform, t["outlet_id"], items, datetime.now(timezone.utc))
+            found.extend((t["outlet_id"], t["name"], c) for c in fresh)
+            done.add(t["outlet_id"])
+            return unsure
+        except PermissionError:
+            raise
+        except Exception as e:  # noqa: BLE001  one outlet failing must not stop the rest
+            log.error("%s menus %s (%s): %s", platform, t["name"], t["res_id"], e)
+            ok = False
+            return False
+
+    for t in todo:
+        if check(t):
+            again.append(t)
+    if again:
+        log.info("%s menus: something looks lost at %d outlet(s); reading them again in %d s", platform, len(again), RECHECK_SEC)
+        time.sleep(RECHECK_SEC)
+        for t in again:
+            check(t)
+    alert(platform, quiet(found, _quiet_dishes(platform)))
+    log.info("%s menus: %d of %d outlet(s) checked, %d new change(s)", platform, len(done), len(todo), len(found))
+    return ok

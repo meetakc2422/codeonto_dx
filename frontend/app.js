@@ -4002,7 +4002,7 @@ function menuCard(attr, title, rows, sub) {
 // one page for both, with one list of restaurants: what the collector checks for coupons and for menus
 async function renderInternal(page) {
   const tabs = [["menu", "Menu"], ["discounts", "Discounts"]];
-  page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy, checked every 2 hours. For the SocialSpork team only.</p></div>
+  page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy. Menus are checked at 8 am and 8 pm, coupons every 2 hours. For the SocialSpork team only.</p></div>
     <div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${menuPage.tab === k && !menuPage.choosing ? "blue" : "light"}" data-tab="${k}">${l}</button>`).join("")}</div>
       <button class="btn ${menuPage.choosing ? "blue" : "light"}" id="menuChoose">Choose restaurants</button></div><div id="internalBody"><p class="muted">Loading…</p></div>`;
   page.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { Object.assign(menuPage, { tab: b.dataset.tab, choosing: false }); render(); }));
@@ -4025,7 +4025,7 @@ async function renderMenuPage(page) {
   $("#menuPick").innerHTML = (picked ? `<select id="menuWho"><option value="all" ${menuPage.all ? "selected" : ""}>All brands</option><option value="one" ${menuPage.all ? "" : "selected"}>${esc(state.config?.brand?.name || "This brand")}</option></select>` : "") + back;
   if ($("#menuWho")) $("#menuWho").onchange = (e) => { Object.assign(menuPage, { all: e.target.value === "all", brand: 0, outlet: 0 }); render(); };
   if ($("#menuBack")) $("#menuBack").onclick = () => { if (outlet) menuPage.outlet = 0; else menuPage.brand = 0; render(); };
-  const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? `Last checked ${timeAgo(d.last_check)}.` : "No menu has been read yet. They turn red or green once the Windows collector has checked them.";
+  const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? `Last checked ${timeAgo(d.last_check)}.` : "No menu has been read yet. They turn red or green after the next menu check, at 8 am or 8 pm.";
   if (outlet) return menuOutlet(outlet);
   let cards;
   if (!brandId) {

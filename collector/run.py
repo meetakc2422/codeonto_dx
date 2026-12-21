@@ -11,6 +11,7 @@
     python run.py alerts send --every 15           # WhatsApp/email: low reviews, payout problems, ad spikes
     python run.py all offers --seed               # once: save the coupons running now as the expected list (then edit it in admin)
     python run.py all offers --every 120          # live coupons on both apps, mails ops when an expected one is missing
+    python run.py all menus                       # menus of the restaurants picked on the site, mails ops what was lost
     python run.py alerts health                    # daily: email ops the outlets whose data stopped arriving
     python run.py swiggy payouts --start 2026-10-01 --end 2026-11-09   # one-off: these dates instead of the usual window
     python run.py zomato business --res-id 22222916 --start 2026-06-01 # one-off: only these outlets
@@ -41,8 +42,8 @@ from core.common import ConfigError, log, session_path, setup_logging  # noqa: E
 # per-account jobs or run_all(accounts, headless, force) for jobs that need every account
 # at once (e.g. outlets, to know what disappeared). Add a job: one module + one line here.
 TASKS = {
-    "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "menu_score": "zomato.menu_score", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu", "dining_cycles": "zomato.dining_cycles", "offers": "zomato.offers"},
-    "swiggy": {"session": "swiggy.session", "outlets": "swiggy.outlets", "reviews": "swiggy.reviews", "stockouts": "swiggy.stockouts", "orders": "swiggy.orders", "business": "swiggy.business", "business_yesterday": "swiggy.business_yesterday", "payouts": "swiggy.payouts", "complaints": "swiggy.complaints", "ratings": "swiggy.ratings", "replies": "swiggy.replies", "offers": "swiggy.offers"},
+    "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "menu_score": "zomato.menu_score", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu", "dining_cycles": "zomato.dining_cycles", "offers": "zomato.offers", "menus": "zomato.menus"},
+    "swiggy": {"session": "swiggy.session", "outlets": "swiggy.outlets", "reviews": "swiggy.reviews", "stockouts": "swiggy.stockouts", "orders": "swiggy.orders", "business": "swiggy.business", "business_yesterday": "swiggy.business_yesterday", "payouts": "swiggy.payouts", "complaints": "swiggy.complaints", "ratings": "swiggy.ratings", "replies": "swiggy.replies", "offers": "swiggy.offers", "menus": "swiggy.menus"},
     "alerts": {"send": "core.notify", "health": "core.health", "odd": "core.odd_data", "tags": "core.review_tags"},
     "google": {"session": "google_business.session", "outlets": "google_business.outlets", "reviews": "google_business.reviews", "replies": "google_business.replies", "performance": "google_business.performance", "profile": "google_business.profile"},
 }

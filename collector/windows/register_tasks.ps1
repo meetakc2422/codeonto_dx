@@ -26,6 +26,8 @@ $Jobs = @(
     # numbers that look wrong (payouts that don't add up, sales far off normal, identical outlets), after each wave of data; each finding is emailed once
     @{ Name = "Odd data check";         Args = "run.py alerts odd";               When = "10:20,12:45,19:15" },
     @{ Name = "Live offers";            Args = "run.py all offers --every 120";   When = "logon" },
+    # photos, descriptions, add-ons and dishes lost on the restaurants picked on the site's Menu & Discounts page
+    @{ Name = "Menu check";             Args = "run.py all menus";                When = "08:00,20:00" },
     @{ Name = "Zomato reviews";         Args = "run.py zomato reviews --headless --every 120"; When = "logon" },
     @{ Name = "Zomato review replies";  Args = "run.py zomato replies --every 15"; When = "logon" },
     @{ Name = "Swiggy reviews";         Args = "run.py swiggy reviews --headless --every 120"; When = "logon" },

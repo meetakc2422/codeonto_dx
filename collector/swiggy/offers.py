@@ -8,7 +8,6 @@ import json
 
 from core import alerts, db
 from core.common import ConfigError, log, require_env
-from core import menus as core_menus
 from core import offers as core_offers
 
 MENU_URL = "https://disc.swiggy.com/api/v2/menu/{res_id}"
@@ -100,12 +99,6 @@ def fetch(headers: dict, t: dict) -> dict:
         raise RuntimeError("Swiggy sent something that isn't JSON (it may be blocking this machine)")
 
 
-def _read(headers: dict, t: dict) -> list[dict]:
-    data = fetch(headers, t)
-    core_menus.note("swiggy", t, core_menus.swiggy_items(data))
-    return parse(data)
-
-
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     session = db.load_platform_session("swiggy", "customer_app")
     headers = (session or {}).get("headers")
@@ -113,9 +106,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         raise ConfigError("No Swiggy customer-app login saved: add it on the site's Sessions page (Swiggy · customer app)")
     try:
         find = lambda row: core_offers.locate("swiggy", row, lambda *a: spot_from_pin(headers, *a), lambda q: spot_from_text(headers, q))
-        ok = core_offers.run("swiggy", lambda t: _read(headers, t), find)
-        core_menus.finish("swiggy")
-        return ok
+        return core_offers.run("swiggy", lambda t: parse(fetch(headers, t)), find)
     except PermissionError as e:
         log.error("swiggy offers: %s", e)
         alerts.incident("Swiggy offers: the customer-app login was refused", f"Offers on Swiggy are not being checked. {e}",
