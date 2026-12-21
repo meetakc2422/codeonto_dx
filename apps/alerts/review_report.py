@@ -8,6 +8,7 @@ same figures, with complaints, outlet scorecard and a 7-day trend, are attached 
 Every send is logged in alert_deliveries, so nothing is sent twice; a failed send is retried, up to MAX_TRIES."""
 
 import logging
+import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 
@@ -73,6 +74,12 @@ def _trend(brand, day: date, with_complaints: bool) -> list[dict]:
 # Topics that make sense as praise (a 5-star review saying "cold" is about ice cream, not a fault)
 PRAISE = ("taste", "freshness", "quality", "cooking", "quantity", "price", "packaging", "service")
 WEEK_DAYS = 7
+QUOTES = 3         # reviews quoted per side
+QUOTE_CHARS = 150
+SMALL_WEEK = 15    # a week with fewer reviews than this is shown as the customers' own words; busier weeks as topic counts
+# Illness or something unsafe in the food. Stricter than the Food safety topic: "sick of waiting" or "hairstyle" do not count.
+SAFETY = re.compile(r"(^|[^a-z])(vomit|puk(e|ed|ing)|food.?poison|stomach|diarrh|nause|gagg|sick(?! (of|and tired))|ill(ness)?($|[^a-z])|hospital|infection|allerg|insect|cockroach|worm|fung|mou?ld"
+                    r"|(a |found |strand of |long )hair|hair (in|on|strand)|ulti|bimar|beemar|pet (dard|kharab)|keed(a|e)|baal )", re.I)
 
 
 def week_voice(brand, day: date, with_complaints: bool) -> dict:
@@ -82,8 +89,21 @@ def week_voice(brand, day: date, with_complaints: bool) -> dict:
     end = datetime.combine(day, time(0), tzinfo=IST) + timedelta(days=1)
     start = end - timedelta(days=WEEK_DAYS)
     praised, criticised, reviews = Counter(), Counter(), 0
-    for rating, body in Review.objects.filter(outlet__brand=brand, outlet__is_active=True, reviewed_at__gte=start, reviewed_at__lt=end).values_list("rating", "body"):
+    quotes = {"safety": [], "praised": [], "complained": []}
+    rows = Review.objects.filter(outlet__brand=brand, outlet__is_active=True, reviewed_at__gte=start, reviewed_at__lt=end).select_related("outlet").order_by("-reviewed_at")
+    for r in rows:
+        rating, body = r.rating, r.body
         reviews += 1
+        text = " ".join((body or "").split())
+        if text and rating is not None:
+            q = {"text": text[:QUOTE_CHARS] + ("…" if len(text) > QUOTE_CHARS else ""), "stars": int(rating), "outlet": _outlet(r.outlet), "app": APP.get(r.platform_id, r.platform_id),
+                 "day": r.reviewed_at.astimezone(IST).strftime("%-d %b")}
+            if rating <= 2 and SAFETY.search(text):
+                quotes["safety"].append(q)
+            elif rating <= 2:
+                quotes["complained"].append(q)
+            elif rating >= 4 and len(text) >= 12:
+                quotes["praised"].append(q)
         if rating is None or 3 <= rating < 4:
             continue
         for t in keyword_topics(body or ""):
@@ -96,6 +116,9 @@ def week_voice(brand, day: date, with_complaints: bool) -> dict:
         types.update(Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).values_list("issue_type", flat=True))
     named = lambda c: [{"name": TOPIC_LABELS[t], "count": n} for t, n in c.most_common(TOP_TOPICS)]
     return {"days": WEEK_DAYS, "reviews": reviews, "praised": named(praised), "criticised": named(criticised),
+            "quotes": {"safety": quotes["safety"][:QUOTES], "praised": sorted(quotes["praised"], key=lambda q: -q["stars"])[:QUOTES], "complained": quotes["complained"][:QUOTES],
+                       "praised_more": max(0, len(quotes["praised"]) - QUOTES), "complained_more": max(0, len(quotes["complained"]) - QUOTES)},
+            "small": reviews < SMALL_WEEK,
             "complaints": sum(types.values()), "complaint_types": [{"name": ISSUE.get(t, t.replace("_", " ").title()), "count": n} for t, n in types.most_common()]}
 
 

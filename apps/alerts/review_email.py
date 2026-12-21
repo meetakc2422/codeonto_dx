@@ -68,6 +68,19 @@ def _week(d: dict) -> str:
     """The week's praise and complaints in two short lines."""
     w = d.get("week") or {}
     lines = []
+    qs = w.get("quotes") or {}
+    if qs.get("safety"):
+        q = qs["safety"][0]
+        lines.append(f'<div style="background:#fdecec;border-left:4px solid {RED};padding:8px 10px;margin:0 0 8px;font-size:13px;line-height:19px"><b style="color:{RED}">Food safety:</b> '
+                     f'“{e(q["text"])}” <span style="color:{GREY}">· {e(q["outlet"])} · {e(q["app"])} · {e(q["day"])}</span>'
+                     + (f' <span style="color:{GREY}">(+{len(qs["safety"]) - 1} more in the report)</span>' if len(qs["safety"]) > 1 else "") + "</div>")
+    if w.get("small"):
+        for key, label, color in (("praised", "Praised", GREEN), ("complained", "Complained about", RED)):
+            for q in (qs.get(key) or [])[:2]:
+                lines.append(f'<div style="font-size:13px;line-height:20px;margin:0 0 4px"><b style="color:{color}">{label}:</b> “{e(q["text"][:110])}” <span style="color:{GREY}">· {e(q["outlet"])} · {e(q["app"])}</span></div>')
+        if w.get("complaint_types"):
+            lines.append(f'<div style="font-size:13px;line-height:20px"><b style="color:{RED}">Complaints raised:</b> ' + ", ".join(f'{e(x["name"])} ({x["count"]})' for x in w["complaint_types"][:4]) + "</div>")
+        return _card("".join(lines), "What customers said, last 7 days", f'{w["reviews"]} reviews') if lines else ""
     if w.get("praised"):
         lines.append(f'<div style="font-size:13px;line-height:20px"><b style="color:{GREEN}">Praised:</b> ' + ", ".join(f'{e(x["name"])} ({x["count"]})' for x in w["praised"][:4]) + "</div>")
     if w.get("criticised"):

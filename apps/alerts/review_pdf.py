@@ -235,6 +235,56 @@ def _voice(data):
     return d
 
 
+def _quote(q, color):
+    return [Paragraph(f'“{escape(q["text"])}”', BODY),
+            Paragraph(f'<font color="{color}" name="{FB}">{q["stars"]} ★</font> · {escape(q["outlet"])} · {escape(q["app"])} · {q["day"]}', SMALL), Spacer(1, 5)]
+
+
+def _safety_cards(data):
+    """A reported illness or something unsafe in the food: always on top, in the customer's own words."""
+    qs = (data.get("week") or {}).get("quotes", {}).get("safety") or []
+    if not qs:
+        return []
+    cells = [Paragraph(f'<font color="#C4302B" name="{FB}">Food safety: a customer says the food made them ill or was unsafe</font>', _style("fs", 9, FB, RED))]
+    for q in qs:
+        cells += _quote(q, "#C4302B")
+    cells.append(Paragraph("Check the batch and the outlet today, and reply to the customer.", SMALL))
+    t = Table([[cells]], colWidths=[W])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), RED_BG), ("LINEBEFORE", (0, 0), (0, -1), 4, RED), ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                           ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    return [t, Spacer(1, GAP)]
+
+
+def _voice_quotes(data):
+    """A quiet week: what customers actually wrote, praised on the left, complained about on the right."""
+    week = data["week"]
+    qs = week["quotes"]
+
+    def side(title, color, items, more, empty):
+        cells = [Paragraph(f'<font name="{FB}" color="{color}">{title}</font>', _style("vt", 8.5, FB, color)), Spacer(1, 4)]
+        for q in items:
+            cells += _quote(q, color)
+        if more:
+            cells.append(Paragraph(f"+ {more} more on the Reviews page", SMALL))
+        if not items:
+            cells.append(Paragraph(empty, SMALL))
+        return cells
+
+    inner = Table([[side("Praised", "#12803F", qs["praised"], qs["praised_more"], "No written praise this week."),
+                    side("Complained about", "#C4302B", qs["complained"], qs["complained_more"], "No written complaints this week.")]],
+                  colWidths=[(W - 20) / 2] * 2)
+    inner.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, 0), 14)]))
+    rows = [[Paragraph(f'<font name="{FB}">What customers said, last 7 days</font>', _style("vh", 10, FB))],
+            [Paragraph(f"Based on {week['reviews']} review{'s' if week['reviews'] != 1 else ''} this week", SMALL)], [inner]]
+    if data["has_complaints"]:
+        types = " · ".join(f"{escape(x['name'])} ×{x['count']}" for x in week["complaint_types"])
+        rows.append([Paragraph(f'<font name="{FB}" color="#C4302B">Complaints raised ({week["complaints"]})</font>  ' + (types or "none"), BODY)])
+    t = Table(rows, colWidths=[W])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), CARD), ("BOX", (0, 0), (-1, -1), 0.6, LINE), ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("TOPPADDING", (0, 0), (0, 0), 9), ("BOTTOMPADDING", (0, -1), (-1, -1), 9)]))
+    return t
+
+
 def _table(rows, widths, extra=()):
     t = Table(rows, colWidths=widths, repeatRows=1)
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -372,7 +422,8 @@ def build_review_pdf(data: dict) -> bytes:
         story += [Paragraph("By app", H), _by_app(data), Spacer(1, GAP)]
     story += [_row([_donut(half, 140, data["stars"]), _trend_chart(half, 140, data)]), Spacer(1, GAP)]
     if data.get("week"):
-        story.append(_row([_voice(data)]))
+        story += _safety_cards(data)
+        story.append(_voice_quotes(data) if data["week"]["small"] else _row([_voice(data)]))
     else:
         topics = [(t["name"], t["count"], f"{t['low']} at 1–2★" if t["low"] else "") for t in data["topics"]]
         if data["has_complaints"]:

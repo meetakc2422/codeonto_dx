@@ -124,8 +124,36 @@ class ReviewReportTests(TestCase):
         self.assertEqual((w["complaints"], w["complaint_types"]), (1, [{"name": "Missing items", "count": 1}]))
         d = review_report.build(self.brand, self.day)
         html = review_report.render({**d, "link": "https://x.test/r/abc"})[2]
-        for part in ("last 7 days", "Praised:", "Taste (2)", "Complained about:", "Cold food (2)", "Complaints raised:"):
+        for part in ("last 7 days", "Praised:", "Tasty food and quick service", "Complained about:", "Food was cold and the packing was bad", "Complaints raised:"):
             self.assertIn(part, html)
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+
+    def test_a_quiet_week_quotes_the_customers_and_an_illness_is_flagged_first(self):
+        self.review(5, "good food, good ambience")
+        self.review(5, "")  # rating only: nothing to quote
+        self.review(1, "your food made the person sick and made the person vomit", day=self.day - timedelta(days=6))
+        self.review(1, "I am sick of waiting, always late", day=self.day - timedelta(days=2))
+        self.review(2, "Found a hair in the burger", day=self.day - timedelta(days=1))
+        w = review_report.build(self.brand, self.day)["week"]
+        self.assertTrue(w["small"])
+        q = w["quotes"]
+        self.assertEqual([x["text"] for x in q["safety"]], ["Found a hair in the burger", "your food made the person sick and made the person vomit"])
+        self.assertEqual([x["text"] for x in q["complained"]], ["I am sick of waiting, always late"])
+        self.assertEqual([x["text"] for x in q["praised"]], ["good food, good ambience"])
+        self.assertEqual(q["safety"][1]["day"], (self.day - timedelta(days=6)).strftime("%-d %b"))
+        d = review_report.build(self.brand, self.day)
+        html = review_report.render({**d, "link": "https://x.test/r/abc"})[2]
+        for part in ("Food safety:", "Found a hair in the burger", "good food, good ambience"):
+            self.assertIn(part, html)
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+
+    def test_a_busy_week_keeps_the_counts_but_still_quotes_an_illness(self):
+        for i in range(16):
+            self.review(5, "Tasty food", day=self.day - timedelta(days=i % 7))
+        self.review(1, "My kid had a stomach ache and vomited after this")
+        d = review_report.build(self.brand, self.day)
+        self.assertFalse(d["week"]["small"])
+        self.assertEqual(len(d["week"]["quotes"]["safety"]), 1)
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
     def test_the_email_is_short_and_links_to_the_full_report(self):
@@ -138,7 +166,7 @@ class ReviewReportTests(TestCase):
         self.assertIn("1 complaint)", subject)
         for part in ("Needs you today", "COMPLAINTS", "View full report", "https://x.test/r/abc"):
             self.assertIn(part, html)
-        for part in ("Naan", "Awful meal", "Last 7 days"):  # those are in the report, not the mail
+        for part in ("Naan", "Last 7 days"):  # those are in the report, not the mail
             self.assertNotIn(part, html)
 
     def test_each_person_gets_their_own_link_to_the_pdf_and_is_sent_once(self):
