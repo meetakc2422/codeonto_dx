@@ -29,8 +29,6 @@ OFF_MINUTES, OFF_DAYS = 30, 2
 OUT_MINUTES, OUT_DAYS = 60, 3
 FIXED = 0.25            # a problem is fixed when it happens at most this share as often as before
 CHECKED_DAYS = 10       # days of our own checks needed to say an outlet stayed online
-# photos
-PHOTOS_LOW, PHOTOS_GOOD, PHOTOS_DONE = 80, 95, 90
 # ads
 LOOKBACK = 28           # days of figures
 MIN_DAYS = 21
@@ -75,14 +73,6 @@ def _out_days(ids, platform, start, end) -> dict[tuple, set]:
     return out
 
 
-def _photos(ids, platform, day) -> dict[int, float]:
-    """{outlet: the latest share of menu items with photos, from the last two weeks}."""
-    rows = (MetricDaily.objects.filter(outlet_id__in=ids, platform_id=platform, kpi__code="menu_images_pct",
-                                       metric_date__range=(day - timedelta(days=13), day))
-            .order_by("metric_date").values_list("outlet_id", "value"))
-    return {o: float(v) for o, v in rows}
-
-
 def _ad_figures(ids, platform, start, end) -> dict:
     out = defaultdict(lambda: defaultdict(dict))
     rows = MetricDaily.objects.filter(outlet_id__in=ids, platform_id=platform, kpi__code__in=("ad_spend", "ad_sales", "delivered_orders"),
@@ -101,6 +91,7 @@ def _sum(figures, ids, kpi) -> float:
 class Kind:
     code, lag = "", 1
     holds = ()  # finding rules not to show for the plan's outlets while it is open
+    problem, hi = "", ""  # the problem in a few words, and the plan in spoken Hindi
 
     def suggest(self, by_id, day, data, skip) -> tuple[float, dict] | None:
         """(how much it matters, {platform, outlets, compare}) or None."""
@@ -109,6 +100,8 @@ class Kind:
 
 class Open(Kind):
     code = "open"
+    holds = ("O1", "O7")
+    problem, hi = "Offline at mealtimes", "लंच और डिनर के समय ऑनलाइन रहें"
 
     def suggest(self, by_id, day, data, skip):
         best = None
@@ -153,6 +146,8 @@ class Open(Kind):
 
 class Stock(Kind):
     code = "stock"
+    holds = ("O2",)
+    problem, hi = "Best sellers running out", "सबसे ज़्यादा बिकने वाली चीज़ें खत्म न होने दें"
 
     def suggest(self, by_id, day, data, skip):
         best = None
@@ -203,13 +198,15 @@ class Stock(Kind):
 
 class Photos(Kind):
     code, lag = "photos", 3
+    holds = ("P1",)
+    problem, hi = "Menu photos missing", "मेन्यू में बची हुई फोटो जोड़ें"
 
     def suggest(self, by_id, day, data, skip):
         best = None
         for platform in rules.PLATFORMS:
-            share = _photos(by_id, platform, day)
-            good = [o for o, v in share.items() if v >= PHOTOS_GOOD]
-            low = sorted((v, o) for o, v in share.items() if v < PHOTOS_LOW and o not in skip)[:OUTLETS]
+            share = rules.latest_photos(by_id, platform, day)
+            good = [o for o, v in share.items() if v >= rules.PHOTOS_GOOD]
+            low = sorted((v, o) for o, v in share.items() if v < rules.PHOTOS_LOW and o not in skip)[:OUTLETS]
             if not good or not low:
                 continue
             score = sum(100 - v for v, _ in low)
@@ -225,24 +222,25 @@ class Photos(Kind):
         have = ", ".join(x["name"] for x in plan.compare)
         lines = [f"{x['name']}: only {x['photos']} of every 100 menu items have a photo." for x in plan.outlets]
         lines.append(f"Change, within 2 weeks: add the missing photos. {have} already have nearly all, so copy theirs across.")
-        lines.append(f"Done when each has photos on at least {PHOTOS_DONE} of every 100 items.")
+        lines.append(f"Done when each has photos on at least {rules.PHOTOS_DONE} of every 100 items.")
         return lines
 
     def progress(self, plan, end):
-        share = _photos([x["id"] for x in plan.outlets], plan.platform, end)
+        share = rules.latest_photos([x["id"] for x in plan.outlets], plan.platform, end)
         return "Now: " + ", ".join(f"{x['name']} {round(share[x['id']])}%" if x["id"] in share else f"{x['name']} no new figure" for x in plan.outlets) + " with photos."
 
     def verdict(self, plan):
-        share = _photos([x["id"] for x in plan.outlets], plan.platform, plan.started_on + timedelta(days=DAYS + self.lag - 1))
+        share = rules.latest_photos([x["id"] for x in plan.outlets], plan.platform, plan.started_on + timedelta(days=DAYS + self.lag - 1))
         if len(share) < len(plan.outlets):
             return "unclear", "The menu figures for some of these outlets aren't in."
         said = self.progress(plan, plan.started_on + timedelta(days=DAYS + self.lag - 1))
-        return ("worked", said) if all(v >= PHOTOS_DONE for v in share.values()) else ("not_yet", said + " Photos are still missing.")
+        return ("worked", said) if all(v >= rules.PHOTOS_DONE for v in share.values()) else ("not_yet", said + " Photos are still missing.")
 
 
 class Ads(Kind):
     code, lag = "ads", 2
     holds = ("A1", "A3")
+    problem, hi = "Ads not paying back", "जहाँ ऐड से कम बिक्री आती है वहाँ ऐड का बजट घटाएँ"
 
     def suggest(self, by_id, day, data, skip):
         best = None
@@ -363,7 +361,17 @@ def section(plan: ConsultPlan | None, day: date) -> dict:
     kind, app = BY_CODE[plan.kind], rules.PLATFORM_NAME[plan.platform]
     names = ", ".join(x["name"] for x in plan.outlets)
     def out(state, title, lines):
-        return {"id": plan.id, "state": state, "title": title, "lines": lines}
+        """`short` is the plan's line in the WhatsApp message; `hi` is what the Hindi voice note says."""
+        more = len(plan.outlets) - 1
+        where = f"{kind.problem} at {plan.outlets[0]['name']} ({app})" + (f" and {more} more outlet{'s' if more > 1 else ''}" if more else "")
+        if state == "new":
+            short, hi = f"🔴 {where}", "आपके लिए एक प्लान"
+        elif state == "running":
+            day_n = min(max((day - plan.started_on).days + 1, 0), DAYS)
+            short, hi = f"🟡 Plan running, day {day_n} of {DAYS}: {where}", "आपका प्लान चल रहा है"
+        else:
+            short, hi = f"🟡 Plan result is in: {where}", "आपके प्लान का नतीजा रिपोर्ट में है"
+        return {"id": plan.id, "state": state, "title": title, "lines": lines, "short": short, "hi": f"{hi}: {kind.hi}। {names}, {app}।"}
     if plan.status == "done":
         return out("result", f"Your plan: the result ({app})", [f"{names}. {plan.result_text}"])
     if plan.status == "proposed":

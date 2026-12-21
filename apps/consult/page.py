@@ -27,7 +27,7 @@ from .models import Consultation, ConsultSetting
 log = logging.getLogger(__name__)
 ORDINAL = {"en": ["First", "Second", "Third"], "hi": ["पहली बात", "दूसरी बात", "तीसरी बात"]}
 LEVEL = {"act": "Act on this", "watch": "Keep an eye on it", "good": "Going well"}
-ICON = {"F1": "📉", "O1": "🔌", "O7": "🔌", "O2": "📦", "D1": "🏷️", "D2": "🏷️", "A1": "📣", "A3": "📣", "O6": "❌", "O4": "⏱️", "F6": "🧾", "R1": "⭐"}
+ICON = {"F1": "📉", "O1": "🔌", "O7": "🔌", "O2": "📦", "D1": "🏷️", "D2": "🏷️", "A1": "📣", "A3": "📣", "O6": "❌", "O4": "⏱️", "F6": "🧾", "R1": "⭐", "P1": "🖼️"}
 
 
 def _find(request, token: str) -> Consultation:
@@ -53,16 +53,20 @@ def script(c: Consultation, lang: str) -> str:
     top = [f for f in c.findings if f.get("top")]
     if lang == "hi":
         out = ["Codeonto की ओर से नमस्कार।", c.header_hi or c.header]
-        if not top:
-            out.append("आज कुछ ज़रूरी नहीं है। सब कुछ आम दिन जैसा रहा।")
+        if c.plan:
+            out.append(c.plan.get("hi", ""))
+        elif not top:
+            out.append("बंद रहने, बिक्री वाली चीज़ खत्म होने या फोटो की कोई दिक्कत नहीं मिली।")
         for i, f in enumerate(top):
             also = f" यही बात {f['more']} और आउटलेट पर भी है।" if f.get("more") else ""
             out.append(f"{ORDINAL['hi'][i]}: {f['where']}, {f['platform'].title()} पर। {f['hi_problem'] or f['problem']}{also} {f['hi_when']}: {f['hi_action'] or f['action']}")
         out.append("बस इतना ही। कोई सवाल हो तो WhatsApp पर पूछें।")
     else:
         out = ["Greetings from Codeonto.", c.header]
-        if not top:
-            out.append("Nothing needs action today. Everything was in line with a usual day.")
+        if c.plan:
+            out.append(f"{c.plan['title']}. " + " ".join(c.plan["lines"]))
+        elif not top:
+            out.append("No outages, sold-out best sellers or missing menu photos to flag.")
         for i, f in enumerate(top):
             also = f" The same is happening at {f['more']} more outlet{'s' if f['more'] > 1 else ''}." if f.get("more") else ""
             out.append(f"{ORDINAL['en'][i]}: {f['where']}, on {f['platform'].title()}. {f['problem']}{also} {f['when']}: {f['action']}")
@@ -175,8 +179,8 @@ details summary{{cursor:pointer;color:#1d6b4f;font-weight:600;margin:14px 0}}.ad
 </style></head><body><main>{body}</main></body></html>"""
 
 
-NOTHING = """<div class="card good"><div class="mark">✅</div><div class="body"><div class="where">Nothing needs action today</div>
-<p>Everything was in line with a usual day.</p></div></div>"""
+NOTHING = """<div class="card good"><div class="mark">✅</div><div class="body"><div class="where">Nothing to flag</div>
+<p>No outages, sold-out best sellers or missing menu photos.</p></div></div>"""
 
 
 def _expired() -> HttpResponse:
@@ -196,17 +200,18 @@ def page(request, token: str):
     if first == "hi":
         langs.reverse()
     top = [f for f in c.findings if f.get("top")]
-    rest = [f for f in c.findings if not f.get("top")]
     earlier = service.earlier_advice(c.client, c.day)
     ask, call = _wa("I have a question about my Codeonto update."), _wa("Please call me about my Codeonto update.")
     until = service.expires_at(c).astimezone(IST)
     preview = "" if c.status == "sent" else '<p class="muted"><b>Preview:</b> not sent to the owner. Only staff can open it.</p>'
     buttons = "".join('<button class="%s" data-lang="%s">%s</button>' % ("" if i == 0 else "alt", k, v) for i, (k, v) in enumerate(langs))
-    cards = "".join(_card(f, True) for f in top) or NOTHING
+    cards = "".join(_card(f, True) for f in top)
+    if c.plan and cards:
+        cards = "<h2>Also today</h2>" + cards
+    cards = cards or ("" if c.plan else NOTHING)
     missing = '<p class="muted">Some figures were not in yet: %s.</p>' % escape(c.missing) if c.missing else ""
     links = "".join('<a href="%s">%s</a>' % (escape(u), t) for u, t in ((ask, "💬 Ask a question"), (call, "📞 Call me")) if u)
     links = '<div class="actions">%s</div>' % links if links else ""
-    others = ('<details><summary>Everything else we found (%d)</summary>%s</details>' % (len(rest), "".join(_card(f, False) for f in rest))) if rest else ""
     results = "".join('<div class="advice"><span class="%s">%s</span> · %s: %s <span class="muted">%s</span></div>' % (
         {"worked": "ok", "not_yet": "no"}.get(a.result, ""), escape(dict(a.RESULT).get(a.result, "")), escape(a.outlet.area or a.outlet.outlet_name),
         escape(a.action[0].upper() + a.action[1:]), escape(a.result_text)) for a in earlier)
@@ -215,7 +220,7 @@ def page(request, token: str):
 <h1>Greetings from Codeonto.</h1><p>{escape(c.header)}</p>
 <div class="listen"><b>Listen to today's advice</b><div class="play">{buttons}</div>
 <audio id="voice" controls preload="none"></audio><p class="muted" id="voiceMsg"></p></div>
-{cards}{_plan(c.plan)}{missing}{links}{others}{results}
+{_plan(c.plan)}{cards}{missing}{links}{results}
 <footer>Worked out from your Zomato and Swiggy figures. This page works until {until.day} {until:%b}, {until:%-I:%M %p}.</footer>
 <script>
 const audio = document.getElementById("voice"), msg = document.getElementById("voiceMsg");

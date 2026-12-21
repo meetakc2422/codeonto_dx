@@ -31,7 +31,7 @@ HISTORY_DAYS = 49  # enough for 7 days plus the 6 weeks weekly rules compare wit
 
 # Rules with no rupee figure are ranked as if they were worth this much (₹), so a top seller running out at dinner still
 # outranks a small discount finding. Tune with the team.
-RANK = {"O2": 2500, "R1_low": 2000, "R1": 1200, "O4": 900, "A3": 300}
+RANK = {"O2": 2500, "P1": 100, "R1_low": 2000, "R1": 1200, "O4": 900, "A3": 300}
 # How long the same rule on the same outlet stays quiet once told, unless it gets worse (₹ up by WORSE)
 REPEAT_DAYS = {"F1": 3, "O1": 3, "O2": 3}
 REPEAT_DAYS_WEEKLY = 7
@@ -50,6 +50,7 @@ O6_MIN_LOSS, O6_SHARE = 500, 0.01
 O4_SLOWER, O4_MIN_SECONDS, O4_MIN_ORDERS = 1.2, 180, 20
 F6_DROP, F6_MIN_ORDERS = 0.9, 30
 R1_DROP = 0.2
+PHOTOS_LOW, PHOTOS_GOOD, PHOTOS_DONE = 80, 95, 90  # share of menu items with a photo: flagged, good, fixed
 OPEN_MINUTES = 720  # a typical day's opening hours, to put an offline hour in rupees
 
 
@@ -263,8 +264,8 @@ def offline(data: Data) -> list[Finding]:
         shared = len(brands) > 1
         problem = f"{PLATFORM_NAME[p]} was off for {minutes(total)} (from {times})" + (f" for {len(brands)} brands: {', '.join(brands)}." if shared else ".")
         hi = f"{PLATFORM_NAME[p]} {hi_minutes(total)} तक बंद रहा ({times} से)" + (f", {len(brands)} ब्रांड के लिए: {', '.join(brands)}।" if shared else "।")
-        out.append(Finding("O7" if shared else "O1", o, p, problem, "keep the tablet on and charged, and check the internet before lunch and dinner.",
-                           title="Store offline", hi_problem=hi, hi_action="टैबलेट चालू और चार्ज रखें, और लंच और डिनर से पहले इंटरनेट चेक करें।",
+        out.append(Finding("O7" if shared else "O1", o, p, problem, "keep the tablet on and charged, and check the internet.",
+                           title="Store offline", hi_problem=hi, hi_action="टैबलेट चालू और चार्ज रखें, और इंटरनेट चेक करें।",
                            rupees=sum(i[3] for i in items), facts={"minutes": total, "outlets": [i[0].id for i in items]}, brands=brands,
                            followup={"type": "offline", "outlets": [i[0].id for i in items], "platform": p, "days": 7}))
     return out
@@ -468,7 +469,32 @@ def rating(data: Data) -> list[Finding]:
     return out
 
 
-RULES = [orders_fell, offline, top_seller_out, deeper_discount, discount_share, ads, cancellations, slow_kitchen, smaller_bills, rating]
+def latest_photos(ids, platform: str, day: date) -> dict[int, float]:
+    """{outlet: the latest share of menu items with photos, from the two weeks up to `day`}."""
+    rows = (MetricDaily.objects.filter(outlet_id__in=ids, platform_id=platform, kpi__code="menu_images_pct",
+                                       metric_date__range=(day - timedelta(days=13), day))
+            .order_by("metric_date").values_list("outlet_id", "value"))
+    return {o: float(v) for o, v in rows}
+
+
+def missing_photos(data: Data) -> list[Finding]:
+    """P1: menu items without a photo, where another of the client's outlets shows it can be done."""
+    out = []
+    outlets = {o.id: o for o in data.outlets}
+    for p in PLATFORMS:
+        share = latest_photos(outlets, p, data.day)
+        if not any(v >= PHOTOS_GOOD for v in share.values()):
+            continue
+        for oid, v in share.items():
+            if v < PHOTOS_LOW:
+                out.append(Finding("P1", outlets[oid], p, f"Only {v:.0f} of every 100 menu items have a photo.", "add the missing photos.",
+                                   level="watch", when="This week", title="Menu photos missing", facts={"photos": v},
+                                   hi_problem=f"मेन्यू की हर 100 चीज़ों में से सिर्फ़ {v:.0f} पर फोटो है।", hi_action="बची हुई फोटो जोड़ें।",
+                                   followup={"type": "photos", "target": PHOTOS_DONE, "days": 14}))
+    return out
+
+
+RULES = [missing_photos, orders_fell, offline, top_seller_out, deeper_discount, discount_share, ads, cancellations, slow_kitchen, smaller_bills, rating]
 
 
 def label(o: BrandOutlet, data: "Data") -> str:

@@ -10,7 +10,6 @@ The message is written by code from the findings, so every number in it is one t
 
 import logging
 import secrets
-from collections import defaultdict
 from pathlib import Path
 from datetime import date, time, timedelta
 
@@ -30,7 +29,9 @@ from .models import Advice, Consultation, ConsultSetting
 
 log = logging.getLogger(__name__)
 SEND_FROM, WAIT_UNTIL, SEND_UNTIL = time(8), time(11), time(20)
-TOP = 3
+TOP = 3  # lines in the owner's message, the plan's among them
+# What the owner is told, most urgent first: only what needs no interpreting. Every other finding stays on the staff page.
+OWNER_RULES = {"O1": 0, "O7": 0, "O2": 1, "P1": 2}
 LINK_DAYS = 7  # the owner's page and its voice notes are gone a week after sending
 
 
@@ -98,23 +99,16 @@ def earlier_advice(client, day: date) -> list[Advice]:
                 .select_related("outlet__brand").order_by("-checked_at"))
 
 
-def email_text(c: Consultation, top: list[dict], everything: list[dict], earlier: list[Advice]) -> str:
+def email_text(c: Consultation, top: list[dict], earlier: list[Advice]) -> str:
     out = [GREETING, c.header, "", f"Listen and see the details: {link(c)} (this link works for {LINK_DAYS} days)", ""]
     if c.missing:
         out += [f"Some figures were not in yet: {c.missing}.", ""]
-    out += ["MOST IMPORTANT TODAY"] + ([f"{i}. {f['line']}" for i, f in enumerate(top, 1)] or ["Nothing needs action today."]) + [""]
     if c.plan:
         out += [c.plan["title"].upper()] + [f"- {x}" for x in c.plan["lines"]] + [""]
-    rest = [f for f in everything if not f["top"]]
-    if rest:
-        out.append("EVERYTHING ELSE WE FOUND")
-        by_brand = defaultdict(list)
-        for f in rest:
-            by_brand[f["brand"]].append(f)
-        for brand, fs in sorted(by_brand.items()):
-            out.append(brand)
-            out += [f"- {f['line']}" + (" (told earlier)" if f["repeat"] else "") for f in fs]
-        out.append("")
+    if top:
+        out += ["ALSO TODAY" if c.plan else "MOST IMPORTANT TODAY"] + [f"{i}. {f['line']}" for i, f in enumerate(top, 1)] + [""]
+    elif not c.plan:
+        out += ["No outages, sold-out best sellers or missing menu photos to flag.", ""]
     if earlier:
         out.append("EARLIER ADVICE: DID IT WORK?")
         out += [f"- {a.outlet.brand.name}, {a.outlet.area or a.outlet.outlet_name}: {a.action[0].upper() + a.action[1:]} {a.result_text}" for a in earlier]
@@ -174,27 +168,34 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
     plan = plans.current(client, day, outlets)
     found = [f for f in found if not plans.held(plan, f)]
     told = _told_recently(client, day)
-    top, everything, more = [], [], defaultdict(int)
+    everything, owner = [], []
     for f in found:
-        repeat = _is_repeat(f, told, day)
-        d = _as_dict(f, data, repeat)
+        d = _as_dict(f, data, _is_repeat(f, told, day))
         everything.append(d)
-        if repeat:
-            continue
-        if any(t.rule == f.rule for t, _ in top):  # one line per kind of problem; the rest of that kind are on the page and in the email
-            more[f.rule] += 1
-        elif len(top) < TOP:
+        if f.rule in OWNER_RULES and not d["repeat"]:
+            owner.append((f, d))
+    # worst first within a kind: longest offline, fewest photos
+    owner.sort(key=lambda x: (OWNER_RULES[x[0].rule], -x[0].facts.get("minutes", 0), x[0].facts.get("photos", 0)))
+    section = plans.section(plan, day)
+    slots = TOP - bool(section)
+    top = []
+    for f, d in owner:
+        # one line per kind of problem
+        if len(top) < slots and not any(OWNER_RULES[t.rule] == OWNER_RULES[f.rule] for t, _ in top):
             top.append((f, d))
+    more = {}  # other outlets with the same kind of problem (an outlet with three dishes out counts once)
     for f, d in top:
-        d["top"], d["more"], d["line"] = True, more[f.rule], line(f, data, more[f.rule])
-    shorts = [short(f, data, more[f.rule]) for f, _ in top]
+        more[f.key] = len({g.outlet.id for g, _ in owner if OWNER_RULES[g.rule] == OWNER_RULES[f.rule]} - {f.outlet.id})
+        d["top"], d["more"], d["line"] = True, more[f.key], line(f, data, more[f.key])
+    shorts = [section["short"]] if section else []
+    shorts += [short(f, data, more[f.key]) for f, _ in top]
     c = existing or Consultation(client=client, day=day, token=secrets.token_urlsafe(24))
     c.header, c.header_hi = headlines(data)
     c.findings, c.missing = everything, missing
-    c.plan = plans.section(plan, day)
+    c.plan = section
     c.whatsapp_params = [c.header] + shorts if shorts else [c.header]
     c.text = templates.render(c.whatsapp_params)  # exactly what the owner sees on WhatsApp
-    c.email_text = email_text(c, [d for _, d in top], everything, earlier_advice(client, day))
+    c.email_text = email_text(c, [d for _, d in top], earlier_advice(client, day))
     c.save()
     c.advice.all().delete()
     for f, d in top:
@@ -323,6 +324,11 @@ def check(a: Advice) -> tuple[str, str]:
             return "unclear", "No orders in the days after."
         aov = billed / orders
         return ("worked" if aov >= fu["base"] * fu["target"] else "not_yet"), f"Average bill now {rules.rs(aov)}, usually {rules.rs(fu['base'])}."
+    if kind == "photos":
+        v = rules.latest_photos([o.id], p, end).get(o.id)
+        if v is None:
+            return "unclear", "No menu figure yet to tell."
+        return ("worked" if v >= fu["target"] else "not_yet"), f"Now {v:.0f} of every 100 items have a photo."
     if kind == "offline":
         bad = 0
         for d in (start + timedelta(days=i) for i in range(days)):

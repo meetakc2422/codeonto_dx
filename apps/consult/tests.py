@@ -55,6 +55,12 @@ class Base(TestCase):
         self.put(outlet, "discount_given", DAY, sales * 0.1, platform)
 
 
+    def outage(self, outlet, day=DAY, minutes=100, hour=13):
+        start = datetime(day.year, day.month, day.day, hour, 0, tzinfo=IST)
+        OfflineEpisode.objects.create(outlet=outlet, platform_id="zomato", is_active=False, log_date=day, first_detected_at=start,
+                                      last_detected_at=start + timedelta(minutes=minutes), restored_at=start + timedelta(minutes=minutes), downtime_minutes=minutes)
+
+
 class RuleTests(Base):
     def found(self):
         return rules.findings([self.o1, self.o2], DAY)[0]
@@ -143,36 +149,58 @@ class BuildTests(Base):
 
     def test_builds_message_and_advice_then_does_not_repeat(self):
         self.steady(self.o1)
-        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        self.today(self.o1)
+        self.outage(self.o1)
         c = service.build(self.client_row, DAY)
         self.assertEqual(c.status, "preview")
         c.status = "sent"
         c.save()
-        self.assertIn("Yesterday (Mon 16 Nov): sales ₹18,000. A usual Monday: ₹25,000.", c.text)
-        self.assertEqual(c.whatsapp_params, [c.header, "🔴 Fewer orders at Sector 104 (Zomato)"])
+        self.assertIn("Yesterday (Mon 16 Nov): sales ₹25,000. A usual Monday: ₹25,000.", c.text)
+        self.assertEqual(c.whatsapp_params, [c.header, "🔴 Store offline at Sector 104 (Zomato)"])
         self.assertEqual(service.template(c), "daily_account_report_1")
-        self.assertIn("1. Sector 104 (Zomato): 36 orders yesterday", c.email_text)
+        self.assertIn("1. Sector 104 (Zomato): Zomato was off for 1 hour 40 minutes", c.email_text)
         self.assertIn(f"/c/{c.token}", c.email_text)
-        self.assertEqual(c.header_hi, "कल (16 Nov) की बिक्री: ₹18,000। आम सोमवार को: ₹25,000।")
+        self.assertEqual(c.header_hi, "कल (16 Nov) की बिक्री: ₹25,000। आम सोमवार को: ₹25,000।")
         self.assertEqual(c.advice.count(), 1)
-        # the next day, the same drop is not told again unless it is worse
+        # the next day, the same outage is not told again unless it is worse
         nxt = DAY + timedelta(days=1)
-        for code, v in (("delivered_orders", 36), ("gross_revenue", 18000), ("avg_order_value", 500), ("impressions", 5000), ("menu_views", 600), ("menu_to_order_pct", 6.0)):
-            self.put(self.o1, code, nxt, v)
-            self.put(self.o1, code, nxt - timedelta(days=7), {"delivered_orders": 50, "gross_revenue": 25000, "menu_to_order_pct": 8.3}.get(code, v))
+        self.put(self.o1, "delivered_orders", nxt, 50)
+        self.put(self.o1, "gross_revenue", nxt, 25000)
+        self.outage(self.o1, nxt, hour=16)  # between lunch and dinner, so no plan takes it over
         c2 = service.build(self.client_row, nxt)
-        f1 = [f for f in c2.findings if f["rule"] == "F1"]
-        self.assertTrue(f1 and f1[0]["repeat"])
-        self.assertNotIn("Fewer orders", c2.text)
+        off = [f for f in c2.findings if f["rule"] == "O1"]
+        self.assertTrue(off and off[0]["repeat"])
+        self.assertNotIn("Store offline", c2.text)
 
     def test_one_line_per_kind_of_problem(self):
+        for o, minutes in ((self.o1, 60), (self.o2, 200)):
+            self.steady(o)
+            self.today(o)
+            self.outage(o, minutes=minutes)
+        c = service.build(self.client_row, DAY)
+        self.assertEqual(c.whatsapp_params[1:], ["🔴 Store offline at Sector 50 (Zomato) and 1 more outlet"])  # the longest outage is named
+
+    def test_outlets_are_counted_not_dishes(self):
         for o in (self.o1, self.o2):
             self.steady(o)
-            self.today(o, orders=30, sales=15000)
+            self.today(o)
+            for dish in ("Paneer Roll", "Egg Roll"):
+                for i in range(1, 8):
+                    ItemSalesDaily.objects.create(outlet=o, platform_id="zomato", item_name=dish, day=DAY - timedelta(days=i), quantity=5)
+                at = datetime(2026, 11, 16, 19, 0, tzinfo=IST)
+                StockOut.objects.create(outlet=o, platform_id="zomato", item_name=dish, is_active=False, log_date=DAY, first_detected_at=at,
+                                        last_detected_at=at, restored_at=at + timedelta(hours=2), downtime_minutes=120)
         c = service.build(self.client_row, DAY)
-        self.assertEqual(c.text.count("Fewer orders"), 1)
-        self.assertIn("and 1 more outlet", c.text)
-        self.assertEqual(c.email_text.count("orders yesterday"), 2)
+        self.assertTrue(c.whatsapp_params[1].endswith("and 1 more outlet"), c.whatsapp_params[1])
+
+    def test_owner_is_told_hard_facts_only(self):
+        self.steady(self.o1)
+        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        c = service.build(self.client_row, DAY)
+        self.assertIn("F1", [f["rule"] for f in c.findings])  # staff still see it
+        self.assertEqual(c.whatsapp_params, [c.header])
+        self.assertNotIn("36 orders", c.email_text)
+        self.assertNotIn("EVERYTHING ELSE", c.email_text)
 
     def test_sent_consultation_is_not_rebuilt(self):
         self.steady(self.o1)
@@ -185,7 +213,8 @@ class BuildTests(Base):
     @patch.object(service, "_whatsapp", return_value=None)
     def test_send_uses_template_and_email(self, wa):
         self.steady(self.o1)
-        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        self.today(self.o1)
+        self.outage(self.o1)
         c = service.build(self.client_row, DAY)
         self.assertIsNone(service.send(c))
         wa.assert_called_once()
@@ -238,10 +267,10 @@ class FollowupTests(Base):
     def test_orders_recovered(self):
         self.steady(self.o1)
         self.today(self.o1, orders=36, sales=18000, conv=6.0)
-        c = service.build(self.client_row, DAY)
-        c.status = "sent"
-        c.save()
-        a = c.advice.get()
+        c = Consultation.objects.create(client=self.client_row, day=DAY, token="t" * 24, status="sent")
+        f = [x for x in rules.findings([self.o1], DAY)[0] if x.rule == "F1"][0]
+        a = Advice.objects.create(consultation=c, outlet=self.o1, platform="zomato", rule="F1", key=f.key, given_on=DAY, problem=f.problem,
+                                  action=f.action, followup=f.followup, due=DAY + timedelta(days=7))
         self.put(self.o1, "delivered_orders", DAY + timedelta(days=7), 48)
         self.assertEqual(service.followups(a.due + timedelta(days=1)), 1)
         a.refresh_from_db()
@@ -340,6 +369,22 @@ class PlanTests(Base):
         plan = ConsultPlan.objects.get()
         self.assertEqual((plan.kind, [x["id"] for x in plan.outlets]), ("open", [self.o2.id]))
 
+    def test_plan_leads_the_message_without_repeating_itself(self):
+        self.history()
+        for i in (0, 2):
+            self.offline(self.o2, DAY - timedelta(days=i))
+        self.offline(self.o1, DAY)
+        c = self.build()
+        self.assertEqual(c.whatsapp_params[1:], ["🔴 Offline at mealtimes at Sector 50 (Zomato)", "🔴 Store offline at Sector 104 (Zomato)"])
+        self.assertLess(c.email_text.index("SUGGESTED PLAN"), c.email_text.index("ALSO TODAY"))
+        self.assertEqual([f["outlet_id"] for f in c.findings if f["rule"] == "O1"], [self.o1.id])
+
+    def test_missing_photos_are_a_finding(self):
+        self.put(self.o1, "menu_images_pct", DAY, 60)
+        self.put(self.o2, "menu_images_pct", DAY, 100)
+        found = [f for f in rules.findings([self.o1, self.o2], DAY)[0] if f.rule == "P1"]
+        self.assertEqual([(f.outlet, f.problem) for f in found], [(self.o1, "Only 60 of every 100 menu items have a photo.")])
+
     def test_offline_outside_mealtimes_is_not_a_plan(self):
         self.history(o1_sales=5000)
         for i in (0, 2):
@@ -419,7 +464,8 @@ class ApiTests(Base):
         r = self.api.put("/api/staff/consultations/settings", {"client": self.client_row.id, "is_active": True, "whatsapp": "9888888888"}, format="json")
         self.assertEqual(r.status_code, 200)
         self.steady(self.o1)
-        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        self.today(self.o1)
+        self.outage(self.o1)
         r = self.api.post("/api/staff/consultations/build", {"day": DAY.isoformat()}, format="json")
         self.assertIn("C: ", r.data["said"][0])
         c = self.api.get("/api/staff/consultations", {"day": DAY.isoformat()}).data["consultations"][0]
@@ -437,7 +483,8 @@ class OwnerPageTests(Base):
         from django.test import Client as Browser
         self.web = Browser()
         self.steady(self.o1)
-        self.today(self.o1, orders=36, sales=18000, conv=6.0)
+        self.today(self.o1)
+        self.outage(self.o1)
         self.c = service.build(self.client_row, DAY)
 
     def sent(self, days_ago=0):
@@ -458,7 +505,7 @@ class OwnerPageTests(Base):
         r = self.web.get(f"/c/{self.c.token}")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Greetings from Codeonto.")
-        self.assertContains(r, "36 orders yesterday, usually 50.")
+        self.assertContains(r, "Zomato was off for 1 hour 40 minutes")
         self.assertContains(r, "हिंदी में सुनें")
         self.assertEqual(r["X-Robots-Tag"], "noindex, nofollow")
         self.assertEqual(self.web.get("/c/not-a-real-token").status_code, 404)
@@ -467,7 +514,7 @@ class OwnerPageTests(Base):
         self.sent(days_ago=8)
         r = self.web.get(f"/c/{self.c.token}")
         self.assertEqual(r.status_code, 410)
-        self.assertNotContains(r, "36 orders", status_code=410)
+        self.assertNotContains(r, "was off for", status_code=410)
         self.assertEqual(self.web.get(f"/c/{self.c.token}/audio/en").status_code, 410)
 
     def test_voice_note_made_once_then_reused(self):
@@ -481,8 +528,8 @@ class OwnerPageTests(Base):
             self.web.get(f"/c/{self.c.token}/audio/hi")
             speak.assert_called_once()
             said = speak.call_args[0][0]
-            self.assertIn("कल 36 ऑर्डर आए, आम तौर पर 50।", said)
-            self.assertIn("18,000 रुपये", said)
+            self.assertIn("1 घंटा 40 मिनट", said)
+            self.assertIn("25,000 रुपये", said)
             self.assertNotIn("₹", said)
 
     def test_voice_failure_leaves_the_page_working(self):
