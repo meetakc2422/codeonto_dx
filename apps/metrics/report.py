@@ -651,7 +651,10 @@ def brand_report_share(request, brand_id):
         pdf, start, end = _pdf_bytes(request, brand_id)
     except ValueError:
         return Response({"detail": "Dates must look like 2026-11-20"}, status=400)
-    return Response(keep_shared_pdf(pdf, request.query_params.get("name") or f"report_{start}_to_{end}.pdf"))
+    shared = keep_shared_pdf(pdf, request.query_params.get("name") or f"report_{start}_to_{end}.pdf")
+    from apps.alerts import opens
+    opens.note_link(shared["path"], brand_id, "shared_report", created_by=request.user.get_username())
+    return Response(shared)
 
 
 def keep_shared_pdf(pdf: bytes, name: str) -> dict:
@@ -698,6 +701,8 @@ def shared_report(request, token, name=None):
     kept = f.with_suffix(".name")
     safe = _pdf_name(kept.read_text(encoding="utf-8") if kept.is_file() else name)
     ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", safe)
+    from apps.alerts import opens
+    opens.note_open(request, token)
     resp = FileResponse(open(f, "rb"), content_type="application/pdf")
     resp["Content-Disposition"] = f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(safe)}"
     resp["Cache-Control"] = "private, max-age=0"

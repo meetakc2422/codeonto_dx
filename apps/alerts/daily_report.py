@@ -17,6 +17,7 @@ from apps.metrics.models import MetricDaily
 from apps.metrics.report import _pdf_bytes, keep_shared_pdf
 from apps.outlets.models import Brand
 
+from . import opens
 from .models import AlertDelivery
 from .notify import IST, MAX_TRIES, _cfg, _whatsapp
 
@@ -50,7 +51,9 @@ def send_report(brand, day: date, phone: str) -> tuple[str | None, str]:
     request = SimpleNamespace(user=_SYSTEM, query_params={"start": day.isoformat(), "end": day.isoformat()})
     pdf = _pdf_bytes(request, brand.id)[0]
     when = f"{day.day} {day:%b %Y}"
-    link = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + keep_shared_pdf(pdf, f"{brand.name} - Sales report - {when}.pdf")["path"]
+    path = keep_shared_pdf(pdf, f"{brand.name} - Sales report - {when}.pdf")["path"]
+    opens.note_link(path, brand.id, opens.ReportLink.DAILY, sent_to=phone)
+    link = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + path
     return _whatsapp(phone, _cfg("WHATSAPP_TEMPLATE_DAILY_REPORT", "daily_sales_report"), [brand.name, when, link]), link
 
 

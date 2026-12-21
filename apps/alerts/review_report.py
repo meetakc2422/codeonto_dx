@@ -19,6 +19,7 @@ from apps.outlets.models import Brand
 from apps.reviews.models import Review
 from apps.reviews.topics import TOPIC_LABELS, topics_of
 
+from . import opens
 from .models import AlertDelivery
 from .notify import IST, MAX_TRIES, _cfg
 
@@ -101,7 +102,8 @@ def render(d: dict) -> tuple[str, str, str]:
     else:
         text.append("No 1-2 star reviews yesterday.")
     site = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/")
-    text += ["", f"All reviews: {site}/#/reviews"]
+    reviews_link = d.get("link") or f"{site}/#/reviews"  # the tracked address when sending
+    text += ["", f"All reviews: {reviews_link}"]
 
     e = escape
     card = 'style="background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 18px;margin:0 0 14px"'
@@ -147,7 +149,7 @@ def render(d: dict) -> tuple[str, str, str]:
     if not d["action"]:
         h.append('<div style="font-size:13px;color:#16a34a">No 1-2 star reviews yesterday.</div>')
     h.append('</div>')
-    h.append(f'<div style="text-align:center;margin:6px 0 0"><a href="{site}/#/reviews" style="display:inline-block;background:#d9480f;color:#ffffff;'
+    h.append(f'<div style="text-align:center;margin:6px 0 0"><a href="{reviews_link}" style="display:inline-block;background:#2563eb;color:#ffffff;'
              f'text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px">Open all reviews</a></div></div></div>')
     return subject, "\n".join(text), "".join(h)
 
@@ -157,6 +159,7 @@ def send(brand, day: date, to: list[str]) -> tuple[str | None, str]:
     d = build(brand, day)
     if d is None:
         return None, "no reviews"
+    d["link"] = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + opens.new_go_link(brand.id, ", ".join(to))
     subject, text, html = render(d)
     msg = EmailMultiAlternatives(subject, text, None, to)
     msg.attach_alternative(html, "text/html")

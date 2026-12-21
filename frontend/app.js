@@ -10,6 +10,7 @@ const ICONS = {
   ai_replies: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
   activity: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   discounts: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
+  report_opens: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   reply_service: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h7M8.5 14.5h4"/>',
   listings: '<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>',
   reports: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
@@ -283,7 +284,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("discounts", "Discounts")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("discounts", "Discounts")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -447,6 +448,13 @@ async function render() {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
     try { await renderSessions(page); }
+    catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
+    return;
+  }
+  if (route === "report_opens") {
+    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
+    $("#filters").style.display = "none";
+    try { await renderReportOpens(page); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
@@ -3541,6 +3549,22 @@ async function renderDiscounts(page) {
     const text = code.trim() ? "" : (prompt("The offer's text as the app shows it, e.g. Items starting at ₹99:") || "");
     try { await apiJSON("/staff/discounts", "POST", { outlet_id: Number(outlet_id), platform, code, text }); again(); } catch (err) { fail(err); }
   }));
+}
+
+// ---------- staff: which clients open the reports we send ----------
+async function renderReportOpens(page) {
+  const d = await api("/staff/report-opens");
+  const visit = (v) => `<div class="muted">${esc(timeAgo(v.at))} · ${esc(v.ip || "IP removed")} · ${esc(v.device || "unknown device")}${v.automatic ? " · automatic" : v.staff ? " · our staff" : ""}</div>`;
+  page.innerHTML = `<div class="page-head"><h2>Report opens</h2><p class="muted">Report links sent or shared in the last ${d.days} days. Link previews, mail scanners and our own staff are not counted. IP addresses are removed after 90 days.</p></div>
+    <div class="card"><div class="card-head"><h3>By brand</h3></div>
+      ${d.brands.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Brand</th><th>Client</th><th class="num">Sent</th><th class="num">Opened</th><th>Last opened</th></tr></thead><tbody>
+      ${d.brands.map((b) => `<tr><td><b>${esc(b.brand)}</b></td><td>${esc(b.client)}</td><td class="num">${b.sent}</td><td class="num">${b.opened}</td><td>${b.last_opened ? timeAgo(b.last_opened) : '<span class="muted">never</span>'}</td></tr>`).join("")}
+      </tbody></table></div>` : '<p class="muted" style="margin:12px 0">No report links yet.</p>'}</div>
+    <div class="card" style="margin-top:14px"><div class="card-head"><h3>Links</h3></div>
+      ${d.links.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Sent</th><th>Brand</th><th>Report</th><th>Sent to</th><th class="num">Opens</th><th>Visits</th></tr></thead><tbody>
+      ${d.links.map((l) => `<tr><td class="nowrap">${timeAgo(l.sent_at)}</td><td>${esc(l.brand)}</td><td>${esc(l.kind)}</td><td>${esc(l.sent_to) || '<span class="muted">shared by hand</span>'}</td>
+        <td class="num">${l.opens}</td><td>${l.visits.length ? `<details><summary>${l.visits.length} visit(s)</summary>${l.visits.map(visit).join("")}</details>` : '<span class="muted">none</span>'}</td></tr>`).join("")}
+      </tbody></table></div>` : '<p class="muted" style="margin:12px 0">Nothing yet.</p>'}</div>`;
 }
 
 let sessionsPoll = null;

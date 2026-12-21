@@ -16,7 +16,7 @@ def serve(request, path, document_root=None):
 from apps.metrics import api as metrics
 from apps.metrics import dining_api, freshness, ratings_xlsx, report, snapshot
 from apps.outlets import api as outlets
-from apps.alerts import push_api, recipients_api
+from apps.alerts import opens as report_opens, push_api, recipients_api
 from apps.integrations import backfill_api, sessions_api
 from apps.outlets import auth_api, mobile_api, ownership_api, ownership_payouts, staff_api, team_api
 from apps.reviews import api as reviews
@@ -73,6 +73,7 @@ api = [
     path("staff/consultations/build", consult.build),
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
+    path("staff/report-opens", report_opens.report_opens),
     path("staff/discounts", offers_api.discounts),
     path("staff/discounts/expected/<int:offer_id>", offers_api.expected_offer),
     path("staff/sessions", sessions_api.platform_sessions),
@@ -216,6 +217,7 @@ urlpatterns = [
     path("codeonto/googleservices/oauth/callback/", google_oauth.callback),  # same handler under the api.codeonto.com address
     *[path(f"api/{p.pattern}", p.callback) for p in api],
     path("r/<str:token>/<str:name>", report.shared_report),  # an older shared report link (the code, then a name)
+    path("go/<str:token>", report_opens.go),  # the tracked button in the review email
     path("r/<str:token>", report.shared_report),  # a shared report link: no login, long random address, expires
     path("c/<str:token>", consult_page.page),  # an owner's daily consultation: no login, long random address, 7 days
     path("c/<str:token>/audio/<str:lang>", consult_page.audio),

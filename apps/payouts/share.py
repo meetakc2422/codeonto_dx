@@ -154,4 +154,7 @@ def payout_share(request, brand_id):
     else:
         title = f"{brand.name} - Payouts - {period}"
         pdf = build_pdf(title, subtitle, cycles)
-    return Response({**keep_shared_pdf(pdf, f"{title}.pdf"), "title": title, "name": f"{title}.pdf", "payouts": len(cycles)})
+    shared = keep_shared_pdf(pdf, f"{title}.pdf")
+    from apps.alerts import opens
+    opens.note_link(shared["path"], brand.id, "shared_payouts", created_by=request.user.get_username())
+    return Response({**shared, "title": title, "name": f"{title}.pdf", "payouts": len(cycles)})

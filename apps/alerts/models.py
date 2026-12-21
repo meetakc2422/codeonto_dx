@@ -71,3 +71,40 @@ class PushDevice(models.Model):
 
     def __str__(self):
         return f"{self.user} · {self.platform}"
+
+
+class ReportLink(models.Model):
+    """A link to a report that was sent or shared, so staff can see whether it was opened. path is what follows the site's
+    address (/r/<code> for a PDF, /go/<code> for the button in the review email)."""
+
+    DAILY, REVIEWS, SHARED, PAYOUTS = "daily_report", "review_email", "shared_report", "shared_payouts"
+    KIND_CHOICES = [(DAILY, "Daily sales report"), (REVIEWS, "Daily review email"), (SHARED, "Shared sales report"), (PAYOUTS, "Shared payouts")]
+
+    token = models.CharField(max_length=64, unique=True)
+    brand = models.ForeignKey("outlets.Brand", on_delete=models.CASCADE, related_name="+")
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    sent_to = models.CharField(max_length=255, blank=True, help_text="Phone or email it went to; blank when someone shared it by hand")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "report_links"
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["brand", "-created_at"])]
+
+
+class ReportOpen(models.Model):
+    """One time a report link was opened. The IP is cleared after 90 days. automatic marks link previews and mail scanners,
+    staff marks our own people: neither counts as the client opening it."""
+
+    link = models.ForeignKey(ReportLink, on_delete=models.CASCADE, related_name="opens")
+    opened_at = models.DateTimeField(auto_now_add=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=300, blank=True)
+    automatic = models.BooleanField(default=False)
+    staff = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "report_opens"
+        ordering = ["-opened_at"]
+        indexes = [models.Index(fields=["opened_at"])]
