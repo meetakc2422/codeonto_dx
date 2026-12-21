@@ -11,7 +11,7 @@ from apps.outlets.access import get_brand, in_scope, is_staff, membership, outle
 
 from .models import Review, ReviewContact, ReviewContactView, ReviewReply
 from .reply_access import modes_for
-from .topics import TOPIC_LABELS, topic_filter, topics_of
+from .topics import TOPIC_LABELS, topic_filter, topic_sentiments
 
 RATING_BANDS = {"neg": (1, 2), "mid": (3, 3), "pos": (4, 5)}
 
@@ -41,7 +41,8 @@ def _review_json(r: Review, allowed: bool = False, modes=None, complaints=None) 
             "body": r.body, "author_name": r.author_name, "reviewed_at": r.reviewed_at, "sentiment": r.sentiment,
             "reply_status": r.reply_status, "platform": r.platform_id, "outlet_id": r.outlet_id,
             "outlet_name": r.outlet.display_name, "latest_reply": latest, "queued": any(x.status == "approved" for x in r.replies.all()),
-            "send_mode": ((modes or {}).get(str(r.outlet.zomato_id)) or "manual") if r.platform_id == "zomato" and r.reply_status != "replied" else None}
+            "send_mode": ((modes or {}).get(str(r.outlet.zomato_id)) or "manual") if r.platform_id == "zomato" and r.reply_status != "replied"
+            else "manual" if r.platform_id == "google" and r.reply_status != "replied" else None}
 
 
 @api_view(["GET"])
@@ -80,16 +81,15 @@ def brand_reviews(request, brand_id):
 def _by_topic(qs) -> dict:
     """How many reviews touch each topic (and how many of those are 1-2 star), plus reviews with no text at all."""
     count, neg, no_text, other, other_neg = {}, {}, 0, 0, 0
-    for body, rating in qs.values_list("body", "rating").iterator():
+    for body, rating, tags in qs.values_list("body", "rating", "topic_tags").iterator():
         if not (body or "").strip():
             no_text += 1
             continue
-        low = rating is not None and rating <= 2
-        found = topics_of(body)
+        found = topic_sentiments(body, rating, tags)
         if not found:
             other += 1
-            other_neg += low
-        for t in found:
+            other_neg += rating is not None and rating <= 2
+        for t, low in found.items():
             count[t] = count.get(t, 0) + 1
             neg[t] = neg.get(t, 0) + low
     rows = [{"slug": t, "label": TOPIC_LABELS[t], "count": count.get(t, 0), "negative": neg.get(t, 0)} for t in TOPIC_LABELS]
@@ -102,9 +102,9 @@ def _links(qs) -> list[dict]:
     n counts topic mentions (a review about taste and price is in two rows); r counts each review once (only its first row), so
     rating bands, outlets and platforms add up to the reviews selected."""
     links = {}
-    for body, rating, outlet, platform in qs.values_list("body", "rating", "outlet_id", "platform_id").iterator():
+    for body, rating, outlet, platform, tags in qs.values_list("body", "rating", "outlet_id", "platform_id", "topic_tags").iterator():
         band = "" if rating is None else "neg" if rating < 3 else "mid" if rating < 4 else "pos"
-        found = topics_of(body) if (body or "").strip() else []
+        found = list(topic_sentiments(body, rating, tags)) if (body or "").strip() else []
         for i, topic in enumerate(found or (["other"] if (body or "").strip() else [""])):
             c = links.setdefault((band, topic, outlet, platform), [0, 0])
             c[0] += 1
@@ -155,9 +155,9 @@ def create_reply(request, review_id):
     if not body:
         return Response({"detail": "Reply text is required"}, status=400)
     send = bool(request.data.get("send"))
-    if send:  # queue it for the collector to post to Zomato (anyone who can edit the outlet may; the admin table only controls automatic AI replies)
-        if review.platform_id != "zomato":
-            return Response({"detail": "Only Zomato replies can be sent from here"}, status=400)
+    if send:  # queue it for the collector to post (anyone who can edit the outlet may; the admin table only controls automatic AI replies)
+        if review.platform_id not in ("zomato", "google"):
+            return Response({"detail": "Only Zomato and Google replies can be sent from here"}, status=400)
         if review.reply_status == "replied" or review.replies.filter(status__in=["approved", "published"]).exists():
             return Response({"detail": "This review already has a reply"}, status=409)
     reply = ReviewReply.objects.create(review=review, body=body, source=request.data.get("source", "manual"),
@@ -166,7 +166,9 @@ def create_reply(request, review_id):
         review.reply_status = "drafted"
         review.save(update_fields=["reply_status", "updated_at"])
     result = {}
-    if send:  # post it right now; if that is not possible it stays queued for the collector
+    if send and review.platform_id == "google":  # the collector posts Google replies (a few minutes), never this server
+        result = {"sent": False, "queued": True, "error": ""}
+    elif send:  # post it right now; if that is not possible it stays queued for the collector
         from .zomato_send import post_now
 
         result = post_now(review, reply)

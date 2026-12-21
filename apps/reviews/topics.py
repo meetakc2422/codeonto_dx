@@ -1,4 +1,4 @@
-"""What a review is about, from its words. A review can be in several topics; one with none is "other".
+"""What a review is about: from its words, plus the local model's tags where a review has them (see topic_sentiments). A review can be in several topics; one with none is "other".
 Patterns are lower-case regular expressions that work both in Python and in a database regex match (no \\b or \\w), and
 each only matches at the start of a word. Add a word here and the buckets, counts and filter all follow.
 
@@ -6,6 +6,7 @@ A problem word that is denied does not count: "wasn't cold", "no complaints", "n
 DENIABLE can be denied: for the rest a denial is still the topic ("not tasty", "not worth it", "not helpful", "no quality"). The database
 regex cannot see that, so the list filter (topic_filter) narrows with the regex first and then checks each review here,
 which keeps the list and the counts in agreement."""
+import hashlib
 import re
 
 from django.db.models import Q
@@ -89,6 +90,20 @@ def topics_of(text: str) -> list[str]:
     return [slug for slug in _COMPILED if _touches(text, slug)]
 
 
+def topic_sentiments(body: str, rating, tags) -> dict[str, bool]:
+    """{topic: is it a complaint} for one review; {} = the "other" bucket.
+
+    The keyword rules' topics count as complaints on a 1-2 star review. `tags` (Review.topic_tags), when the local model made
+    it from the text as it is now, adds its topics and decides praise or complaint for every topic it names: together they
+    find far more than either alone."""
+    body = body or ""
+    low = rating is not None and rating <= 2
+    found = {slug: low for slug in topics_of(body)}
+    if tags and isinstance(tags.get("t"), dict) and tags.get("h") == hashlib.md5(body.encode()).hexdigest():
+        found.update({slug: v == "negative" for slug, v in tags["t"].items() if slug in TOPIC_LABELS})
+    return found
+
+
 def topic_q(slug: str) -> Q:
     """A database filter that keeps every review of the topic and maybe a few more (it cannot see denials); see topic_filter."""
     if slug == "other":
@@ -99,10 +114,15 @@ def topic_q(slug: str) -> Q:
 
 
 def topic_filter(qs, slug: str):
-    """The reviews in qs about this topic ("other" = text but no topic), exactly as topics_of sorts them."""
+    """The reviews in qs about this topic ("other" = text but no topic), exactly as topic_sentiments sorts them."""
     if slug not in _PATTERNS and slug != "other":
         return qs.none()
     # prefetch_related(None): the review list pre-loads replies, which .iterator() refuses (and only pk and text are read here)
-    ids = [pk for pk, body in qs.filter(topic_q(slug)).prefetch_related(None).values_list("pk", "body").iterator(chunk_size=2000)
-           if ((not topics_of(body)) if slug == "other" else (slug in topics_of(body)))]
+    narrowed = topic_q(slug) if slug == "other" else topic_q(slug) | Q(topic_tags__t__has_key=slug)
+    rows = qs.filter(narrowed).prefetch_related(None).values_list("pk", "body", "rating", "topic_tags").iterator(chunk_size=2000)
+    ids = []
+    for pk, body, rating, tags in rows:
+        found = topic_sentiments(body, rating, tags)
+        if (not found) if slug == "other" else (slug in found):
+            ids.append(pk)
     return qs.filter(pk__in=ids)

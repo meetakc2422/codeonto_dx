@@ -43,8 +43,8 @@ from core.common import ConfigError, log, session_path, setup_logging  # noqa: E
 TASKS = {
     "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "menu_score": "zomato.menu_score", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu", "dining_cycles": "zomato.dining_cycles", "offers": "zomato.offers"},
     "swiggy": {"session": "swiggy.session", "outlets": "swiggy.outlets", "reviews": "swiggy.reviews", "stockouts": "swiggy.stockouts", "orders": "swiggy.orders", "business": "swiggy.business", "business_yesterday": "swiggy.business_yesterday", "payouts": "swiggy.payouts", "complaints": "swiggy.complaints", "ratings": "swiggy.ratings", "replies": "swiggy.replies", "offers": "swiggy.offers"},
-    "alerts": {"send": "core.notify", "health": "core.health", "odd": "core.odd_data"},
-    "google": {"session": "google_business.session", "outlets": "google_business.outlets", "reviews": "google_business.reviews", "performance": "google_business.performance", "profile": "google_business.profile"},
+    "alerts": {"send": "core.notify", "health": "core.health", "odd": "core.odd_data", "tags": "core.review_tags"},
+    "google": {"session": "google_business.session", "outlets": "google_business.outlets", "reviews": "google_business.reviews", "replies": "google_business.replies", "performance": "google_business.performance", "profile": "google_business.profile"},
 }
 
 

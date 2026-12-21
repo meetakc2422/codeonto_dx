@@ -1340,7 +1340,7 @@ async function renderOverview(page) {
     .forEach((f) => alerts.push({ sev: f.age_hours > f.limit_hours * 3 ? "critical" : "warning", cat: "Data", title: `${f.label} (${f.platform}) not updated for ${ageWords(f.age_hours)}`, sub: "numbers on this page may be out of date", href: "#/overview", rank: 0.5 }));
   offline.forEach((o) => alerts.push({ sev: "critical", cat: "Offline hours", title: `${o.name} is offline`, sub: `since ${timeAgo(o.offline_since).replace(" ago", "")}`, href: "#/store_uptime", rank: 0 }));
   const foodSafety = (summary.by_topic?.topics || []).find((t) => t.slug === "food_safety");
-  if (foodSafety?.negative) alerts.push({ sev: "critical", cat: "Reviews", title: `${plural(foodSafety.negative, "negative review")} about food safety`, sub: "stomach issues, hair, insects, spoiled food", href: "#/reviews", set: { topic: "food_safety", rating: "neg", status: "" }, rank: 1 });
+  if (foodSafety?.negative) alerts.push({ sev: "critical", cat: "Reviews", title: `${plural(foodSafety.negative, "negative review")} about food safety`, sub: "stomach issues, hair, insects, spoiled food", href: "#/reviews", set: { topic: "food_safety", rating: "", status: "" }, rank: 1 });
   if (summary.pending) alerts.push({ sev: summary.negative ? "critical" : "warning", cat: "Reviews", title: `${plural(summary.pending, "review")} waiting for a reply`, sub: `${inr.format(summary.negative)} negative in this period`, href: "#/reviews", set: { status: "pending", rating: "", topic: "" }, rank: 2 });
   (pay?.issues || []).slice(0, 3).forEach((i) => alerts.push({ sev: PAY_MONEY.has(i.code) ? "critical" : "warning", cat: "Payouts", title: `${plural(i.count, "payout")}: ${PAY_SHORT[i.code] || i.label}`, sub: pay.discrepancy_total && i.code === "payout_mismatch" ? `${rupees(pay.discrepancy_total)} unexplained` : "open reconciliation", href: "#/reconciliation", rank: 3 }));
   [...(stock?.by_outlet || [])].filter((o) => o.active >= 10).sort((a, b) => b.active - a.active).slice(0, 3)
@@ -1726,7 +1726,7 @@ async function renderReviews(page) {
   const platformDonut = donutCard("platform", "By platform", "where the reviews came from", s.by_platform.map((r, i) => ({ key: r.platform, label: r.platform === "zomato" ? "Zomato" : r.platform === "swiggy" ? "Swiggy" : r.platform, color: DONUT_PLATFORM[r.platform] || DONUT_COLORS[i % DONUT_COLORS.length], count: r.count, attr: `data-platform="${r.platform}"`, sub: r.avg_rating != null ? `avg ${r.avg_rating.toFixed(2)} ★` : "" })), "reviews");
   const topicDonut = donutCard("topic", "What customers talk about", `${reviewFilters.topic ? "click again to clear" : "click a slice to filter"}${s.by_topic?.no_text ? ` · ${inr.format(s.by_topic.no_text)} rated with no text` : ""}`,
     [...topicList.map((t, i) => ({ key: t.slug, label: t.slug === "other" ? "No specific topic" : t.label, color: t.slug === "food_safety" ? TONE.bad : DONUT_COLORS[i % DONUT_COLORS.length], count: t.count, on: reviewFilters.topic === t.slug,
-        attr: `data-topic="${t.slug}"`, sub: t.negative ? `${inr.format(t.negative)} negative` : "", tip: `${t.count} review${t.count === 1 ? "" : "s"} mention this, ${t.negative} of them 1–2★` })),
+        attr: `data-topic="${t.slug}"`, sub: t.negative ? `${inr.format(t.negative)} negative` : "", tip: `${t.count} review${t.count === 1 ? "" : "s"} mention this, ${t.negative} of them as a complaint` })),
      ...(!reviewUi.topicsAll && allTopics.length > topicList.length ? [{ key: "more", label: `${allTopics.length - topicList.length} more topics`, color: "#94a3b8", attr: 'data-more="topicsAll"',
         count: allTopics.filter((t) => !topicList.includes(t)).reduce((n, t) => n + t.count, 0) }] : [])], "mentions", "",
     reviewUi.topicsAll && allTopics.length > REVIEW_TOP_TOPICS ? '<button type="button" class="dn-item dn-more" data-more="topicsAll">Show fewer</button>' : "");
@@ -1876,16 +1876,17 @@ document.addEventListener("click", (e) => {
 
 function reviewDetail(r) {
   const canReply = r.reply_status !== "replied" && state.me?.can_edit !== false;
+  const site = r.platform === "google" ? "Google" : "Zomato";
   return `<tr class="cp-detail" data-detail="${r.id}"><td colspan="7">
     <div class="review-body ${r.body ? "" : "empty"}">${r.body ? esc(r.body) : "Rating only, no text"}</div>
     ${r.latest_reply ? `<div class="latest-reply" style="margin-top:8px">${esc(r.latest_reply)}</div>` : ""}
-    ${r.contact ? contactBox(r) : ""}
     ${orderComplaintsHtml(r)}
-    ${r.queued ? '<div class="sess-note ok" style="margin-top:8px">✓ Queued: it goes to Zomato within a few hours, when the collector next runs.</div>' : ""}
+    ${r.contact ? contactBox(r) : ""}
+    ${r.queued ? `<div class="sess-note ok" style="margin-top:8px">✓ Queued: it goes to ${site} ${r.platform === "google" ? "within about 10 minutes" : "within a few hours"}, when the collector next runs.</div>` : ""}
     ${canReply && !r.queued && r.send_mode === "ai" ? '<div class="sess-note ok" style="margin-top:8px">Automatic replies are on for this outlet: if nobody sends one from here, a reply is written and posted within a few hours. Send the one below instead if you prefer.</div>' : ""}
     ${canReply && !r.queued ? '<div class="muted" style="margin:8px 0 2px;font-size:12px">Suggested reply: edit it before you send.</div>' : ""}
     ${canReply && !r.queued ? `<div class="reply-box" style="margin-top:8px"><textarea rows="4" placeholder="Write a reply…" data-suggested="1">${esc(suggestReply(r))}</textarea>
-      <button class="btn light" data-reply>Save draft</button>${r.send_mode ? '<button class="btn blue" data-send title="Queue this reply to be posted on Zomato">Send to Zomato</button>' : ""}</div>` : ""}</td></tr>`;
+      <button class="btn light" data-reply>Save draft</button>${r.send_mode ? `<button class="btn blue" data-send title="Queue this reply to be posted on ${site}">Send to ${site}</button>` : ""}</div>` : ""}</td></tr>`;
 }
 
 // a reviewer's shared number (Zomato opt-in): masked until View, which the server logs; never kept after Hide
@@ -1932,19 +1933,20 @@ function bindReviewTable(list) {
       const detail = sendBtn.closest(".cp-detail");
       const body = detail.querySelector("textarea").value.trim();
       if (!body) return toast("Write a reply first");
-      if (!confirm("Send this reply to Zomato now? Once it is posted it can't be edited here.")) return;
+      const site = reviewRows.get(detail.dataset.detail)?.platform === "google" ? "Google" : "Zomato";
+      if (!confirm(`Send this reply to ${site}${site === "Zomato" ? " now" : ""}? Once it is posted it can't be edited here.`)) return;
       sendBtn.disabled = true;
       const label = sendBtn.textContent;
       sendBtn.textContent = "Sending…";
       try {
         const res = await apiJSON(`/reviews/${detail.dataset.detail}/replies`, "POST", { body, send: true, source: body === suggestReply(reviewRows.get(detail.dataset.detail)) ? "template" : "manual" });
-        if (!res.sent && !res.queued) throw userError(res.error || "Zomato did not accept the reply");
+        if (!res.sent && !res.queued) throw userError(res.error || `${site} did not accept the reply`);
         const r = { ...reviewRows.get(detail.dataset.detail), latest_reply: body, queued: !!res.queued };
         if (res.sent) r.reply_status = "replied"; else if (r.reply_status === "pending") r.reply_status = "drafted";
         reviewRows.set(String(r.id), r);
         list.querySelector(`.cp-row[data-id="${r.id}"]`).outerHTML = reviewTableRow(r);
         detail.outerHTML = reviewDetail(r);
-        toast(res.sent ? "Posted to Zomato" : "Queued: it will be posted to Zomato shortly");
+        toast(res.sent ? `Posted to ${site}` : `Queued: it will be posted to ${site} shortly`);
       } catch (err) { toast(userMessage(err)); sendBtn.disabled = false; sendBtn.textContent = label; }
       return;
     }
@@ -5007,7 +5009,7 @@ async function renderGoogleCard(page, clientId) {
   card.style.marginBottom = "16px";
   card.innerHTML = `
     <div class="card-head"><h3><img class="pill-icon" src="assets/google.png" alt=""> Google Business Profile</h3></div>
-    <p class="muted" style="margin:0 0 12px">Connect the Google account that manages your listings. We then pull reviews, profile views, calls and listing health into this dashboard. We never post or change anything.</p>
+    <p class="muted" style="margin:0 0 12px">Connect the Google account that manages your listings. We then pull reviews, profile views, calls and listing health into this dashboard. We only post a reply to a review when you click Send to Google, and we never change anything else.</p>
     ${info.connections.length ? info.connections.map((c) => `<div class="g-conn">
         <span class="g-email"><b>${esc(c.email)}</b><small class="muted">connected ${timeAgo(c.connected_at)}</small></span>
         <span class="status ${c.status === "connected" ? "replied" : "pending"}">${c.status === "connected" ? "connected" : "needs reconnecting"}</span>

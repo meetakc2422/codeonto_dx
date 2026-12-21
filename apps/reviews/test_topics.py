@@ -120,3 +120,31 @@ class TopicFilterTests(TestCase):
         self.assertFalse(is_dine_in(make(2, {"review_id": 2, "review_info": {"rating": 5}, "order_id": 8864519341})))
         self.assertFalse(is_dine_in(make(3, None)))
         self.assertFalse(is_dine_in(make(4, {"review_info": {}}, "swiggy")))
+
+
+class ModelTagTests(TestCase):
+    """The local model's tags add to the keyword topics and decide praise or complaint; stale tags are ignored."""
+
+    def test_tags_are_used_only_while_the_text_is_unchanged(self):
+        import hashlib
+        from datetime import datetime, timezone
+
+        from apps.masters.models import Industry, Platform
+        from apps.outlets.models import Brand, BrandOutlet, Client
+
+        from .api import _by_topic
+        from .models import Review
+
+        outlet = BrandOutlet.objects.create(brand=Brand.objects.create(client=Client.objects.create(name="C"), name="B", industry=Industry.objects.get(code="restaurant")), outlet_name="O")
+        tags = lambda text, t: {"h": hashlib.md5(text.encode()).hexdigest(), "m": "x", "t": t}
+        make = lambda i, body, topic_tags: Review.objects.create(outlet=outlet, platform=Platform.objects.get(pk="zomato"), external_review_id=str(i), body=body, rating=4,
+                                                                 reviewed_at=datetime.now(timezone.utc), topic_tags=topic_tags)
+        a = make(1, "tasty but tiny", tags("tasty but tiny", {"taste": "positive", "quantity": "negative"}))
+        b = make(2, "came cold", None)
+        c = make(3, "edited: came cold", tags("the old words", {"price": "negative"}))
+        d = make(4, "the delivery took long", tags("the delivery took long", {}))  # the model missed it, the words did not
+        got = {t["slug"]: (t["count"], t["negative"]) for t in _by_topic(Review.objects.all())["topics"] if t["count"]}
+        self.assertEqual(got, {"taste": (1, 0), "quantity": (1, 1), "cold": (2, 0), "service": (1, 0)})
+        listed = lambda slug: {r.pk for r in topic_filter(Review.objects.all(), slug)}
+        self.assertEqual((listed("quantity"), listed("cold"), listed("price"), listed("other")), ({a.pk}, {b.pk, c.pk}, set(), set()))
+        self.assertEqual(listed("service"), {d.pk})

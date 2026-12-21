@@ -16,6 +16,7 @@ class Review(models.Model):
     reviewed_at = models.DateTimeField()
     reply_status = models.CharField(max_length=10, choices=REPLY_STATUS_CHOICES, default="pending")
     raw = models.JSONField(null=True, blank=True)
+    topic_tags = models.JSONField(null=True, blank=True)  # from the local model (collector core/review_tags.py)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
