@@ -33,6 +33,10 @@ class DiscountsApi(TestCase):
         self.assertEqual(listed(), {self.outlet.id, other.id})
         MenuWatch.objects.create(outlet=other)
         self.assertEqual(listed(), {other.id})
+        d = self.api(self.staff).get("/api/staff/discounts").json()
+        self.assertEqual([[o["id"] for o in b["outlets"]] for b in d["brands"]], [[other.id]])
+        self.api(self.staff).post("/api/staff/discounts/bulk", {"brand_id": self.outlet.brand_id, "platforms": ["zomato"], "coupons": ["SAVE1"], "mode": "add"}, format="json")
+        self.assertEqual(set(ExpectedOffer.objects.values_list("outlet_id", flat=True)), {other.id})
 
     def test_staff_only(self):
         self.assertEqual(self.api(self.other).get("/api/staff/discounts").status_code, 403)

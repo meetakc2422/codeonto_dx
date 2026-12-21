@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from apps.outlets.models import BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
-from .models import MenuChange, MenuWatch, OutletMenu
+from .models import PLATFORMS, MenuChange, MenuNote, MenuWatch, OutletMenu
 
 SHOWN = 500
 RECENT = timedelta(days=7)  # closed changes still listed this long
@@ -69,7 +69,10 @@ def menu_changes(request):
     if not outlet.isdigit():
         return Response(_overview())
     changes = MenuChange.objects.filter(outlet_id=outlet).defer("photo")
-    apps = [{"platform": m.platform, "checked_at": m.checked_at, "dishes": gaps(m.items)}
+    notes = {(n.platform, n.dish): {"note": n.note, "note_by": n.by.get_full_name() or n.by.get_username() if n.by else "", "note_at": n.updated_at}
+             for n in MenuNote.objects.filter(outlet_id=outlet).select_related("by")}
+    apps = [{"platform": m.platform, "checked_at": m.checked_at,
+             "dishes": [{**d, **notes.get((m.platform, d["name"][:300]), {"note": ""})} for d in gaps(m.items)]}
             for m in OutletMenu.objects.filter(outlet_id=outlet).order_by("platform")]
     return Response({"apps": apps, "open": [_row(c) for c in changes.filter(fixed_at__isnull=True).order_by("-seen_at")[:SHOWN]],
                      "closed": [_row(c) for c in changes.filter(fixed_at__gte=timezone.now() - RECENT).order_by("-fixed_at")[:100]]})
@@ -115,3 +118,19 @@ def menu_watch(request):
     watched = set(MenuWatch.objects.values_list("outlet_id", flat=True))
     return Response({"outlets": [{"id": o.id, "brand_id": o.brand_id, "brand": o.brand.name, "name": o.display_name,
                                   "watched": o.id in watched} for o in outlets]})
+
+
+@api_view(["POST"])
+@permission_classes([IsStaff])
+def menu_note(request):
+    """{outlet_id, platform, dish, note}: keep a note on a dish; an empty note removes it."""
+    data = request.data
+    outlet = str(data.get("outlet_id") or "")
+    platform, dish, note = data.get("platform"), str(data.get("dish") or "")[:300], str(data.get("note") or "").strip()[:500]
+    if not outlet.isdigit() or platform not in dict(PLATFORMS) or not dish or not BrandOutlet.objects.filter(pk=outlet).exists():
+        return Response({"detail": "Pick a dish"}, status=400)
+    if note:
+        MenuNote.objects.update_or_create(outlet_id=outlet, platform=platform, dish=dish, defaults={"note": note, "by": request.user})
+    else:
+        MenuNote.objects.filter(outlet_id=outlet, platform=platform, dish=dish).delete()
+    return Response({})

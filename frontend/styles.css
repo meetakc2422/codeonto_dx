@@ -2067,3 +2067,4 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .mn-none span { color: var(--muted); }
 .mn-pick { border-bottom: 1px solid var(--border); padding: 8px 0; } .mn-pick summary { cursor: pointer; }
 .mn-outs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; padding: 8px 0 2px 24px; }
+.mn-note { width: 100%; min-width: 220px; }

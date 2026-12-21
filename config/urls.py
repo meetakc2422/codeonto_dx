@@ -82,6 +82,7 @@ api = [
     path("staff/consultations/advice", consult.advice),
     path("staff/report-opens", report_opens.report_opens),
     path("staff/menu-watch", menu_changes_api.menu_watch),
+    path("staff/menu-notes", menu_changes_api.menu_note),
     path("staff/menu-changes", menu_changes_api.menu_changes),
     path("staff/menu-changes/<int:change_id>", menu_changes_api.menu_change_ok),
     path("staff/menu-changes/<int:change_id>/photo", menu_changes_api.menu_change_photo),

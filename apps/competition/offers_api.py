@@ -40,6 +40,19 @@ def _outlet_name(o: BrandOutlet) -> str:
     return o.display_name
 
 
+def _brands(picked: list) -> list[dict]:
+    """For the form that updates many outlets: each brand with the outlets it would reach, whatever brand the list is showing."""
+    outlets = BrandOutlet.objects.filter(is_active=True).select_related("brand").order_by("brand__name", "outlet_name")
+    if picked:
+        outlets = outlets.filter(id__in=picked)
+    read = set(OutletOffers.objects.values_list("outlet_id", flat=True))
+    brands: dict = {}
+    for o in outlets:
+        if o.id in read or any(getattr(o, f"{code}_id", None) for code, _ in PLATFORMS):
+            brands.setdefault(o.brand_id, {"id": o.brand_id, "name": o.brand.name, "outlets": []})["outlets"].append({"id": o.id, "name": _outlet_name(o)})
+    return list(brands.values())
+
+
 @api_view(["GET", "POST"])
 def discounts(request):
     _staff(request)
@@ -75,7 +88,7 @@ def discounts(request):
     changes = [{"outlet": names.get(c.outlet_id, ""), "platform": c.platform, "kind": c.kind, "code": c.code, "text": c.text, "seen_at": c.seen_at}
                for c in log]
     checked = [r["checked_at"] for r in rows if r["checked_at"]]
-    return Response({"rows": rows, "changes": changes,
+    return Response({"rows": rows, "changes": changes, "brands": _brands(picked),
                      "summary": {"outlets_checked": len(checked), "outlets_listed": len(rows), "missing": missing_total,
                                  "last_check": max(checked) if checked else None}})
 
@@ -105,6 +118,9 @@ def bulk_expected(request):
         outlets = BrandOutlet.objects.filter(pk=one)
     elif brand.isdigit():
         outlets = BrandOutlet.objects.filter(brand_id=brand, is_active=True)
+        picked = list(MenuWatch.objects.values_list("outlet_id", flat=True))
+        if picked:  # the same outlets the page shows
+            outlets = outlets.filter(id__in=picked)
     else:
         return Response({"detail": "Pick a brand or an outlet."}, status=400)
     read = set(OutletOffers.objects.filter(outlet__in=outlets).values_list("outlet_id", "platform"))

@@ -48,6 +48,15 @@ class MenuChangesApi(TestCase):
         self.assertTrue(self.api.post(watch, {"outlet_ids": [self.outlet.id]}, format="json").data["outlets"][0]["watched"])
         self.assertEqual(len(self.api.get(URL).data["outlets"]), 1)
 
+    def test_a_note_stays_with_its_dish_until_cleared(self):
+        OutletMenu.objects.create(outlet=self.outlet, platform="zomato", checked_at=timezone.now(), items={"1": {"name": "Bare", "photo": "", "desc": "d"}})
+        note = lambda text: self.api.post("/api/staff/menu-notes", {"outlet_id": self.outlet.id, "platform": "zomato", "dish": "Bare", "note": text}, format="json")
+        dish = lambda: self.api.get(URL, {"outlet": self.outlet.id}).data["apps"][0]["dishes"][0]
+        self.assertEqual(note("Shoot on Friday").status_code, 200)
+        self.assertEqual((dish()["note"], dish()["note_by"]), ("Shoot on Friday", "s"))
+        note("")
+        self.assertEqual(dish()["note"], "")
+
     def test_only_staff_see_anything(self):
         self.api.force_authenticate(get_user_model().objects.create_user("o", password="x"))
         self.assertEqual(self.api.get(URL).status_code, 403)

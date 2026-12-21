@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 from apps.outlets.models import TimeStamped
@@ -224,3 +225,19 @@ class MenuWatch(models.Model):
 
     class Meta:
         db_table = "menu_watches"
+
+
+class MenuNote(models.Model):
+    """What staff wrote about a dish on the Menu page, such as why its photo is missing or who is on it. Kept by the dish's name,
+    which survives a menu being uploaded again with new ids."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    platform = models.CharField(max_length=10, choices=PLATFORMS)
+    dish = models.CharField(max_length=300)
+    note = models.CharField(max_length=500)
+    by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "menu_notes"
+        unique_together = [("outlet", "platform", "dish")]
