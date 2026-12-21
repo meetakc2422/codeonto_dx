@@ -7122,13 +7122,10 @@ boot().catch((e) => { $("#page").innerHTML = `<div class="card empty-state"><h3>
 
 // ---------- AI assistant (read-only chat) ----------
 const assistant = { open: false, busy: false, thread: null, started: false };
-const ASK_EXAMPLES = [
-  "Which outlets have the lowest rating this month?",
-  "What is out of stock right now?",
-  "Summarise this week's negative reviews",
-  "How are Swiggy and Zomato orders trending vs last week?",
-  "Which outlets have the lowest Google listing health score?",
-  "Analyse my sales this month and tell me where we can grow revenue",
+const ASK_GROUPS = [
+  ["Reviews", ["Summarise this week's negative reviews", "Which outlets have the lowest rating this month?"]],
+  ["Sales", ["How are Swiggy and Zomato orders trending vs last week?", "Analyse my sales this month and tell me where we can grow revenue"]],
+  ["Stock and listings", ["What is out of stock right now?", "Which outlets have the lowest Google listing health score?"]],
 ];
 
 function ensureAssistant() {
@@ -7137,13 +7134,14 @@ function ensureAssistant() {
   if ($("#askBtn")) return;
   document.body.insertAdjacentHTML("beforeend", `
     <button id="askBtn" class="ask-fab" title="Ask Codeonto Assistant">${icon("ai_replies")}<span>Ask</span></button>
-    <aside id="askPanel" class="ask-panel" hidden>
-      <header><b>${icon("ai_replies")} Codeonto Assistant</b>
-        <span><button id="askNew" title="New conversation">New chat</button><button id="askClose" title="Close">×</button></span></header>
-      <div id="askMsgs" class="ask-msgs"></div>
-      <form id="askForm" class="ask-form"><textarea id="askInput" rows="1" placeholder="Ask about your reviews, sales, stock-outs, listings…" maxlength="2000"></textarea>
-        <button class="btn blue" id="askSend" type="submit">Send</button></form>
-      <small class="ask-note">Read-only. It sees only your data and can make mistakes: check important numbers.</small>
+    <aside id="askPanel" class="ask-panel" hidden role="dialog" aria-label="Codeonto Assistant">
+      <header>
+        <div class="ask-id"><span class="ask-av">${icon("ai_replies")}</span><div><b>Codeonto Assistant</b><small><i class="ask-live"></i>Read-only. Sees only your data</small></div></div>
+        <span class="ask-acts"><button id="askNew" title="New conversation">New chat</button><button id="askClose" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span></header>
+      <div id="askMsgs" class="ask-msgs" aria-live="polite"></div>
+      <form id="askForm" class="ask-form"><textarea id="askInput" rows="1" placeholder="Ask about reviews, sales, stock-outs…" maxlength="2000" aria-label="Your question"></textarea>
+        <button class="ask-send" id="askSend" type="submit" title="Send" aria-label="Send" disabled><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form>
+      <small class="ask-note">Enter to send, Shift+Enter for a new line. It can make mistakes: check important numbers.</small>
     </aside>`);
   try { assistant.thread = sessionStorage.getItem("ss_ask_thread"); } catch { /* private window */ }
   $("#askBtn").addEventListener("click", () => toggleAsk(true));
@@ -7151,7 +7149,18 @@ function ensureAssistant() {
   $("#askNew").addEventListener("click", () => { assistant.thread = null; try { sessionStorage.removeItem("ss_ask_thread"); } catch { /* */ } $("#askMsgs").innerHTML = ""; askWelcome(); });
   $("#askForm").addEventListener("submit", (e) => { e.preventDefault(); sendAsk($("#askInput").value); });
   $("#askInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#askForm").requestSubmit(); } });
+  $("#askInput").addEventListener("input", askSync);
+  $("#askMsgs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-copy]"); if (!b) return;
+    navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1400); }).catch(() => {});
+  });
   askWelcome();
+}
+
+// the box grows with what is typed (up to 5 lines) and Send is only live when there is something to send
+function askSync() {
+  const t = $("#askInput"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight, 120)}px`;
+  $("#askSend").disabled = assistant.busy || !t.value.trim();
 }
 
 function toggleAsk(open) {
@@ -7161,8 +7170,9 @@ function toggleAsk(open) {
 }
 
 function askWelcome() {
-  $("#askMsgs").innerHTML = `<div class="ask-welcome"><p><b>Hi! Ask me about your data.</b> I can look up your reviews, ratings, sales, stock-outs, payouts and listing health, and explain what a number means.</p>
-    ${ASK_EXAMPLES.map((q) => `<button class="ask-chip" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`;
+  $("#askMsgs").innerHTML = `<div class="ask-welcome"><span class="ask-av big">${icon("ai_replies")}</span>
+    <h3>How can I help?</h3><p>Ask about your reviews, ratings, sales, stock-outs, payouts and listing health, and I'll explain what a number means.</p>
+    ${ASK_GROUPS.map(([g, qs]) => `<div class="ask-group"><small>${esc(g)}</small>${qs.map((q) => `<button class="ask-chip" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`).join("")}</div>`;
   $("#askMsgs").querySelectorAll(".ask-chip").forEach((b) => b.addEventListener("click", () => sendAsk(b.dataset.q)));
 }
 
@@ -7237,9 +7247,9 @@ async function sendAsk(text) {
   assistant.busy = true;
   const box = $("#askMsgs");
   box.querySelector(".ask-welcome")?.remove();
-  box.insertAdjacentHTML("beforeend", `<div class="ask-msg me">${esc(text)}</div><div class="ask-msg bot thinking" id="askThinking"><span class="dots"><i></i><i></i><i></i></span> Thinking…</div>`);
+  box.insertAdjacentHTML("beforeend", `<div class="ask-msg me">${esc(text)}</div><div class="ask-row"><span class="ask-av sm">${icon("ai_replies")}</span><div class="ask-msg bot thinking" id="askThinking"><span class="dots"><i></i><i></i><i></i></span> Thinking…</div></div>`);
   box.scrollTop = box.scrollHeight;
-  $("#askInput").value = ""; $("#askSend").disabled = true;
+  $("#askInput").value = ""; askSync();
   try {
     const r = range();
     const res = await askStream({
@@ -7247,12 +7257,12 @@ async function sendAsk(text) {
       context: { brand_id: state.brandId, outlet_id: state.locationId, start: r.start, end: r.end, page: currentRoute() } });
     assistant.thread = res.thread_id;
     try { sessionStorage.setItem("ss_ask_thread", res.thread_id); } catch { /* */ }
-    $("#askThinking").outerHTML = `<div class="ask-msg bot">${askMarkdown(res.answer)}</div>`;
+    $("#askThinking").outerHTML = `<div class="ask-msg bot">${askMarkdown(res.answer)}<button class="ask-copy" data-copy="${esc(res.answer)}">Copy</button></div>`;
   } catch (e) {
     $("#askThinking").outerHTML = e.body?.code === "not_configured"
       ? `<div class="ask-msg bot muted">The assistant isn't configured yet.</div>`
       : `<div class="ask-msg bot err">${esc(userMessage(e))}</div>`;
   }
-  assistant.busy = false; $("#askSend").disabled = false;
-  box.scrollTop = box.scrollHeight;
+  assistant.busy = false; askSync(); $("#askInput").focus();
+  box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
 }
