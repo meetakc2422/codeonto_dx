@@ -52,6 +52,18 @@ class DiscountsApi(TestCase):
         self.assertEqual([e["code"] for e in row["expected"] if e["missing"]], ["welcome50"])
         self.assertEqual(d["summary"]["missing"], 1)
 
+    def test_bank_and_card_offers_are_left_out(self):
+        OutletOffers.objects.filter(outlet=self.outlet).update(offers=[
+            {"text": "Flat ₹100 OFF", "code": "SAVE100"}, {"text": "20% OFF UPTO ₹125", "code": "BOBDC125"}, {"text": "10% off with HDFC Bank cards", "code": ""}])
+        ExpectedOffer.objects.create(outlet=self.outlet, platform="zomato", key="BOBDC125", code="BOBDC125", text="20% OFF")
+        OfferChange.objects.create(outlet=self.outlet, platform="zomato", kind="removed", code="VISAPLATINUMCC", text="10% OFF", seen_at=timezone.now())
+        d = self.api(self.staff).get("/api/staff/discounts").json()
+        row = next(r for r in d["rows"] if r["platform"] == "zomato")
+        self.assertEqual([x["code"] for x in row["offers"]], ["SAVE100"])
+        self.assertEqual(row["expected"], [])
+        self.assertEqual(row["missing"], 0)
+        self.assertEqual(d["changes"], [])
+
     def test_switching_off_stops_it_counting_as_missing(self):
         e = ExpectedOffer.objects.create(outlet=self.outlet, platform="zomato", key="WELCOME50", code="WELCOME50")
         self.assertEqual(self.api(self.staff).post(f"/api/staff/discounts/expected/{e.id}", {"is_active": False}, format="json").status_code, 200)

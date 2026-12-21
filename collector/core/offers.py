@@ -24,6 +24,12 @@ from .common import log
 RECHECK_WAIT_SEC = cfg.integer("OFFERS_RECHECK_WAIT_SEC", 20)
 REMIND_HOURS = cfg.integer("OFFERS_REMIND_HOURS", 6)  # a missing coupon is mailed again this often until it is back
 PERCENT = re.compile(r"(\d{1,2})\s*%(\s*off)?", re.I)
+# Bank and card offers (BOBDC125, VISAPLATINUMCC, "10% off with HDFC cards") are the bank's, not the outlet's: never read, stored or alerted.
+# OFFERS_IGNORE adds more (a regex on the code or text), e.g. OFFERS_IGNORE=paytm|cred
+BANKS = r"hdfc|icici|sbi|axis|kotak|pnb|idfc|rbl|indusind|yes ?bank|citi|amex|visa|master ?card|rupay|federal|au ?bank"
+BANK_CODE = re.compile(rf"(?:{BANKS.replace(' ?', '')})\w*|\w*(?:DC|CC)\d*|\w*CARD\w*", re.I)
+BANK_TEXT = re.compile(rf"\b(?:bank|cards?|credit|debit|{BANKS})\b", re.I)
+IGNORE = re.compile(os.getenv("OFFERS_IGNORE") or r"(?!)", re.I)
 PAUSE_SEC = cfg.integer("OFFERS_PAUSE_SEC", 1)  # at least this long between any two calls to the app, so it is never hit in a burst
 
 
@@ -70,6 +76,12 @@ def locate(platform: str, row: dict, from_pin, from_text) -> dict | None:
     return spot
 
 
+def is_bank(offer: dict) -> bool:
+    """A bank or card offer, which the page and alerts leave out."""
+    code, text = (offer.get("code") or "").strip(), offer.get("text") or ""
+    return bool(code and (BANK_CODE.fullmatch(code) or IGNORE.search(code))) or bool(BANK_TEXT.search(text) or IGNORE.search(text))
+
+
 def key(offer: dict) -> str:
     """What makes an offer the same offer on the next check."""
     said = (offer.get("code") or offer.get("text") or "").strip()
@@ -90,7 +102,7 @@ def clean(offers: list[dict]) -> list[dict]:
     for o in offers or []:
         o = {"text": " ".join((o.get("text") or "").split()), "code": (o.get("code") or "").strip()}
         k = key(o)
-        if k and k not in seen:
+        if k and k not in seen and not is_bank(o):
             seen.add(k)
             out.append(o)
     return out
@@ -185,6 +197,8 @@ def missing(platform: str, target: dict, offers: list[dict], now: datetime) -> l
         cur.execute("SELECT id, key, code, text, last_alerted_at FROM expected_offers WHERE outlet_id = %s AND platform = %s AND is_active",
                     (target["outlet_id"], platform))
         for e in cur.fetchall():
+            if is_bank(e):  # a bank offer that was expected before this rule: never mailed
+                continue
             if e["key"] in running:
                 if e["last_alerted_at"]:
                     cur.execute("UPDATE expected_offers SET last_alerted_at = NULL WHERE id = %s", (e["id"],))

@@ -27,6 +27,11 @@ class Keys(unittest.TestCase):
     def test_without_a_code_the_text_is_the_key(self):
         self.assertEqual(key(o("Items  starting at ₹99")), key(o("items starting at ₹99")))
 
+    def test_bank_and_card_offers_are_left_out(self):
+        bank = [o("20% OFF UPTO ₹125", "BOBDC125"), o("15% OFF", "SBIVISADC100"), o("10% OFF", "VISAPLATINUMCC"), o("10% off with HDFC Bank cards")]
+        mine = [o("Flat ₹220 OFF above ₹699", "FEAST40ON49"), o("50% off boba", "BOBA50"), o("40% OFF up to ₹65 above ₹49")]
+        self.assertEqual(clean(bank + mine), mine)
+
     def test_clean_drops_blanks_and_repeats(self):
         self.assertEqual(clean([o("A", "X1"), o("A again", "x1"), o(), o("B")]), [o("A", "X1"), o("B")])
 

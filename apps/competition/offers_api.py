@@ -17,6 +17,17 @@ CHANGES_SHOWN = 100
 PERCENT = re.compile(r"(\d{1,2})\s*%(\s*off)?", re.I)  # an entry "50%" means any 50% off offer
 
 
+# Same rule as the collector (collector/core/offers.py): bank and card offers are the bank's, so the page leaves them out.
+BANKS = r"hdfc|icici|sbi|axis|kotak|pnb|idfc|rbl|indusind|yes ?bank|citi|amex|visa|master ?card|rupay|federal|au ?bank"
+BANK_CODE = re.compile(rf"(?:{BANKS.replace(' ?', '')})\w*|\w*(?:DC|CC)\d*|\w*CARD\w*", re.I)
+BANK_TEXT = re.compile(rf"\b(?:bank|cards?|credit|debit|{BANKS})\b", re.I)
+
+
+def is_bank(code: str, text: str) -> bool:
+    code = (code or "").strip()
+    return bool(code and BANK_CODE.fullmatch(code)) or bool(BANK_TEXT.search(text or ""))
+
+
 def _staff(request):
     if not is_staff(request.user):
         raise PermissionDenied("Only SocialSpork staff can see discounts.")
@@ -76,17 +87,19 @@ def discounts(request):
             if not getattr(o, f"{code}_id", None) and not live.get((o.id, code)):
                 continue
             r = live.get((o.id, code))
-            running = running_keys(r.offers if r else [])
+            shown = [x for x in (r.offers if r else []) if not is_bank(x.get("code"), x.get("text"))]
+            running = running_keys(shown)
             exp = [{"id": e.id, "code": e.code, "text": e.text, "is_active": e.is_active,
-                    "missing": bool(r) and e.is_active and e.key not in running} for e in expected.get((o.id, code), [])]
+                    "missing": bool(r) and e.is_active and e.key not in running} for e in expected.get((o.id, code), [])
+                   if not is_bank(e.code, e.text)]
             missing = sum(1 for e in exp if e["missing"])
             missing_total += missing
             rows.append({"outlet_id": o.id, "outlet": _outlet_name(o), "brand": o.brand.name, "brand_id": o.brand_id, "platform": code,
-                         "offers": (r.offers if r else []), "checked_at": r.checked_at if r else None,
+                         "offers": shown, "checked_at": r.checked_at if r else None,
                          "changed_at": r.changed_at if r else None, "expected": exp, "missing": missing})
     names = {o.id: _outlet_name(o) for o in BrandOutlet.objects.filter(id__in={c.outlet_id for c in log}).select_related("brand")}
     changes = [{"outlet": names.get(c.outlet_id, ""), "platform": c.platform, "kind": c.kind, "code": c.code, "text": c.text, "seen_at": c.seen_at}
-               for c in log]
+               for c in log if not is_bank(c.code, c.text)]
     checked = [r["checked_at"] for r in rows if r["checked_at"]]
     return Response({"rows": rows, "changes": changes, "brands": _brands(picked),
                      "summary": {"outlets_checked": len(checked), "outlets_listed": len(rows), "missing": missing_total,
