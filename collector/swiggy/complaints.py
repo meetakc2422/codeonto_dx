@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from core import complaints, config as cfg, db, net
 from core.common import ConfigError, log, require_env
 
-from .reviews import _headers
+from .reviews import _headers, listed_outlets
 
 COMPLAINTS_URL = cfg.text("SWIGGY_COMPLAINTS_URL", "https://vhc-composer.swiggy.com/query?query=Complaints")
 ISSUE_TYPES = ["MISSING_ITEMS", "WRONG_ITEMS", "QUALITY_ISSUES", "QUANTITY_ISSUES", "SPILLAGE_ISSUES",
@@ -127,7 +127,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     creds = {a["id"]: db.load_credentials(a) for a in accs.values()}
     by_id = {a["id"]: a for a in accs.values()}
     groups: dict[int, dict[str, int]] = {}
-    visible = {i: {str(x) for x in c.get("outlets") or []} for i, c in creds.items()}
+    visible = {i: listed_outlets(c) for i, c in creds.items()}
     unreachable = []
     for s in stores:
         # the account whose restaurant list has this id; else, when no login lists its outlets, the catalog's owner

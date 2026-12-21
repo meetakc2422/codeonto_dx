@@ -21,7 +21,7 @@ from core import config as cfg, db
 from core.common import ConfigError, log, require_env
 from zomato.replies import FOOD_FAULT, TRANSIT, is_risky
 
-from .reviews import _headers
+from .reviews import _headers, listed_outlets
 
 REPLY_URL = cfg.text("SWIGGY_REPLY_URL", "https://vhc-composer.swiggy.com/query?mutation=resolveOrderFeedback")
 REPLY_TEXT = cfg.text("SWIGGY_REPLY_TEXT", "We are glad to know that you enjoyed our food and would like to thank you for supporting us with a "
@@ -123,7 +123,7 @@ def _run(accounts: list[str]) -> bool:
              ", ".join(a["label"] for a in accs.values()) or "none")
     by_id = {a["id"]: a for a in accs.values()}
     creds = {i: db.load_credentials(a) for i, a in by_id.items()}
-    visible = {i: {str(x) for x in c.get("outlets") or []} for i, c in creds.items()}
+    visible = {i: listed_outlets(c) for i, c in creds.items()}
     posted = failed = 0
     dead: set[int] = set()
     for store in stores:

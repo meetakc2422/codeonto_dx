@@ -29,6 +29,12 @@ def config(account: str) -> dict:
     return require_env("CODEONTO_DATABASE_URL")
 
 
+def listed_outlets(creds: dict) -> set[str]:
+    """The restaurant ids a login can open. The session file keeps them as records ({"rest_id": ..., "rest_name": ...}); older
+    files kept plain ids: both are read here, so an id is never compared with the text of a whole record."""
+    return {str(o.get("rest_id") if isinstance(o, dict) else o) for o in creds.get("outlets") or []}
+
+
 def _headers(token: str) -> dict:
     return {
         "Content-Type": "application/json", "Accept": "*/*", "access_token": token,
