@@ -199,6 +199,27 @@ def reveal_contact(request, review_id):
     return Response({"phone": decrypt(contact.phone_enc)})
 
 
+def _items_text(raw: dict) -> str:
+    """What was ordered, as "2 x Burger, 1 x Fries": Swiggy keeps it in itemsInfo; Zomato's record is read for the usual names."""
+    for key in ("itemsInfo", "order_items", "items", "order_details", "dishes"):
+        v = raw.get(key)
+        if isinstance(v, list) and v:
+            out = []
+            for i in v:
+                if isinstance(i, dict):
+                    name = i.get("name") or i.get("item_name") or i.get("dish_name") or ""
+                    qty = i.get("quantity") or i.get("qty") or i.get("count")
+                    if name:
+                        out.append(f"{qty} x {name}" if qty else name)
+                elif i:
+                    out.append(str(i))
+            if out:
+                return ", ".join(out)
+        elif isinstance(v, str) and v.strip():
+            return v.strip()
+    return ""
+
+
 @api_view(["GET"])
 def brand_reviews_xlsx(request, brand_id):
     """Every review matching the filters on the Reviews page (no paging), as Excel."""
@@ -213,22 +234,31 @@ def brand_reviews_xlsx(request, brand_id):
     wb = Workbook()
     ws = wb.active
     ws.title = "Reviews"
-    heads = ["Date", "Outlet", "Platform", "Type", "Rating", "Title", "Review", "Customer", "Reply status", "Latest reply", "Order ID"]
+    heads = ["Date", "Outlet", "Platform", "Type", "Rating", "Title", "Review", "Customer", "Reply status", "Latest reply", "Order ID", "Order details"]
     ws.append(heads)
     for c in ws[1]:
         c.font = Font(bold=True)
     allowed = can_contact(request.user)
-    for r in qs.order_by("-reviewed_at")[:20000]:
+    from apps.complaints.links import review_order_id
+    from apps.complaints.models import Complaint
+
+    rows = list(qs.order_by("-reviewed_at")[:20000])
+    orders = {review_order_id(r) for r in rows} - {""}
+    from_complaints = {(c.platform_id, c.order_id): c.items for c in  # an order's dishes from its complaint, when the review's own record has none
+                       in_scope(Complaint.objects.filter(outlet__brand_id=brand_id, order_id__in=orders).exclude(items=""), request.user)}
+    for r in rows:
         latest = r.replies.all()[0].body if r.replies.all() else ""
         raw = r.raw if isinstance(r.raw, dict) else {}
+        order_id = review_order_id(r)
         ws.append([r.reviewed_at.replace(tzinfo=None) if r.reviewed_at else None, r.outlet.display_name, r.platform_id,
                    "Dine-in" if is_dine_in(r) else "Delivery", float(r.rating) if r.rating is not None else None, r.title or "",
-                   r.body or "", r.author_name or "", r.reply_status, latest, (raw.get("order_id") or "") if allowed else ""])
-    for col, w in zip("ABCDEFGHIJK", (18, 42, 10, 10, 8, 20, 70, 22, 14, 60, 18)):
+                   r.body or "", r.author_name or "", r.reply_status, latest, order_id if allowed else "",
+                   (_items_text(raw) or from_complaints.get((r.platform_id, order_id), "")) if allowed else ""])
+    for col, w in zip("ABCDEFGHIJKL", (18, 42, 10, 10, 8, 20, 70, 22, 14, 60, 18, 60)):
         ws.column_dimensions[col].width = w
     for row in ws.iter_rows(min_row=2):
         row[0].number_format = "dd mmm yyyy hh:mm"
-        row[6].alignment = row[9].alignment = Alignment(wrap_text=True, vertical="top")
+        row[6].alignment = row[9].alignment = row[11].alignment = Alignment(wrap_text=True, vertical="top")
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
     buf = io.BytesIO()
