@@ -89,7 +89,7 @@ def _action(i, a):
     dot = Drawing(18, 18)
     dot.add(Circle(9, 9, 9, fillColor=INK, strokeColor=None))
     dot.add(String(9, 5.6, str(i), fontName=FB, fontSize=9.5, fillColor=colors.white, textAnchor="middle"))
-    body = [_p(escape(a["outlet"].upper()), 8, FB, SOFT), _p(escape(a["title"]), 13.5, FB), _p(escape(a["fact"]), 9.5, FS, BAD)]
+    body = [_p(escape(a["outlet"].upper()), 8, FB, SOFT), _p(escape(a["title"]), 13.5, FB), *([_p(f"<font name=\"{FB}\">{escape(a['dishes'])}</font>", 10)] if a["dishes"] else []), _p(escape(a["fact"]), 9.5, FS, BAD)]
     if a["quote"]:
         body += [Spacer(1, 4), _p(f"“{escape(a['quote'])}”", 9.5, color=SOFT)]
     body += [Spacer(1, 6), _panel(f'<font name="{FB}">Suggested:</font> {escape(a["do"])}', PANEL, width=INNER - 28)]
@@ -98,8 +98,19 @@ def _action(i, a):
 
 def _written(data):
     rows = [[[_p(f'<font name="{FS}" color="#D92D20">{w["stars"]} ★</font> <font color="#6B7280">{escape(w["outlet"])} · {escape(w["app"])}</font>', 8.5),
-              _p(f"“{escape(w['text'])}”", 9.5)]] for w in data["wrote"]]
+              _p(f"“{escape(w['text'])}”", 9.5),
+              *([_p(f"Dish: {escape(w['dishes'])}", 8.5, FS)] if w["dishes"] else [])]] for w in data["wrote"]]
     return _box(rows, [INNER], ("LINEABOVE", (0, 0), (-1, -1), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7))
+
+
+def _dishes(data):
+    both = data["has_complaints"]
+    widths = [46] + ([60] if both else [])
+    rows = [[_p("", 8), _p("Reviews", 8, color=SOFT, alignment=2)] + ([_p("Complaints", 8, color=SOFT, alignment=2)] if both else [])]
+    for x in data["dishes"]:
+        rows.append([[_p(escape(x["name"]), 10, FB), _p(escape(x["note"]), 8.5, color=SOFT)], _p(str(x["reviews"]), 12, FB, alignment=2)]
+                    + ([_p(str(x["complaints"]), 12, FB, BAD, alignment=2)] if both else []))
+    return _box(rows, [INNER - sum(widths), *widths], ("LINEABOVE", (0, 0), (-1, -1), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7))
 
 
 def _outlets(data):
@@ -128,6 +139,8 @@ def build_review_pdf(data: dict) -> bytes:
         times = "once" if data["unsafe"] == 1 else f"{data['unsafe']} times"
         story += [Spacer(1, 10), _panel(f'<font name="{FB}">Unsafe food reported {times} in 7 days.</font> Latest: {escape(data["unsafe_at"])}', RED_BG, BAD)]
     story += [Spacer(1, 16), _figures(data), Spacer(1, 18)]
+    if data["dishes"]:
+        story += [_p(f'<font name="{FB}">Food complained about</font> <font size="8.5" color="#6B7280">last 7 days</font>', 12), Spacer(1, 7), _dishes(data), Spacer(1, 16)]
     if data["actions"]:
         story += [_p("Needs action today", 12, FB), Spacer(1, 7), *[_action(i, a) for i, a in enumerate(data["actions"], 1)]]
     if data["better"]:

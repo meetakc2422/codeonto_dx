@@ -29,7 +29,9 @@ def _actions(d: dict) -> str:
         out += (f'<table {TABLE} width="100%" style="border-top:1px solid {RULE}"><tr><td width="32" valign="top" style="padding:14px 0">'
                 f'<div style="width:22px;height:22px;border-radius:11px;background:{INK};color:#ffffff;font-size:12px;font-weight:700;text-align:center;line-height:22px">{i}</div></td>'
                 f'<td style="padding:14px 0"><div style="font-size:11px;font-weight:700;letter-spacing:.8px;color:{SOFT}">{e(a["outlet"].upper())}</div>'
-                f'<div style="font-size:17px;font-weight:700;margin:2px 0 3px">{e(a["title"])}</div><div style="font-size:13px;color:{BAD};font-weight:700">{e(a["fact"])}</div>{quote}'
+                f'<div style="font-size:17px;font-weight:700;margin:2px 0 3px">{e(a["title"])}</div>'
+                + (f'<div style="font-size:14px;font-weight:700;margin-bottom:3px">{e(a["dishes"])}</div>' if a["dishes"] else "") +
+                f'<div style="font-size:13px;color:{BAD};font-weight:700">{e(a["fact"])}</div>{quote}'
                 f'<div style="font-size:13px;background:{PANEL};border-radius:8px;padding:8px 11px;margin-top:8px"><b>Suggested:</b> {e(a["do"])}</div></td></tr></table>')
     return out
 
@@ -40,8 +42,24 @@ def _written(d: dict) -> str:
     out = '<div style="font-size:15px;font-weight:700;margin:20px 0 8px">What customers wrote yesterday</div>'
     for w in d["wrote"]:
         out += (f'<div style="border-top:1px solid {RULE};padding:8px 0"><div style="font-size:12px;color:{SOFT}"><b style="color:{BAD}">{w["stars"]} ★</b> {e(w["outlet"])} · {e(w["app"])}</div>'
-                f'<div style="font-size:13px;margin-top:3px">“{e(w["text"])}”</div></div>')
+                f'<div style="font-size:13px;margin-top:3px">“{e(w["text"])}”</div>'
+                + (f'<div style="font-size:12px;font-weight:700;margin-top:2px">Dish: {e(w["dishes"])}</div>' if w["dishes"] else "") + "</div>")
     return out
+
+
+def _dishes(d: dict) -> str:
+    if not d["dishes"]:
+        return ""
+    both = d["has_complaints"]
+    label = f'align="right" style="font-size:11px;color:{SOFT};padding:0 0 4px 8px"'
+    rows = f'<tr><td></td><td {label}>Reviews</td>' + (f"<td {label}>Complaints</td>" if both else "") + "</tr>"
+    for x in d["dishes"]:
+        cell = f"padding:8px 0 8px 8px;border-top:1px solid {RULE};font-size:17px;font-weight:700"
+        rows += (f'<tr><td style="padding:8px 0;border-top:1px solid {RULE}"><div style="font-size:14px;font-weight:700">{e(x["name"])}</div>'
+                 f'<div style="font-size:12px;color:{SOFT}">{e(x["note"])}</div></td><td align="right" style="{cell}">{x["reviews"]}</td>'
+                 + (f'<td align="right" style="{cell};color:{BAD}">{x["complaints"]}</td>' if both else "") + "</tr>")
+    return (f'<div style="font-size:15px;font-weight:700;margin:6px 0 8px">Food complained about <span style="font-size:12px;font-weight:400;color:{SOFT}">last 7 days</span></div>'
+            f'<table {TABLE} width="100%" style="margin-bottom:16px">{rows}</table>')
 
 
 def _outlets(d: dict) -> str:
@@ -76,6 +94,6 @@ def html_body(d: dict, when: str, link: str) -> str:
     return (f'<div style="font-family:Arial,Helvetica,sans-serif;background:#ffffff;color:{INK};max-width:520px;margin:0 auto;padding:16px">'
             f'<div style="font-size:12px;color:{SOFT};border-bottom:1px solid {RULE};padding-bottom:10px"><b style="color:{INK}">SocialSpork</b> · {e(d["brand"])} · {when}</div>'
             f'<div style="font-size:23px;line-height:29px;font-weight:700;margin:16px 0 5px">{e(d["headline"])}</div>'
-            f'<div style="font-size:14px;color:{SOFT}">{e(d["summary"])}</div>{unsafe}{_figures(d)}{_actions(d)}{better}{_written(d)}{_outlets(d)}'
+            f'<div style="font-size:14px;color:{SOFT}">{e(d["summary"])}</div>{unsafe}{_figures(d)}{_dishes(d)}{_actions(d)}{better}{_written(d)}{_outlets(d)}'
             f'<div style="text-align:center;margin-top:22px"><a href="{e(link)}" style="display:inline-block;background:{INK};color:#ffffff;text-decoration:none;'
             f'padding:13px 26px;border-radius:8px;font-size:14px;font-weight:700">Open the report</a></div></div>')

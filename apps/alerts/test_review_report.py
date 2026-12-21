@@ -77,9 +77,11 @@ class ReviewReportTests(TestCase):
         self.order(2, "Cold food again today", ["Momos"], day=self.day - timedelta(days=5))
         self.order(1, "Cold and old, very bad", ["Momos"], day=self.day - timedelta(days=9))  # before this week: not counted
         d = review_report.build(self.brand, self.day)
-        self.assertEqual(d["actions"], [{"outlet": "Dwarka", "title": "Momos: food arriving cold", "fact": "This week: 2 bad reviews",  # too little history to say "usually"
+        self.assertEqual(d["actions"], [{"outlet": "Dwarka", "title": "Food arriving cold", "dishes": "Momos (2)", "fact": "This week: 2 bad reviews",  # too little history to say "usually"
                                          "quote": "The momos were completely cold", "do": "Check how long packed orders wait for the rider."}])
         self.assertEqual([(o["name"], o["reviews"], o["complaints"], o["change"]) for o in d["outlets"]], [("Dwarka", 2, 0, None)])
+        self.assertEqual(d["dishes"], [{"name": "Momos", "reviews": 2, "complaints": 0, "note": "food arriving cold: 2 · most at Dwarka: 2"}])
+        self.assertIn("Food complained about", review_report.render(d)[2])
         self.assertEqual(d["wrote"], [])  # yesterday's one review is already quoted in the action
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
