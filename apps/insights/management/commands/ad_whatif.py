@@ -54,6 +54,7 @@ class Command(BaseCommand):
                 if f.verdict != "ok":
                     self.stdout.write(f"{out.brand.name} · {out.outlet_name} · {p}: {f.verdict}")
         self._pooled(series, pct)
+        self._ads(ad_loader.ad_days_for(outlets, end, o["days"]), pct)
         self.stdout.write("\nRead with care: a model on past data cannot tell spend that caused orders from spend raised on busy days. Treat a good result as a hypothesis to test by raising spend on purpose at one outlet for two weeks.")
 
     def _pooled(self, series, pct):
@@ -89,3 +90,35 @@ class Command(BaseCommand):
             w(f"  Timing check ({lc['series']} outlet-apps): effect on today's orders of spend today t = {lc['same_t']:.1f}, spend yesterday t = {lc['lag_t']:.1f}, spend tomorrow t = {lc['lead_t']:.1f}")
             w(f"    {lc['verdict']}")
         w("  Short history: the answer firms up as days accumulate. Treat it as a hypothesis for a live test.")
+
+    def _ads(self, ad_series, pct):
+        w = self.stdout.write
+        w("\nADS ONLY: what the ad system itself records (views, orders and sales credited to ads), against spend")
+        w("  Credited means the app saw an ad before the order. Some of those orders would have come anyway, so this is an upper limit on what ads add.")
+        fits = ad_model.fit_credited(ad_series)
+        for k, p in fits.items():
+            label = ad_model.OUTCOMES[k]
+            if not p.series:
+                w(f"  {label}: not answered: {p.verdict}")
+                continue
+            gains = sorted(p.gain(s, 100) for s in p.series)
+            lo = sorted(p.gain(s, 100, -1.96) for s in p.series)
+            hi = sorted(p.gain(s, 100, 1.96) for s in p.series)
+            mid = lambda v: v[len(v) // 2]
+            bt = p.backtest
+            btx = ("backtest: " + ("spend adds predictive power" if bt["spend_helps"] else "spend does not add predictive power") + f" (cuts the miss by {bt['spend_gain']:.1%})") if bt else "backtest: too few days"
+            w(f"  {label}: {p.n_series} outlet-apps, t = {p.t:.1f}; +Rs100 a day gives about {mid(gains):+.1%} ({mid(lo):+.1%} to {mid(hi):+.1%}); {btx}" + ("" if p.verdict == "ok" else f"; {p.verdict}"))
+        orders = fits["orders"]
+        if orders.series:
+            cpo = ad_model.cost_per_order(orders, ad_series)
+            if cpo:
+                w(f"  Cost of a credited order: Rs{cpo['average']:,.0f} on average; the extra orders from +Rs100 a day cost about Rs{cpo['extra']:,.0f} each (middle outlet)"
+                  + ("; extra orders cost more than the average, which is what falling returns look like" if cpo["extra"] > cpo["average"] else "; extra orders cost less than the average, which is unusual: treat the effect with suspicion"))
+            need = [orders.spend_for(s, pct) for s in orders.series]
+            got = sorted(x for x in need if x is not None)
+            w(f"  For +{pct:.0%} credited orders: {len(got)} of {len(need)} outlet-apps within the spend already tried" + (f"; the middle one needs about Rs{got[len(got) // 2]:,.0f} more a day" if got else ""))
+            if orders.lag_check:
+                w(f"  Timing: spend today t = {orders.lag_check['same_t']:.1f}, yesterday t = {orders.lag_check['lag_t']:.1f}, tomorrow t = {orders.lag_check['lead_t']:.1f}. For ads, acting on the same day is the expected pattern; a strong 'tomorrow' value would be the warning sign.")
+        bc = ad_model.billing_check(ad_series)
+        if bc:
+            w(f"  How spend is billed ({bc['series']} outlet-apps): day-to-day variation of cost per 1,000 views {bc['cv_per_thousand_views']:.2f}, of cost per credited order {bc['cv_per_order']:.2f}. {bc['verdict']}")

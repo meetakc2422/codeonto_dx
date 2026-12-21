@@ -7,9 +7,9 @@ from apps.consult.rules import PLATFORMS, SALES_KPI
 from apps.metrics.models import MetricDaily
 from apps.outlets.models import BrandOutlet
 
-from .ad_model import Day
+from .ad_model import AdDay, Day
 
-KPIS = ["delivered_orders", "ad_spend", "discount_given", "gross_revenue", "net_revenue"]
+KPIS = ["delivered_orders", "ad_spend", "discount_given", "gross_revenue", "net_revenue", "ad_impressions", "ad_orders", "ad_sales"]
 
 
 def days_for(outlets: list[BrandOutlet], end, history: int = 180) -> dict:
@@ -29,6 +29,24 @@ def days_for(outlets: list[BrandOutlet], end, history: int = 180) -> dict:
             for d in sorted(set(orders) & set(spend)):
                 share = given[d] / (sales[d] + given[d]) if d in sales and d in given and sales[d] + given[d] > 0 else mean_share
                 days.append(Day(d, orders[d], spend[d], share))
+            if days:
+                out[(o, p)] = days
+    return out
+
+
+def ad_days_for(outlets: list[BrandOutlet], end, history: int = 180) -> dict:
+    """{(outlet, platform): [AdDay]}: spend with the views, orders and sales the app credits to ads, for the days that have spend."""
+    v = defaultdict(dict)
+    rows = MetricDaily.objects.filter(outlet__in=outlets, platform_id__in=PLATFORMS, kpi__code__in=["ad_spend", "ad_impressions", "ad_orders", "ad_sales"],
+                                      metric_date__range=(end - timedelta(days=history), end))
+    for o, p, k, d, val in rows.values_list("outlet_id", "platform_id", "kpi__code", "metric_date", "value"):
+        v[(o, p, k)][d] = float(val)
+    out = {}
+    for o in outlets:
+        for p in PLATFORMS:
+            spend = v.get((o.id, p, "ad_spend"), {})
+            imp, orders, sales = v.get((o.id, p, "ad_impressions"), {}), v.get((o.id, p, "ad_orders"), {}), v.get((o.id, p, "ad_sales"), {})
+            days = [AdDay(d, spend[d], imp.get(d), orders.get(d), sales.get(d)) for d in sorted(spend)]
             if days:
                 out[(o, p)] = days
     return out

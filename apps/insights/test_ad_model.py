@@ -6,7 +6,7 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 
 from apps.insights import ad_model
-from apps.insights.ad_model import Day
+from apps.insights.ad_model import AdDay, Day
 
 START = date(2026, 6, 1)
 
@@ -170,6 +170,59 @@ class TimingTests(SimpleTestCase):
 
     def test_it_is_part_of_the_pooled_fit(self):
         self.assertIsNotNone(ad_model.fit_pooled(panel_timing("delay")).lag_check)
+
+
+def ad_panel(billing="views", n_series=30, n_days=45, seed=6):
+    """Ad figures from a known truth: views rise with spend but flatten; credited orders are views x a conversion rate."""
+    rnd = random.Random(seed)
+    out = {}
+    for i in range(n_series):
+        days = []
+        for k in range(n_days):
+            spend = rnd.choice([100, 200, 300, 400, 600]) + rnd.uniform(-20, 20)
+            views = 2500 * (spend / 300) ** 0.6 * rnd.uniform(0.9, 1.1)
+            orders = views * rnd.uniform(0.004, 0.012)
+            if billing == "order":
+                spend = orders * 60 * rnd.uniform(0.97, 1.03)
+            days.append(AdDay(START + timedelta(days=k), spend, views, orders, orders * 280))
+        out[("o", i)] = days
+    return out
+
+
+class CreditedTests(SimpleTestCase):
+    def test_views_and_orders_rise_with_spend(self):
+        fits = ad_model.fit_credited(ad_panel())
+        self.assertEqual(fits["impressions"].verdict, "ok")
+        self.assertGreater(fits["impressions"].t, 5)
+
+    def test_extra_orders_cost_more_than_the_average_when_returns_fall(self):
+        data = ad_panel()
+        p = ad_model.fit_credited(data)["orders"]
+        self.assertEqual(p.verdict, "ok")
+        cpo = ad_model.cost_per_order(p, data)
+        self.assertGreater(cpo["extra"], cpo["average"])
+
+    def test_billing_by_views_is_recognised(self):
+        # views-billed: make cost per 1,000 views steady
+        rnd = random.Random(2)
+        data = {}
+        for i in range(20):
+            days = []
+            for k in range(40):
+                views = rnd.uniform(1500, 4000)
+                days.append(AdDay(START + timedelta(days=k), views * 0.1, views, views * rnd.uniform(0.002, 0.02), 0))
+            data[i] = days
+        bc = ad_model.billing_check(data)
+        self.assertTrue(bc["verdict"].startswith("spend looks billed by views"))
+
+    def test_billing_per_order_is_recognised(self):
+        bc = ad_model.billing_check(ad_panel(billing="order"))
+        self.assertTrue(bc["verdict"].startswith("spend looks billed per order"))
+
+    def test_days_without_the_outcome_are_skipped(self):
+        data = ad_panel()
+        data[("o", 0)][0].orders = None
+        self.assertEqual(len(ad_model.outcome_series(data, "orders")[("o", 0)]), 44)
 
 
 class CommandTests(TestCase):

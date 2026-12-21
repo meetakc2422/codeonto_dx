@@ -216,7 +216,7 @@ class Series:
         return math.log1p(max(s, 0) / self.m)
 
 
-def _prep(series: dict, last=None) -> list[Series]:
+def _prep(series: dict, last=None, min_ybar: float = 1.0) -> list[Series]:
     out = []
     for key, days in series.items():
         days = sorted([d for d in days if last is None or d.day <= last], key=lambda d: d.day)
@@ -224,7 +224,7 @@ def _prep(series: dict, last=None) -> list[Series]:
         if len(days) < POOL_MIN_DAYS or len(pos) < 5 or len({round(d.spend, 0) for d in days}) < 3:
             continue
         ybar = statistics.fmean(d.orders for d in days)
-        if ybar < 1:
+        if ybar < min_ybar:
             continue
         s = Series(key, days, ybar=ybar, m=statistics.median(pos), sbar=statistics.fmean(d.spend for d in days), top=max(d.spend for d in days))
         s.gbar = statistics.fmean(s.g(d.spend) for d in days)
@@ -313,8 +313,8 @@ class Pooled:
         return None if spend > s.top else max(spend - s.sbar, 0.0)
 
 
-def fit_pooled(series: dict, backtest: bool = True) -> Pooled:
-    ser = _prep(series)
+def fit_pooled(series: dict, backtest: bool = True, min_ybar: float = 1.0) -> Pooled:
+    ser = _prep(series, min_ybar=min_ybar)
     if len(ser) < POOL_MIN_SERIES:
         return Pooled(f"only {len(ser)} outlet-apps have enough days with spend that varies (need {POOL_MIN_SERIES})", n_series=len(ser))
     main = _panel(ser, date_fe=True)
@@ -329,8 +329,8 @@ def fit_pooled(series: dict, backtest: bool = True) -> Pooled:
     elif p.t < T_NEEDED:
         p.verdict = "no clear effect: the change in orders could be chance"
     if backtest:
-        p.backtest = _pooled_backtest(series)
-    p.lag_check = lag_check(series)
+        p.backtest = _pooled_backtest(series, min_ybar)
+    p.lag_check = lag_check(series, min_ybar)
     return p
 
 
@@ -346,10 +346,10 @@ def _neighbours(series: dict) -> dict:
     return out
 
 
-def lag_check(series: dict) -> dict | None:
+def lag_check(series: dict, min_ybar: float = 1.0) -> dict | None:
     """Does yesterday's spend explain today's orders, and does tomorrow's? Tomorrow's cannot cause today's orders. If it explains them as
     well as yesterday's does, the link between spend and orders is not ads working: spend and demand are moving together."""
-    ser = _prep(_neighbours(series))
+    ser = _prep(_neighbours(series), min_ybar=min_ybar)
     if len(ser) < POOL_MIN_SERIES:
         return None
     fitted = _panel(ser, date_fe=True, lags=True)
@@ -369,12 +369,12 @@ def lag_check(series: dict) -> dict | None:
     return {"series": len(ser), "same": b[0], "same_t": same, "lag": b[1], "lag_t": lag, "lead": b[2], "lead_t": lead, "verdict": verdict}
 
 
-def _pooled_backtest(series: dict) -> dict | None:
+def _pooled_backtest(series: dict, min_ybar: float = 1.0) -> dict | None:
     """Fit on all days but the last POOL_HOLDOUT; predict those days' orders per outlet from the spend that happened. Compared with the
     outlet's plain average and with the same model without the spend term."""
     lastday = max(d.day for days in series.values() for d in days)
     cut = lastday - timedelta(days=POOL_HOLDOUT)
-    ser = _prep(series, last=cut)
+    ser = _prep(series, last=cut, min_ybar=min_ybar)
     if len(ser) < POOL_MIN_SERIES:
         return None
     fitted = _panel(ser, date_fe=False)
@@ -401,3 +401,81 @@ def _pooled_backtest(series: dict) -> dict | None:
     return {"days": POOL_HOLDOUT, "series": len(ser), "predicted": pred_total, "actual": actual_total, "total_error": (pred_total - actual_total) / actual_total,
             "mae": mae, "beats_naive": mae["model"] < mae["naive"], "spend_helps": mae["model"] < mae["no_spend"] * 0.99,
             "spend_gain": 1 - mae["model"] / mae["no_spend"]}
+
+
+# ---------- Credited orders: the part of the picture the ad system itself records ----------
+
+@dataclass
+class AdDay:
+    day: date
+    spend: float
+    impressions: float | None = None
+    orders: float | None = None       # orders the app credits to ads
+    sales: float | None = None        # sales the app credits to ads
+
+
+OUTCOMES = {"impressions": "views from ads", "orders": "orders credited to ads", "sales": "sales credited to ads"}
+AD_MIN_YBAR = {"impressions": 20.0, "orders": 0.5, "sales": 100.0}
+
+
+def outcome_series(ad_series: dict, field_name: str) -> dict:
+    """The pooled model's input for one outcome: the days that have it, with the outcome standing in for `orders`."""
+    out = {}
+    for key, days in ad_series.items():
+        rows = [Day(d.day, getattr(d, field_name), d.spend, 0.0) for d in days if getattr(d, field_name) is not None]
+        if rows:
+            out[key] = rows
+    return out
+
+
+def fit_credited(ad_series: dict) -> dict:
+    """{outcome: Pooled} for views, credited orders and credited sales against spend."""
+    return {k: fit_pooled(outcome_series(ad_series, k), min_ybar=AD_MIN_YBAR[k]) for k in OUTCOMES}
+
+
+def _cv(values: list[float]) -> float | None:
+    values = [v for v in values if v is not None]
+    if len(values) < 8:
+        return None
+    m = statistics.fmean(values)
+    return statistics.pstdev(values) / m if m else None
+
+
+def billing_check(ad_series: dict) -> dict | None:
+    """How the app seems to charge. For each outlet-app: how much does the cost per 1,000 views vary from day to day, and the cost per
+    credited order? Whichever is steadier is what spend follows. Steady cost per order means spend is billed per order, so the link
+    between spend and credited orders is accounting, not an effect."""
+    cpm, cpo = [], []
+    for days in ad_series.values():
+        a = _cv([d.spend / d.impressions * 1000 for d in days if d.impressions and d.spend > 0])
+        b = _cv([d.spend / d.orders for d in days if d.orders and d.spend > 0])
+        if a is not None and b is not None:
+            cpm.append(a)
+            cpo.append(b)
+    if len(cpm) < 10:
+        return None
+    a, b = statistics.median(cpm), statistics.median(cpo)
+    if b < a * 0.5:
+        verdict = "spend looks billed per order: the cost per credited order barely moves, so the link between spend and credited orders is accounting"
+    elif a < b * 0.5:
+        verdict = "spend looks billed by views: the cost per 1,000 views is steady, the cost per order is not, so credited orders do depend on how well the views convert"
+    else:
+        verdict = "no clear billing pattern: neither the cost per view nor the cost per order is much steadier"
+    return {"series": len(cpm), "cv_per_thousand_views": a, "cv_per_order": b, "verdict": verdict}
+
+
+def cost_per_order(p: Pooled, ad_series: dict) -> dict | None:
+    """The average cost of a credited order against the cost of the extra ones from +Rs100 a day, for the middle outlet."""
+    avg, marg = [], []
+    for s in p.series:
+        days = ad_series.get(s.key, [])
+        spent = sum(d.spend for d in days if d.orders is not None)
+        orders = sum(d.orders for d in days if d.orders is not None)
+        extra = p.gain(s, 100) * s.ybar
+        if orders > 0 and spent > 0:
+            avg.append(spent / orders)
+        if extra > 0:
+            marg.append(100 / extra)
+    if not avg or not marg:
+        return None
+    return {"average": statistics.median(avg), "extra": statistics.median(marg)}
