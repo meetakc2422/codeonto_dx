@@ -55,6 +55,30 @@ def send_email(to: list[str], subject: str, body_html: str) -> bool:
         return False
 
 
+def ops_whatsapp(title: str, platform: str, lines: list[str]) -> None:
+    """The team's own WhatsApp copy of a menu or discount alert, to the numbers in ALERT_OPS_WHATSAPP (comma separated; none set
+    means email only). Uses the approved general alert template: title, who, when, app, details. Never raises."""
+    from datetime import datetime, timedelta, timezone
+
+    to = [n.strip() for n in os.getenv("ALERT_OPS_WHATSAPP", "").split(",") if n.strip()]
+    if not to or not lines:
+        return
+    try:
+        from .notify import _fit, _whatsapp
+
+        when = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %I:%M %p")
+        params = [f"{title} ({len(lines)})", "SocialSpork team", when, platform, _fit(lines, cfg.integer("WHATSAPP_GENERIC_DETAILS_MAX", 420))]
+        template = cfg.text("WHATSAPP_TEMPLATE_OPS", cfg.text("WHATSAPP_TEMPLATE_GENERIC", "restaurant_offline_alert"))
+        for n in to:
+            error = _whatsapp(n, template, params)
+            if error:
+                log.warning("WhatsApp to ...%s not sent: %s", n[-4:], error)
+            else:
+                log.info("WhatsApp sent to ...%s: %s", n[-4:], title)
+    except Exception as e:  # noqa: BLE001  the email has gone already; this must not stop the job
+        log.warning("team WhatsApp failed: %s", e)
+
+
 def send_whatsapp(phone: str, brand: str, count: str, when: str, details: str) -> bool:
     import requests
 

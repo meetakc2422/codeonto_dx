@@ -1,12 +1,15 @@
 """Menu damage: what counts as lost, and when it is believed."""
 
+import os
 import sys
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core import alerts, notify  # noqa: E402
 from core.menus import back, compare, quiet, swiggy_items, zomato_items  # noqa: E402
 
 AT = datetime(2026, 12, 17, 10, tzinfo=timezone.utc)
@@ -59,6 +62,20 @@ class Quiet(unittest.TestCase):
     def test_a_quiet_dish_is_left_out_of_the_mail_for_its_outlet_only(self):
         found = [(1, "One", {"dish": "Dal"}), (2, "Two", {"dish": "Dal"})]
         self.assertEqual([n for n, _ in quiet(found, {(1, "Dal")})], ["Two"])
+
+
+class Team(unittest.TestCase):
+    def test_whatsapp_goes_to_each_number_and_to_none_when_unset(self):
+        lines = ["Kendo · Sector 29: Dal (photo removed)"]
+        with mock.patch.object(notify, "_whatsapp", return_value=None) as send:
+            with mock.patch.dict(os.environ, {"ALERT_OPS_WHATSAPP": ""}):
+                alerts.ops_whatsapp("Menu damage", "Zomato", lines)
+            self.assertEqual(send.call_count, 0)
+            with mock.patch.dict(os.environ, {"ALERT_OPS_WHATSAPP": "9000000001, 9000000002"}):
+                alerts.ops_whatsapp("Menu damage", "Zomato", lines)
+        self.assertEqual([c.args[0] for c in send.call_args_list], ["9000000001", "9000000002"])
+        params = send.call_args.args[2]
+        self.assertEqual((params[0], params[1], params[3], params[4]), ("Menu damage (1)", "SocialSpork team", "Zomato", lines[0]))
 
 
 class Shapes(unittest.TestCase):

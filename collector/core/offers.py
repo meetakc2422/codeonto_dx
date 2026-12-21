@@ -229,6 +229,9 @@ def alert(platform: str, changes: list[dict]) -> None:
             f'<p style="color:#57606a">Read from the customer app, as a customer near the outlet sees it. A removed offer may be a platform pulling it or its budget running out: check the offers page of the partner dashboard.</p></div>')
     subject = f"[SocialSpork] {platform.title()}: {gone} offer(s) missing or removed" if gone else f"[SocialSpork] {platform.title()}: {new} new offer(s)"
     alerts.send_email(to, subject, page)
+    # WhatsApp only for what is missing or gone; new offers stay in the mail
+    alerts.ops_whatsapp("Offers missing", platform.title(), [f"{c['name']}: {_label(o)} ({how})" for c in changes
+                        for how, offers in (("not running", c.get("missing", [])), ("removed", c["removed"])) for o in offers])
 
 
 def run(platform: str, read, find_spot=None) -> bool:
