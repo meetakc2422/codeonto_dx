@@ -1,6 +1,7 @@
 """The menu report (staff only): pick an outlet and an app, read its menu from the app, and get the score, the fixes and the ad advice."""
 
 from datetime import timedelta
+import time
 from statistics import median
 
 from django.db.models import Sum
@@ -12,16 +13,19 @@ from rest_framework.response import Response
 from apps.competition import market_api
 from apps.competition.errors import upstream_error
 from apps.competition.markets import MARKETS
-from apps.competition.models import MarketRestaurant
+from apps.competition.models import MarketCompetitor, MarketRestaurant
 from apps.metrics.models import MetricDaily
 from apps.outlets.models import BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
-from . import menu
+from . import menu, menu_facts
+from .models import ZomatoMenuScore
 
 DAYS = 28
 MIN_OPENS = 300  # fewer menu opens than this is too few to judge adding to cart
 MIN_PEERS = 3
+RIVAL_FRESH = timedelta(days=7)
+RIVAL_READS = 8  # competitor menus read in one go, one at a time: more in a hurry gets the server blocked
 
 
 def _sums(outlet_ids, platform: str, first, last) -> dict:
@@ -55,14 +59,48 @@ def cart_figures(outlet, platform: str, day) -> dict:
 
 
 def report(outlet, platform: str, restaurant: MarketRestaurant | None) -> dict:
-    out = {"outlet": outlet.id, "platform": platform, "menu": None}
+    z = zomato_score(outlet) if platform == "zomato" else None
+    out = {"outlet": outlet.id, "platform": platform, "menu": None, "zomato": z}
     scored = restaurant and menu.score(restaurant.items, restaurant.combos, platform)
     if not scored:
         return out
     cart = cart_figures(outlet, platform, timezone.localdate() - timedelta(days=1))
     out["menu"] = {**scored, "name": restaurant.name, "read_at": restaurant.menu_refreshed_at, "cart": cart,
-                   "ads": menu.ad_advice(scored["score"], cart["rate"], cart["usual"], len(scored["fixes"]))}
+                   "ads": menu.ad_advice(z["score"] if z else scored["score"], cart["rate"], cart["usual"], len(scored["fixes"]))}
     return out
+
+
+def _read_rivals(outlet, m, ours: str, place: dict) -> dict:
+    """Read the menus that can't be compared yet or are old (ours first), a few at a time, then compare. waiting says how many are left."""
+    ids = [ours] + [c.restaurant.res_id for c in MarketCompetitor.objects.filter(outlet=outlet, restaurant__platform=m.code).select_related("restaurant")]
+    saved = {r.res_id: r for r in MarketRestaurant.objects.filter(platform=m.code, res_id__in=ids)}
+    old = timezone.now() - RIVAL_FRESH
+    todo = [i for i in ids if i not in saved or not saved[i].menu_refreshed_at or saved[i].menu_refreshed_at < old
+            or not any("addon" in x for x in saved[i].items)]
+    for n, res_id in enumerate(todo[:RIVAL_READS]):
+        if n:
+            time.sleep(1.5)
+        market_api.load_menu(m, res_id, place, force=True)
+    return {**comparison(outlet, ours), "waiting": max(0, len(todo) - RIVAL_READS)}
+
+
+def zomato_score(outlet) -> dict | None:
+    """The latest score Zomato's partner dashboard gave this outlet, as collected."""
+    z = ZomatoMenuScore.objects.filter(outlet=outlet).order_by("-day").first()
+    return z and {"score": z.score, "area_top": z.area_top, "day": z.day.isoformat()}
+
+
+def _row(r: MarketRestaurant, real: dict | None = None) -> dict:
+    return {"name": r.name, "rating": r.rating, "real": real["score"] if real else None, "facts": menu_facts.facts(r.items)}
+
+
+def comparison(outlet, ours: str | None) -> dict:
+    """{us, rivals, missing}: this outlet and the competitors it tracks on Zomato, from the menus last read. Only counted facts are
+    compared; the one score shown is Zomato's own for this outlet. missing is what competitors sell that we don't."""
+    us = MarketRestaurant.objects.filter(platform="zomato", res_id=ours).first() if ours else None
+    tracked = MarketCompetitor.objects.filter(outlet=outlet, restaurant__platform="zomato").select_related("restaurant")
+    return {"us": _row(us, zomato_score(outlet)) if us else None, "rivals": [_row(c.restaurant) for c in tracked],
+            "missing": menu_facts.missing(us.items, [c.restaurant.items for c in tracked]) if us else []}
 
 
 @api_view(["GET", "POST"])
@@ -79,8 +117,13 @@ def menu_report(request):
     m = MARKETS.get(data.get("platform") or "zomato")
     if not m:
         return Response({"detail": "Unknown app"}, status=400)
+    compare = str(data.get("compare") or "") in ("1", "True", "true")
+    if compare and m.code != "zomato":
+        return Response({"detail": "The competitor comparison is for Zomato only."}, status=400)
     if request.method == "GET":
         ours = market_api.our_res_id(outlet, m)[0]
+        if compare:
+            return Response(comparison(outlet, ours))
         return Response(report(outlet, m.code, MarketRestaurant.objects.filter(platform=m.code, res_id=ours).first() if ours else None))
     if not m.configured():
         return Response({"detail": f"Reading menus from {m.name} isn't set up on this server."}, status=400)
@@ -91,6 +134,8 @@ def menu_report(request):
         ours = market_api.our_res_id(outlet, m, find=True)[0]
         if not ours:
             return Response({"detail": f"This outlet has no {m.name} listing linked. Add it under Brands & Outlets."}, status=400)
+        if compare:
+            return Response(_read_rivals(outlet, m, ours, place))
         restaurant = market_api.load_menu(m, ours, place, force=True)
     except m.Error as e:
         return upstream_error(e, staff=True)

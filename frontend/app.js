@@ -3654,7 +3654,20 @@ async function consultMenu() {
     <select id="menuApp">${[["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, n]) => `<option value="${k}" ${k === consultState.app ? "selected" : ""}>${n}</option>`).join("")}</select>
     <button class="btn light" id="menuRead">Read menu now</button>`;
   const ask = { outlet: consultState.outlet, platform: consultState.app };
-  const show = (d) => { body.innerHTML = menuReportHtml(d); };
+  const compare = async (read) => {
+    const box = $("#menuCompare");
+    if (!box) return;
+    box.innerHTML = `<p class="muted">${read ? "Reading competitor menus…" : "Loading…"}</p>`;
+    try {
+      const c = read ? await apiJSON("/staff/consultations/menu", "POST", { ...ask, compare: true }) : await api("/staff/consultations/menu", { ...ask, compare: 1 });
+      box.innerHTML = menuCompareHtml(c);
+    } catch (err) { box.innerHTML = `<p class="muted">${esc(userMessage(err))}</p>`; }
+  };
+  const show = (d) => {
+    body.innerHTML = menuReportHtml(d) + (consultState.app === "zomato"
+      ? '<h4 class="act-sub">Against your competitors</h4><button class="btn blue" id="menuRivals">Compare menus</button><div id="menuCompare"></div>' : "");
+    if ($("#menuRivals")) { $("#menuRivals").onclick = () => compare(true); compare(false); }
+  };
   $("#menuOutlet").onchange = (e) => { consultState.outlet = Number(e.target.value); consultMenu(); };
   $("#menuApp").onchange = (e) => { consultState.app = e.target.value; consultMenu(); };
   $("#menuRead").onclick = async (e) => {
@@ -3670,25 +3683,34 @@ async function consultMenu() {
 function menuReportHtml(d) {
   const m = d.menu;
   if (!m) return '<p class="muted">No menu has been read for this outlet on this app yet. Press <b>Read menu now</b>.</p>';
-  const colour = m.score < 50 ? "#e5584d" : m.score < 70 ? "#f0a020" : "#2e9e5f", len = 2 * Math.PI * 54;
-  const gain = m.fixes.reduce((a, f) => a + f.points, 0);
-  const ring = `<svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Menu score ${m.score} out of 100"><circle cx="66" cy="66" r="54" fill="none" stroke="#e8edf4" stroke-width="12"/>
-    <circle cx="66" cy="66" r="54" fill="none" stroke="${colour}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${(len * m.score / 100).toFixed(0)} ${len.toFixed(0)}" transform="rotate(-90 66 66)"/>
-    <text x="66" y="70" text-anchor="middle" font-size="38" font-weight="700" fill="#0f172a">${m.score}</text><text x="66" y="90" text-anchor="middle" font-size="12" fill="#64748b">menu score</text></svg>`;
-  const head = m.score >= 70 ? "Your menu is in good shape" : m.score >= 50 ? "Your menu can do much better" : "Your menu needs work";
-  const fixes = m.fixes.map((f, i) => `<div class="mr-fix"><span class="mr-n">${i + 1}</span><div class="mr-pts">+${f.points} points</div><b>${esc(f.title)}</b><p>${esc(f.why)}</p>
+  const z = d.zomato, score = z ? z.score : null;
+  const colour = score < 50 ? "#e5584d" : score < 70 ? "#f0a020" : "#2e9e5f", len = 2 * Math.PI * 54;
+  const ring = score == null ? "" : `<svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Zomato menu score"><circle cx="66" cy="66" r="54" fill="none" stroke="#e8edf4" stroke-width="12"/>
+    <circle cx="66" cy="66" r="54" fill="none" stroke="${colour}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${(len * score / 100).toFixed(0)} ${len.toFixed(0)}" transform="rotate(-90 66 66)"/>
+    <text x="66" y="72" text-anchor="middle" font-size="34" font-weight="700" fill="#0f172a">${score}%</text><text x="66" y="92" text-anchor="middle" font-size="11" fill="#64748b">Zomato score</text></svg>`;
+  const head = z?.area_top != null ? (z.area_top > z.score ? `${z.area_top - z.score} points behind the top restaurants near you` : "Level with the top restaurants near you") : "Your menu";
+  const fixes = m.fixes.map((f, i) => `<div class="mr-fix"><span class="mr-n">${i + 1}</span><b>${esc(f.title)}</b><p>${esc(f.why)}</p>
     ${f.dishes.length ? `<details><summary>Show the list</summary><div>${f.dishes.map(esc).join("<br>")}</div></details>` : ""}</div>`).join("");
   const c = m.cart;
   const figures = [c.rate != null ? `${(c.rate * 100).toFixed(0)} of every 100 people who open your menu add to cart${c.usual ? `, against ${(c.usual * 100).toFixed(0)} at ${c.against}` : ""}.` : "",
     c.ad_week ? `Ad spend now: about ₹${c.ad_week.toLocaleString("en-IN")} a week.` : ""].filter(Boolean).join(" ");
-  const parts = m.parts.map((p) => `<span>${esc(p.name)}</span><div class="mr-track"><i style="width:${p.of ? Math.round(p.got / p.of * 100) : 0}%;background:${p.got >= p.of * 0.7 ? "#2e9e5f" : p.got >= p.of * 0.4 ? "#f0a020" : "#e5584d"}"></i></div><span>${p.got}/${p.of}</span>`).join("");
   return `<div class="mr">
-    <div class="mr-hero">${ring}<div><h3>${head}</h3><div class="muted">${esc(m.name)} · ${m.dishes} dishes · read ${new Date(m.read_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
-      ${gain ? `<span class="mr-goal">${m.fixes.length} fix${m.fixes.length > 1 ? "es" : ""} can take you to ${Math.min(100, m.score + gain)}</span>` : ""}</div></div>
-    ${fixes ? `<h4 class="act-sub">Fix these first</h4><div class="mr-grid">${fixes}</div>` : ""}
+    <div class="mr-hero">${ring}<div><h3>${head}</h3><div class="muted">${esc(m.name)} · ${m.dishes} dishes · read ${new Date(m.read_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div></div></div>
+    ${fixes ? `<h4 class="act-sub">To complete your menu</h4><div class="mr-grid">${fixes}</div>` : ""}
     <div class="mr-ads mr-${m.ads.tone}"><span>${m.ads.tone === "good" ? "🟢" : m.ads.tone === "warn" ? "🟠" : "🔴"}</span><div><b>${esc(m.ads.title)}</b><p>${esc(m.ads.why)}</p><small class="muted">${esc(figures)}</small></div></div>
-    <h4 class="act-sub">What makes up the score</h4><div class="mr-parts">${parts}</div>
-    <p class="muted">The score is our own guide to a complete menu. It is not Zomato's or Swiggy's score, and it does not promise more orders. Prices against similar restaurants are not scored yet.</p></div>`;
+</div>`;
+}
+
+// You against the competitors this outlet tracks: only figures counted from the menus, and what they sell that you don't.
+function menuCompareHtml(c) {
+  if (!c.rivals.length) return '<p class="muted">No competitors are tracked for this outlet yet. Add them on the Competitors page, then compare here.</p>';
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const row = (r, us) => `<tr class="${us ? "h-typ" : ""}"><td>${us ? "You" : esc(r.name)}</td>
+    ${r.facts ? `<td>${r.facts.dishes}</td><td>${pct(r.facts.addon)}</td><td>${pct(r.facts.desc)}</td><td>${pct(r.facts.photo)}</td><td>${r.facts.price != null ? `₹${r.facts.price}` : "–"}</td>` : '<td colspan="5" class="muted">menu not read yet</td>'}<td>${r.rating ?? "–"}</td></tr>`;
+  const missing = c.missing?.length ? `<h4 class="act-sub">They sell these, you don't</h4><ul class="mr-says">${c.missing.map((m) => `<li><b>${esc(m.kind)}</b>: ${m.at} of ${c.rivals.length} competitors</li>`).join("")}</ul>` : "";
+  return `<div class="table-wrap"><table class="heat"><thead><tr><th>Restaurant</th><th>Dishes</th><th>With add-ons</th><th>With description</th><th>With photo</th><th>Middle price</th><th>Rating</th></tr></thead>
+    <tbody>${c.us ? row(c.us, true) : ""}${c.rivals.map((r) => row(r)).join("")}</tbody></table></div>${missing}
+    <p class="muted">Counted from each menu as the app shows it.${c.waiting ? ` ${c.waiting} more menus to read: press Compare again.` : ""}</p>`;
 }
 
 async function consultSettings(page) {

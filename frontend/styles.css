@@ -2047,3 +2047,4 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .mr-parts { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 8px 14px; align-items: center; font-size: 13px; }
 .mr-track { height: 9px; background: #e8edf4; border-radius: 5px; overflow: hidden; } .mr-track i { display: block; height: 100%; border-radius: 5px; }
 .mr-hero svg { width: 132px; height: 132px; stroke: none; flex: none; }
+.mr-says { margin: 0 0 8px; padding-left: 20px; font-size: 14px; line-height: 1.9; }

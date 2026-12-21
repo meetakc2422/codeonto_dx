@@ -565,6 +565,7 @@ def menu_once(place: dict, res_id: str) -> dict:
                     "reorder_score": rt.get("progress_value") if rt.get("rating_identifier") == "highly_reordered" else None,
                     "popularity": it.get("search_popularity_score"), "in_stock": it.get("item_state") == "available",
                     "has_photo": bool(it.get("item_image_url")), "image": it.get("item_image_url") or "", "desc": it.get("desc", ""), "alias": it.get("search_alias", ""),
+                    "addon": bool(it.get("modifier_group_ids")), "variants": bool(it.get("groups")),
                     "_personal": personal}
     for i in items.values():
         i.pop("_personal")

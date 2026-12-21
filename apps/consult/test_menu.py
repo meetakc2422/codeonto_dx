@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.competition.models import MarketRestaurant
-from apps.consult import menu, menu_api
+from apps.consult import menu, menu_api, menu_facts
 from apps.consult.tests import Base
 from apps.outlets.models import BrandOutlet
 
@@ -48,6 +48,27 @@ class ScoreTests(SimpleTestCase):
         self.assertEqual(menu.ad_advice(90, 0.2, 0.4, 0)["title"], "Check before adding ads")
         self.assertEqual(tone(90, None, None), "warn")
         self.assertEqual(tone(90, 0.4, 0.4), "good")
+
+
+class FactsTests(SimpleTestCase):
+    def items(self, n=12, addon=True, name="Dish"):
+        return [{**dish(i), "name": f"{name} {i}", "addon": addon, "section": "S"} for i in range(n)]
+
+    def test_the_figures_are_counted(self):
+        got = menu_facts.facts(self.items(addon=False))
+        self.assertEqual((got["dishes"], got["addon"], got["photo"], got["price"]), (12, 0, 1, 200))
+
+    def test_a_short_menu_or_one_without_add_on_data_is_not_compared(self):
+        self.assertIsNone(menu_facts.facts(self.items(n=3)))
+        self.assertIsNone(menu_facts.facts([dish(i) for i in range(20)]))
+
+    def test_what_two_competitors_sell_and_we_do_not(self):
+        rivals = [self.items(name="Chicken Biryani"), self.items(name="Veg Biryani"), self.items(name="Cheese Pizza")]
+        self.assertEqual(menu_facts.missing(self.items(name="Burger"), rivals), [{"kind": "Biryani", "at": 2}])
+
+    def test_missing_add_ons_become_a_fix(self):
+        got = menu.score(self.items(addon=False), [{"name": "Meal"}])
+        self.assertEqual(got["fixes"][0]["key"], "addon")
 
 
 class MenuReportTests(Base):
