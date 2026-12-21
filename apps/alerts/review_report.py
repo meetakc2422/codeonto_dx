@@ -3,24 +3,27 @@
 One email per brand per day, from 10:00 India time (`manage.py send_daily_reports` runs every half hour and calls run()).
 It shows the rating summary (how many reviews, average, 1-2 vs 4-5 stars, by outlet and app), what customers talked about
 (topics, with how many of those reviews were 1-2 stars) and the reviews that need action (1-2 stars, with their text and
-whether they have a reply). A brand with no reviews yesterday gets no email. Not sent when the client cannot open Reviews.
+whether they have a reply). A brand with no reviews and no complaints yesterday gets no email. The
+same figures, with complaints, outlet scorecard and a 7-day trend, are attached as an infographic PDF (review_pdf.py). Not sent when the client cannot open Reviews.
 Every send is logged in alert_deliveries, so nothing is sent twice; a failed send is retried, up to MAX_TRIES."""
 
 import logging
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
-from html import escape
 
 from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone as djtz
 
 from apps.billing.access import unlocked
+from apps.complaints.models import Complaint
 from apps.outlets.models import Brand
 from apps.reviews.models import Review
 from apps.reviews.topics import TOPIC_LABELS, topics_of
 
 from . import opens
 from .models import AlertDelivery
+from .review_email import html_body
+from .review_pdf import build_review_pdf
 from .notify import IST, MAX_TRIES, _cfg
 
 log = logging.getLogger(__name__)
@@ -30,18 +33,44 @@ TOP_TOPICS = 6
 MAX_ACTION = 10  # low-rated reviews listed in full (written ones first); the rest are counted
 MAX_OUTLETS = 8  # outlets listed: the ones with most 1-2 star reviews, then most reviews
 APP = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
+ISSUE = {"missing_items": "Missing items", "wrong_items": "Wrong items", "quality": "Food quality", "quantity": "Quantity",
+         "packaging": "Packaging", "other": "Other", "": "Other"}
+TREND_DAYS = 7
 
 
 def _outlet(o) -> str:
     return o.area or o.outlet_name
 
 
+def _trend(brand, day: date, with_complaints: bool) -> list[dict]:
+    """One row per day for the last TREND_DAYS days plus the one before them, oldest first: {day, reviews, low, avg, complaints}."""
+    first = day - timedelta(days=TREND_DAYS)
+    start, end = datetime.combine(first, time(0), tzinfo=IST), datetime.combine(day, time(0), tzinfo=IST) + timedelta(days=1)
+    ratings, complaints = defaultdict(list), Counter()
+    for at, rating in Review.objects.filter(outlet__brand=brand, outlet__is_active=True, reviewed_at__gte=start, reviewed_at__lt=end).values_list("reviewed_at", "rating"):
+        ratings[at.astimezone(IST).date()].append(None if rating is None else float(rating))
+    if with_complaints:
+        for at in Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).values_list("raised_at", flat=True):
+            complaints[at.astimezone(IST).date()] += 1
+    out = []
+    for i in range(TREND_DAYS + 1):
+        d = first + timedelta(days=i)
+        rated = [v for v in ratings[d] if v is not None]
+        out.append({"day": d, "reviews": len(ratings[d]), "low": sum(v < 3 for v in rated),
+                    "avg": round(sum(rated) / len(rated), 2) if rated else None, "complaints": complaints[d]})
+    return out
+
+
 def build(brand, day: date) -> dict | None:
-    """The figures for `day` (India time), or None when the brand had no reviews that day."""
+    """The figures for `day` (India time), or None when the brand had no reviews and no complaints that day. Complaints are
+    left out (has_complaints False) for a client whose plan or sidebar does not include them."""
     start = datetime.combine(day, time(0), tzinfo=IST)
     rows = list(Review.objects.filter(outlet__brand=brand, outlet__is_active=True, reviewed_at__gte=start, reviewed_at__lt=start + timedelta(days=1))
                 .select_related("outlet").order_by("rating", "-reviewed_at"))
-    if not rows:
+    with_complaints = unlocked(brand.client, "tickets")
+    cases = list(Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=start + timedelta(days=1))
+                 .select_related("outlet").order_by("expires_at", "-raised_at")) if with_complaints else []
+    if not rows and not cases:
         return None
     rated = [float(r.rating) for r in rows if r.rating is not None]
     band = lambda r: "" if r.rating is None else "low" if r.rating < 3 else "mid" if r.rating < 4 else "high"
@@ -61,7 +90,24 @@ def build(brand, day: date) -> dict | None:
             topic_low[t] += band(r) == "low"
     low = sorted((r for r in rows if band(r) == "low"), key=lambda r: (not (r.body or "").strip(), r.rating, -r.reviewed_at.timestamp()))
     outlets = sorted(by_outlet.items(), key=lambda kv: (-sum(band(x) == "low" for x in kv[1]), -len(kv[1])))
+    case_outlets = Counter(_outlet(c.outlet) for c in cases)
+    scorecard = []  # every outlet with a review or a complaint that day, the worst first
+    for n in set(by_outlet) | set(case_outlets):
+        rs = by_outlet.get(n, [])
+        scorecard.append({"name": n, "reviews": len(rs), "avg": avg(rs), "low": sum(band(x) == "low" for x in rs), "complaints": case_outlets[n]})
+    scorecard.sort(key=lambda o: (-(o["low"] + o["complaints"]), o["avg"] if o["avg"] is not None else 9, -o["reviews"], o["name"]))
+    stars = Counter(min(5, max(1, int(float(r.rating) + 0.5))) for r in rows if r.rating is not None)
+    trend = _trend(brand, day, with_complaints)
+    money = lambda cs: round(sum(float(c.refund_amount or 0) for c in cs))
     return {
+        "low_unreplied": sum(r.reply_status != "replied" for r in low), "has_complaints": with_complaints, "complaints": len(cases), "refunds": money(cases), "trend": trend, "scorecard": scorecard,
+        "stars": {n: stars[n] for n in (5, 4, 3, 2, 1)},
+        "complaint_types": [{"name": ISSUE.get(t, t.replace("_", " ").title()), "count": n} for t, n in Counter(c.issue_type for c in cases).most_common()],
+        "cases": [{"type": ISSUE.get(c.issue_type, c.issue_type), "outlet": _outlet(c.outlet), "app": APP.get(c.platform_id, c.platform_id),
+                   "order": c.order_id, "items": c.items[:160], "text": c.issue_detail.strip()[:300], "amount": float(c.refund_amount or 0),
+                   "state": c.platform_status, "open": c.platform_resolved_at is None,
+                   "expires": c.expires_at.astimezone(IST) if c.expires_at else None} for c in cases[:MAX_ACTION]],
+        "cases_more": max(0, len(cases) - MAX_ACTION),
         "brand": brand.name, "day": day, "count": len(rows), "avg": round(sum(rated) / len(rated), 2) if rated else None,
         "low": bands["low"], "mid": bands["mid"], "high": bands["high"], "no_text": no_text,
         "apps": [{"name": APP.get(p, p.title()), "count": len(rs), "avg": avg(rs)} for p, rs in sorted(by_app.items(), key=lambda kv: -len(kv[1]))],
@@ -76,16 +122,12 @@ def build(brand, day: date) -> dict | None:
     }
 
 
-def _bar(n: int, top: int, color: str) -> str:
-    width = max(4, round(220 * n / top)) if top else 4
-    return f'<div style="background:{color};height:10px;width:{width}px;border-radius:5px"></div>'
-
-
 def render(d: dict) -> tuple[str, str, str]:
     """(subject, plain text, HTML). The HTML uses tables and inline styles only, so it looks the same in every mail app."""
     when = f"{d['day'].day} {d['day']:%b %Y}"
     avg = f"{d['avg']:.1f}★" if d["avg"] is not None else "no ratings"
-    subject = f"{d['brand']}: yesterday's reviews, {when} ({d['count']} reviews, {avg})"
+    cases = f", {d['complaints']} complaint{'' if d['complaints'] == 1 else 's'}" if d.get("has_complaints") else ""
+    subject = f"{d['brand']}: yesterday's reviews{' and complaints' if d.get('has_complaints') else ''}, {when} ({d['count']} reviews, {avg}{cases})"
     pct = lambda n: f"{round(100 * n / d['count'])}%" if d["count"] else "0%"
     text = [f"{d['brand']}: reviews on {when}", "", f"{d['count']} reviews, average {avg}",
             f"4-5 stars: {d['high']} ({pct(d['high'])}) · 3 stars: {d['mid']} · 1-2 stars: {d['low']} ({pct(d['low'])})", "",
@@ -102,56 +144,13 @@ def render(d: dict) -> tuple[str, str, str]:
     else:
         text.append("No 1-2 star reviews yesterday.")
     site = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/")
+    if d.get("has_complaints"):
+        text.append(f"Complaints: {d['complaints']}" + (": " + ", ".join(f"{t['name']} {t['count']}" for t in d["complaint_types"]) if d["complaint_types"] else ""))
+    text.append("The full picture is in the attached PDF.")
     reviews_link = d.get("link") or f"{site}/#/reviews"  # the tracked address when sending
     text += ["", f"All reviews: {reviews_link}"]
 
-    e = escape
-    card = 'style="background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 18px;margin:0 0 14px"'
-    tile = lambda big, small, color: (f'<td style="padding:6px 8px;text-align:center"><div style="font-size:26px;font-weight:700;color:{color}">{big}</div>'
-                                      f'<div style="font-size:12px;color:#64748b">{small}</div></td>')
-    h = [f'<div style="font-family:Arial,Helvetica,sans-serif;background:#f4f6fa;padding:18px;color:#0f172a">',
-         f'<div style="max-width:620px;margin:0 auto">',
-         f'<div style="font-size:20px;font-weight:700;margin:0 0 2px">{e(d["brand"])}</div>',
-         f'<div style="font-size:13px;color:#64748b;margin:0 0 14px">Yesterday\'s reviews · {when}</div>',
-         f'<div {card}><table width="100%" cellspacing="0" cellpadding="0"><tr>',
-         tile(d["count"], "reviews", "#0f172a"), tile(avg, "average rating", "#d9480f"),
-         tile(f'{d["high"]}', f"4-5★ · {pct(d['high'])}", "#16a34a"), tile(f'{d["low"]}', f"1-2★ · {pct(d['low'])}", "#dc2626"),
-         '</tr></table></div>']
-    top = max([t["count"] for t in d["topics"]] or [0])
-    no_text = f" · {d['no_text']} rated with no text" if d["no_text"] else ""
-    h.append(f'<div {card}><div style="font-weight:700;margin:0 0 4px">What customers talked about</div>'
-             f'<div style="font-size:12px;color:#64748b;margin:0 0 10px">mentions in written reviews{no_text}</div><table cellspacing="0" cellpadding="0">')
-    for t in d["topics"]:
-        note = f' <span style="color:#dc2626">· {t["low"]} at 1-2★</span>' if t["low"] else ""
-        h.append(f'<tr><td style="font-size:13px;padding:4px 12px 4px 0;white-space:nowrap">{e(t["name"])}</td>'
-                 f'<td style="padding:4px 8px">{_bar(t["count"], top, "#d9480f")}</td><td style="font-size:13px;padding:4px 0">{t["count"]}{note}</td></tr>')
-    if not d["topics"]:
-        h.append('<tr><td style="font-size:13px;color:#64748b">No written reviews yesterday.</td></tr>')
-    h.append('</table></div>')
-    stars = lambda v: f"{v:.1f}★" if v is not None else "–"
-    low_note = lambda x: f' <span style="color:#dc2626">· {x["low"]} at 1-2★</span>' if x.get("low") else ""
-    rows_html = lambda items: "".join(
-        f'<tr><td style="font-size:13px;padding:4px 12px 4px 0">{e(x["name"])}</td><td style="font-size:13px;padding:4px 12px">{x["count"]}</td>'
-        f'<td style="font-size:13px;padding:4px 0;white-space:nowrap">{stars(x["avg"])}{low_note(x)}</td></tr>' for x in items)
-    head = '<tr><td style="font-size:12px;color:#64748b;padding:0 12px 4px 0">{}</td><td style="font-size:12px;color:#64748b;padding:0 12px 4px">reviews</td><td style="font-size:12px;color:#64748b;padding:0 0 4px">average</td></tr>'
-    more_outlets = (f'<div style="font-size:12px;color:#64748b;margin-top:4px">+{d["outlets_more"]} more outlets</div>' if d["outlets_more"] else "")
-    h.append(f'<div {card}><table width="100%" cellspacing="0" cellpadding="0"><tr><td valign="top" width="60%">'
-             f'<table cellspacing="0" cellpadding="0">{head.format("By outlet")}{rows_html(d["outlets"])}</table>{more_outlets}</td>'
-             f'<td valign="top"><table cellspacing="0" cellpadding="0">{head.format("By app")}{rows_html(d["apps"])}</table></td></tr></table></div>')
-    h.append(f'<div {card}><div style="font-weight:700;margin:0 0 10px">Needs action · 1-2 star reviews</div>')
-    for a in d["action"]:
-        status = ('<span style="color:#16a34a">replied</span>' if a["replied"] else '<span style="color:#dc2626;font-weight:700">not replied yet</span>')
-        h.append(f'<div style="border-left:3px solid #dc2626;padding:4px 10px;margin:0 0 10px"><div style="font-size:12px;color:#64748b">'
-                 f'{a["stars"]}★ · {e(a["author"])} · {e(a["outlet"])} · {e(a["app"])} · {status}</div>'
-                 f'<div style="font-size:13px;margin-top:2px;white-space:pre-line">{e(a["text"]) or "<i>Rating only, no text</i>"}</div></div>')
-    if d["action_more"]:
-        h.append(f'<div style="font-size:12px;color:#64748b">…and {d["action_more"]} more on the Reviews page.</div>')
-    if not d["action"]:
-        h.append('<div style="font-size:13px;color:#16a34a">No 1-2 star reviews yesterday.</div>')
-    h.append('</div>')
-    h.append(f'<div style="text-align:center;margin:6px 0 0"><a href="{reviews_link}" style="display:inline-block;background:#2563eb;color:#ffffff;'
-             f'text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px">Open all reviews</a></div></div></div>')
-    return subject, "\n".join(text), "".join(h)
+    return subject, "\n".join(text), html_body(d, when, reviews_link, MAX_OUTLETS)
 
 
 def send(brand, day: date, to: list[str]) -> tuple[str | None, str]:
@@ -163,8 +162,9 @@ def send(brand, day: date, to: list[str]) -> tuple[str | None, str]:
     subject, text, html = render(d)
     msg = EmailMultiAlternatives(subject, text, None, to)
     msg.attach_alternative(html, "text/html")
+    msg.attach(f"{brand.name} - Reviews and complaints - {day:%d %b %Y}.pdf".replace("/", "-"), build_review_pdf(d), "application/pdf")
     msg.send()
-    return None, f"{d['count']} reviews, {d['low']} at 1-2★"
+    return None, f"{d['count']} reviews, {d['low']} at 1-2★" + (f", {d['complaints']} complaints" if d["has_complaints"] else "")
 
 
 def run(now=None, dry_run: bool = False) -> list[str]:

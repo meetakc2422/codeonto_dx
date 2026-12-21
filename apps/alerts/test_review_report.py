@@ -5,6 +5,7 @@ from django.test import TestCase
 
 from apps.alerts import review_report
 from apps.alerts.models import AlertDelivery
+from apps.complaints.models import Complaint
 from apps.masters.models import Industry, Platform
 from apps.outlets.models import Brand, BrandOutlet, Client
 from apps.reviews.models import Review
@@ -45,6 +46,32 @@ class ReviewReportTests(TestCase):
         self.assertIn("Food was cold and tasteless", text)
         self.assertIn("What customers talked about", html)
         self.assertIn("Greedy&#x27;s", html)  # escaped
+
+    def complaint(self, n=1):
+        when = datetime.combine(self.day, datetime.min.time(), tzinfo=review_report.IST) + timedelta(hours=14)
+        return Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id=f"o{n}:1", order_id=f"o{n}",
+                                        issue_type="missing_items", issue_detail="Naan <missing>", refund_amount=120, raised_at=when)
+
+    def test_complaints_are_in_the_infographic_and_the_attached_pdf(self):
+        self.review(1, "Cold food")
+        self.complaint()
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual((d["complaints"], d["refunds"], d["low_unreplied"]), (1, 120, 1))
+        self.assertEqual(d["scorecard"][0], {"name": "Dwarka", "reviews": 1, "avg": 1.0, "low": 1, "complaints": 1})
+        subject, text, html = review_report.render(d)
+        self.assertIn("1 complaint)", subject)
+        for part in ("Needs you today", "Star ratings", "Last 7 days", "What complaints are about", "Missing items", "Outlet scorecard", "Naan &lt;missing&gt;"):
+            self.assertIn(part, html)
+        self.assertLess(len(html.encode()), 100_000)  # Gmail cuts off a longer email
+        review_report.run(now=self.now)
+        name, content, kind = mail.outbox[0].attachments[0]
+        self.assertEqual(kind, "application/pdf")
+        self.assertTrue(content.startswith(b"%PDF"))
+
+    def test_a_day_with_only_complaints_is_still_sent(self):
+        self.complaint()
+        review_report.run(now=self.now)
+        self.assertEqual(len(mail.outbox), 1)
 
     def test_sends_once_from_ten_and_logs_it(self):
         self.review(2, "Paneer was rubbery")

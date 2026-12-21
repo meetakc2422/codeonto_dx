@@ -1,0 +1,263 @@
+"""Yesterday's reviews and complaints as an infographic PDF (A4 portrait), attached to the daily review email. Takes the
+figures review_report.build() collects; draws them, adds nothing of its own."""
+
+import io
+from xml.sax.saxutils import escape
+
+from reportlab.graphics.shapes import Drawing, Rect, String, Wedge
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from apps.metrics.report_pdf import BLUE, F, FB, FS, GREEN, GREY, NAVY, RED, RUPEE, indian
+
+AMBER = colors.HexColor("#E8910C")
+CARD, LINE = colors.HexColor("#F5F7FB"), colors.HexColor("#E3E8F0")
+RED_BG, AMBER_BG, GREEN_BG = colors.HexColor("#FDECEC"), colors.HexColor("#FFF4E0"), colors.HexColor("#E8F7EE")
+STAR_COLOR = {5: GREEN, 4: colors.HexColor("#6CBF84"), 3: AMBER, 2: colors.HexColor("#F2735F"), 1: RED}
+MARGIN = 12 * mm
+W = A4[0] - 2 * MARGIN
+GAP = 8
+
+
+def _style(name, size, font=F, color=NAVY, lead=None, **kw):
+    return ParagraphStyle(name, fontName=font, fontSize=size, leading=lead or size * 1.3, textColor=color, **kw)
+
+
+H = _style("h", 11, FB, spaceBefore=10, spaceAfter=5, keepWithNext=True)
+BODY, SMALL = _style("b", 8.5), _style("s", 7.5, color=GREY)
+HEAD = _style("th", 7.5, FS, colors.white)
+
+
+def _text(d, x, y, s, size=8, font=F, color=NAVY, anchor="start"):
+    d.add(String(x, y, s, fontName=font, fontSize=size, fillColor=color, textAnchor=anchor))
+
+
+def _card(w, h, title=None, fill=CARD):
+    d = Drawing(w, h)
+    d.add(Rect(0, 0, w, h, rx=8, ry=8, fillColor=fill, strokeColor=LINE, strokeWidth=0.6))
+    if title:
+        _text(d, 10, h - 16, title, 9, FB)
+    return d
+
+
+def _delta(now, before, good_when_up: bool):
+    """('▲ 2 vs day before', colour). Flat or unknown is grey."""
+    if now is None or before is None:
+        return "no figure for the day before", GREY
+    diff = round(now - before, 2)
+    if not diff:
+        return "same as the day before", GREY
+    shown = f"{abs(diff):g}"
+    return f"{'▲' if diff > 0 else '▼'} {shown} vs day before", GREEN if (diff > 0) == good_when_up else RED
+
+
+def _kpi(w, label, value, color, delta, week):
+    d = _card(w, 72)
+    _text(d, 10, 56, label, 7.5, FS, GREY)
+    _text(d, 10, 31, value, 21, FB, color)
+    _text(d, 10, 18, delta[0], 6.8, FS, delta[1])
+    _text(d, 10, 8, week, 6.5, F, GREY)
+    return d
+
+
+def _kpis(data):
+    trend = data["trend"]
+    today, before, week = trend[-1], trend[-2], trend[:-1]
+    per_day = lambda k: sum(x[k] for x in week) / len(week)
+    avgs = [x["avg"] for x in week if x["avg"] is not None]
+    cards = [("REVIEWS", str(data["count"]), NAVY, _delta(today["reviews"], before["reviews"], True), f"7-day avg {per_day('reviews'):.1f} a day"),
+             ("AVERAGE RATING", f"{data['avg']:.1f} ★" if data["avg"] is not None else "–", BLUE, _delta(today["avg"], before["avg"], True),
+              f"7-day avg {sum(avgs) / len(avgs):.1f}" if avgs else "no ratings in the last 7 days"),
+             ("1–2★ REVIEWS", str(data["low"]), RED if data["low"] else GREEN, _delta(today["low"], before["low"], False), f"7-day avg {per_day('low'):.1f} a day")]
+    if data["has_complaints"]:
+        refunds = f" · {RUPEE}{indian(data['refunds'])} refunds" if data["refunds"] else ""
+        cards.append(("COMPLAINTS", str(data["complaints"]), RED if data["complaints"] else GREEN, _delta(today["complaints"], before["complaints"], False),
+                      f"7-day avg {per_day('complaints'):.1f} a day{refunds}"))
+    w = (W - GAP * (len(cards) - 1)) / len(cards)
+    return _row([_kpi(w, *c) for c in cards])
+
+
+def _row(drawings):
+    """Drawings side by side with a gap between them."""
+    cells, widths = [], []
+    for i, d in enumerate(drawings):
+        if i:
+            cells.append("")
+            widths.append(GAP)
+        cells.append(d)
+        widths.append(d.width)
+    t = Table([cells], colWidths=widths)
+    t.setStyle(TableStyle([(k, (0, 0), (-1, -1), 0) for k in ("LEFTPADDING", "RIGHTPADDING", "TOPPADDING", "BOTTOMPADDING")] + [("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    return t
+
+
+def _donut(w, h, stars):
+    d = _card(w, h, "Star ratings")
+    total = sum(stars.values())
+    cx, cy, r = 62, (h - 20) / 2, 44
+    angle = 90.0
+    for n, count in stars.items():
+        if not count:
+            continue
+        sweep = 360.0 * count / total
+        if sweep >= 359.9:
+            d.add(Wedge(cx, cy, r, 0, 360, fillColor=STAR_COLOR[n], strokeColor=None))
+        else:
+            d.add(Wedge(cx, cy, r, angle - sweep, angle, fillColor=STAR_COLOR[n], strokeColor=colors.white, strokeWidth=1))
+        angle -= sweep
+    if not total:
+        d.add(Wedge(cx, cy, r, 0, 360, fillColor=LINE, strokeColor=None))
+    d.add(Wedge(cx, cy, 27, 0, 360, fillColor=CARD, strokeColor=None))
+    _text(d, cx, cy - 1, str(total), 15, FB, NAVY, "middle")
+    _text(d, cx, cy - 11, "rated", 6.5, F, GREY, "middle")
+    for i, (n, count) in enumerate(stars.items()):
+        y = cy + 30 - i * 15
+        d.add(Rect(122, y, 8, 8, rx=2, ry=2, fillColor=STAR_COLOR[n], strokeColor=None))
+        _text(d, 135, y + 1, f"{n} ★", 8, FS)
+        _text(d, w - 12, y + 1, f"{count}  ({round(100 * count / total) if total else 0}%)", 8, F, GREY, "end")
+    return d
+
+
+def _trend_chart(w, h, data):
+    days = data["trend"][1:]
+    d = _card(w, h, "Last 7 days")
+    both = data["has_complaints"]
+    d.add(Rect(w - 122 if both else w - 62, h - 15, 7, 7, fillColor=BLUE, strokeColor=None))
+    _text(d, w - 112 if both else w - 52, h - 14.5, "Reviews", 7, F, GREY)
+    if both:
+        d.add(Rect(w - 68, h - 15, 7, 7, fillColor=RED, strokeColor=None))
+        _text(d, w - 58, h - 14.5, "Complaints", 7, F, GREY)
+    top = max([max(x["reviews"], x["complaints"]) for x in days] + [1])
+    slot, base, room = (w - 20) / len(days), 30, h - 66
+    for i, x in enumerate(days):
+        left = 10 + i * slot
+        bars = [(x["reviews"], BLUE)] + ([(x["complaints"], RED)] if both else [])
+        bw = min(12, (slot - 6) / len(bars))
+        start = left + (slot - bw * len(bars)) / 2
+        for j, (v, color) in enumerate(bars):
+            bh = room * v / top
+            d.add(Rect(start + j * bw, base, bw - 1, max(bh, 0.8), fillColor=color, strokeColor=None))
+            if v:
+                _text(d, start + j * bw + (bw - 1) / 2, base + bh + 2, str(v), 6.5, FS, color, "middle")
+        mid = left + slot / 2
+        last = i == len(days) - 1
+        _text(d, mid, 19, f"{x['day']:%a} {x['day'].day}", 6.5, FB if last else F, NAVY if last else GREY, "middle")
+        _text(d, mid, 9, f"{x['avg']:.1f}★" if x["avg"] is not None else "–", 6.5, F, GREY, "middle")
+    return d
+
+
+def _bars(w, h, title, items, color, empty):
+    """items = [(label, count, note)]"""
+    d = _card(w, h, title)
+    if not items:
+        _text(d, 10, h - 36, empty, 8, F, GREEN if "complaint" in empty else GREY)
+        return d
+    top = max(n for _, n, _ in items)
+    for i, (label, n, note) in enumerate(items[:6]):
+        y = h - 34 - i * 15
+        _text(d, 10, y, label[:24], 7.5)
+        room = w - 118 - 56
+        d.add(Rect(112, y - 1, room, 8, rx=4, ry=4, fillColor=LINE, strokeColor=None))
+        d.add(Rect(112, y - 1, max(8, room * n / top), 8, rx=4, ry=4, fillColor=color, strokeColor=None))
+        _text(d, 118 + room, y, str(n), 8, FB)
+        if note:
+            _text(d, w - 8, y, note, 6.5, F, RED, "end")
+    return d
+
+
+def _table(rows, widths, extra=()):
+    t = Table(rows, colWidths=widths, repeatRows=1)
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                           ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                           *extra]))
+    return t
+
+
+def _scorecard(data):
+    """Red: two or more 1–2★ reviews or complaints. Amber: one, or an average under 4. Green: the rest."""
+    both = data["has_complaints"]
+    head = ["Outlet", "Reviews", "Rating", "1–2★"] + (["Complaints"] if both else []) + ["Status"]
+    rows, extra = [[Paragraph(h, HEAD) for h in head]], []
+    for i, o in enumerate(data["scorecard"], 1):
+        bad = o["low"] + o["complaints"]
+        word, bg = ("Act today", RED_BG) if bad >= 2 else ("Watch", AMBER_BG) if bad or (o["avg"] is not None and o["avg"] < 4) else ("Good", GREEN_BG)
+        rows.append([Paragraph(escape(o["name"]), BODY), str(o["reviews"]), f"{o['avg']:.1f} ★" if o["avg"] is not None else "–", str(o["low"])]
+                    + ([str(o["complaints"])] if both else []) + [word])
+        extra.append(("BACKGROUND", (-1, i), (-1, i), bg))
+    n = len(head)
+    widths = [W * 0.34] + [W * 0.66 / (n - 1)] * (n - 1)
+    return _table(rows, widths, [("FONTNAME", (1, 1), (-1, -1), F), ("FONTSIZE", (1, 1), (-1, -1), 8.5), ("FONTNAME", (-1, 1), (-1, -1), FS),
+                                 ("ALIGN", (1, 0), (-1, -1), "CENTER"), *extra])
+
+
+def _review_cards(data):
+    out = []
+    for a in data["action"]:
+        state = f'<font color="#12803F">replied</font>' if a["replied"] else f'<font color="#C4302B" name="{FB}">not replied yet</font>'
+        t = Table([[[Paragraph(f'<font color="#C4302B" name="{FB}">{a["stars"]} ★</font>  {escape(a["outlet"])} · {escape(a["app"])} · {escape(a["author"])} · {state}', SMALL),
+                     Paragraph(escape(a["text"]) or "<i>Rating only, no text</i>", BODY)]]], colWidths=[W])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), CARD), ("LINEBEFORE", (0, 0), (0, -1), 3, RED), ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                               ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        out += [t, Spacer(1, 5)]
+    if data["action_more"]:
+        out.append(Paragraph(f"…and {data['action_more']} more on the Reviews page.", SMALL))
+    return out or [Paragraph("No 1–2★ reviews. Well done.", _style("ok", 9, FS, GREEN))]
+
+
+def _case_table(data):
+    if not data["cases"]:
+        return Paragraph("No complaints. Well done.", _style("ok2", 9, FS, GREEN))
+    rows = [[Paragraph(h, HEAD) for h in ("Outlet", "Problem", "What the customer said", f"Amount ({RUPEE.strip()})", "State")]]
+    for c in data["cases"]:
+        state = escape(c["state"] or ("Open" if c["open"] else "Closed"))
+        if c["open"] and c["expires"]:
+            state += f'<br/><font color="#C4302B">answer by {c["expires"]:%d %b %H:%M}</font>'
+        said = escape(c["text"] or "–") + (f'<br/><font color="#6B7585">{escape(c["items"])}</font>' if c["items"] else "")
+        rows.append([Paragraph(f'{escape(c["outlet"])}<br/><font color="#6B7585">{escape(c["app"])} #{escape(c["order"])}</font>', BODY),
+                     Paragraph(escape(c["type"]), BODY), Paragraph(said, BODY), indian(round(c["amount"])) if c["amount"] else "–", Paragraph(state, BODY)])
+    t = _table(rows, [W * 0.21, W * 0.13, W * 0.38, W * 0.11, W * 0.17], [("FONTNAME", (3, 1), (3, -1), F), ("FONTSIZE", (3, 1), (3, -1), 8.5), ("VALIGN", (0, 1), (-1, -1), "TOP")])
+    return t
+
+
+def _header(data):
+    d = Drawing(W, 56)
+    d.add(Rect(0, 0, W, 56, rx=10, ry=10, fillColor=NAVY, strokeColor=None))
+    _text(d, 14, 32, data["brand"], 17, FB, colors.white)
+    title = "Reviews and complaints" if data["has_complaints"] else "Reviews"
+    _text(d, 14, 14, f"{title} · {data['day']:%A}, {data['day'].day} {data['day']:%b %Y}", 9, F, colors.HexColor("#C7D2E5"))
+    _text(d, W - 14, 24, "SocialSpork", 10, FB, colors.HexColor("#8FC3EC"), "end")
+    return d
+
+
+def build_review_pdf(data: dict) -> bytes:
+    half = (W - GAP) / 2
+    story = [_header(data), Spacer(1, GAP), _kpis(data), Spacer(1, GAP),
+             _row([_donut(half, 140, data["stars"]), _trend_chart(half, 140, data)]), Spacer(1, GAP)]
+    topics = [(t["name"], t["count"], f"{t['low']} at 1–2★" if t["low"] else "") for t in data["topics"]]
+    if data["has_complaints"]:
+        types = [(t["name"], t["count"], "") for t in data["complaint_types"]]
+        story.append(_row([_bars(half, 126, "What reviews talk about", topics, BLUE, "No written reviews."),
+                           _bars(half, 126, "What complaints are about", types, RED, "No complaints.")]))
+    else:
+        story.append(_bars(W, 126, "What reviews talk about", topics, BLUE, "No written reviews."))
+    story += [Paragraph("Outlet scorecard", H), _scorecard(data), Paragraph("Reviews that need a reply or a fix (1–2★)", H), *_review_cards(data)]
+    if data["has_complaints"]:
+        story += [Paragraph("Complaints", H), _case_table(data)]
+        if data["cases_more"]:
+            story.append(Paragraph(f"…and {data['cases_more']} more on the Complaints page.", SMALL))
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont(F, 7)
+        canvas.setFillColor(GREY)
+        canvas.drawString(MARGIN, 7 * mm, f"{data['brand']} · from the figures SocialSpork had when this was sent")
+        canvas.drawRightString(A4[0] - MARGIN, 7 * mm, f"Page {doc.page}")
+        canvas.restoreState()
+
+    out = io.BytesIO()
+    SimpleDocTemplate(out, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=MARGIN, bottomMargin=14 * mm,
+                      title=f"{data['brand']}: reviews and complaints, {data['day']:%d %b %Y}").build(story, onFirstPage=footer, onLaterPages=footer)
+    return out.getvalue()
