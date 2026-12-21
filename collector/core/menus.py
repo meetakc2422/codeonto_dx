@@ -206,6 +206,19 @@ def _watched() -> set[int]:
         return {r["outlet_id"] for r in cur.fetchall()}
 
 
+def quiet(found: list[tuple[int, str, dict]], notes: set[tuple[int, str]]) -> list[tuple[str, dict]]:
+    """(outlet name, change) for the alert mail: without the dishes staff asked not to hear about yet. found = (outlet_id, name, change)."""
+    return [(name, c) for outlet_id, name, c in found if (outlet_id, c["dish"][:300]) not in notes]
+
+
+def _quiet_dishes(platform: str) -> set[tuple[int, str]]:
+    """(outlet_id, dish) with a "Don't alert until" date still ahead, by India's calendar."""
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    with db.transaction() as cur:
+        cur.execute("SELECT outlet_id, dish FROM menu_notes WHERE platform = %s AND quiet_until > %s", (platform, today))
+        return {(r["outlet_id"], r["dish"]) for r in cur.fetchall()}
+
+
 def finish(platform: str) -> None:
     """After a pass: compare every menu read in it. A failure here is logged and never stops the offers check."""
     found = []
@@ -219,11 +232,11 @@ def finish(platform: str) -> None:
         if target["outlet_id"] not in watched:
             continue
         try:
-            found += [(target["name"], c) for c in save(platform, target["outlet_id"], items, datetime.now(timezone.utc))]
+            found += [(target["outlet_id"], target["name"], c) for c in save(platform, target["outlet_id"], items, datetime.now(timezone.utc))]
         except Exception as e:  # noqa: BLE001
             log.warning("%s menus: %s: %s", platform, target["name"], e)
     try:
-        alert(platform, found)
+        alert(platform, quiet(found, _quiet_dishes(platform)))
     except Exception as e:  # noqa: BLE001
         log.warning("%s menus: the mail failed: %s", platform, e)
     log.info("%s menus: %d new change(s)", platform, len(found))

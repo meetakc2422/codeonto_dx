@@ -234,7 +234,8 @@ class MenuNote(models.Model):
     outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
     platform = models.CharField(max_length=10, choices=PLATFORMS)
     dish = models.CharField(max_length=300)
-    note = models.CharField(max_length=500)
+    note = models.CharField(max_length=500, blank=True)
+    quiet_until = models.DateField(null=True, blank=True, help_text="No alert email about this dish before this date")
     by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     updated_at = models.DateTimeField(auto_now=True)
 

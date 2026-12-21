@@ -4090,15 +4090,17 @@ async function menuOutlet(outlet) {
   const gaps = (a) => `<h4 class="act-sub">${PN[a.platform]}: without a photo or description <span class="muted">checked ${timeAgo(a.checked_at)}</span></h4>
     ${a.dishes.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Dish</th><th>Photo</th><th>Description</th><th>Note</th></tr></thead><tbody>
     ${a.dishes.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.photo ? '<b class="ld-weak">Missing</b>' : "Yes"}</td><td>${x.desc ? '<b class="ld-weak">Missing</b>' : "Yes"}</td>
-      <td><input type="text" class="mn-note" maxlength="500" placeholder="Add a note" aria-label="Note for ${esc(x.name)}" data-app="${a.platform}" data-dish="${esc(x.name)}" value="${esc(x.note)}">${x.note ? `<div class="muted">${esc(x.note_by)} · ${timeAgo(x.note_at)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Every dish has both.</p>'}`;
+      <td><div class="mn-noterow" data-app="${a.platform}" data-dish="${esc(x.name)}"><input type="text" class="mn-note" maxlength="500" placeholder="Add a note" aria-label="Note for ${esc(x.name)}" value="${esc(x.note)}">
+      <label class="muted">Don't alert until <input type="date" class="mn-until" value="${x.quiet_until || ""}"></label></div>${x.note_at ? `<div class="muted">Noted ${new Date(x.note_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })} by ${esc(x.note_by)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Every dish has both.</p>'}`;
   $("#menuBody").onclick = null;
   $("#menuBody").innerHTML = `<h3>${esc(outlet.brand)} · ${esc(outletTitle(outlet))}</h3>
     ${d.open.length ? `<h4 class="act-sub">Changed</h4>${table(d.open, false)}` : ""}
     ${d.apps.length ? d.apps.map(gaps).join("") : '<p class="muted">No menu of this outlet has been read yet.</p>'}
     ${d.closed.length ? `<h4 class="act-sub">Closed this week</h4>${table(d.closed, true)}` : ""}`;
-  // saved on leaving the box or pressing Enter; the page is not redrawn, so the next note can be typed straight away
-  $("#menuBody").querySelectorAll(".mn-note").forEach((box) => box.addEventListener("change", async () => {
-    try { await apiJSON("/staff/menu-notes", "POST", { outlet_id: outlet.id, platform: box.dataset.app, dish: box.dataset.dish, note: box.value }); toast(box.value.trim() ? "Note saved" : "Note removed"); }
+  // saved on leaving a box or pressing Enter; the page is not redrawn, so the next note can be typed straight away
+  $("#menuBody").querySelectorAll(".mn-noterow").forEach((row) => row.addEventListener("change", async () => {
+    const note = row.querySelector(".mn-note").value, until = row.querySelector(".mn-until").value;
+    try { await apiJSON("/staff/menu-notes", "POST", { outlet_id: outlet.id, platform: row.dataset.app, dish: row.dataset.dish, note, quiet_until: until }); toast(note.trim() || until ? "Note saved" : "Note removed"); }
     catch (err) { toast(userMessage(err)); }
   }));
   $("#menuBody").querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {

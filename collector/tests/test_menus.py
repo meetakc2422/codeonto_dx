@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.menus import back, compare, swiggy_items, zomato_items  # noqa: E402
+from core.menus import back, compare, quiet, swiggy_items, zomato_items  # noqa: E402
 
 AT = datetime(2026, 12, 17, 10, tzinfo=timezone.utc)
 
@@ -53,6 +53,12 @@ class Losses(unittest.TestCase):
         self.assertFalse(back(change, {"1": dish(photo="")}))
         self.assertTrue(back(change, {"1": dish()}))
         self.assertTrue(back({**change, "kind": "price", "old": "200"}, {"1": dish()}))
+
+
+class Quiet(unittest.TestCase):
+    def test_a_quiet_dish_is_left_out_of_the_mail_for_its_outlet_only(self):
+        found = [(1, "One", {"dish": "Dal"}), (2, "Two", {"dish": "Dal"})]
+        self.assertEqual([n for n, _ in quiet(found, {(1, "Dal")})], ["Two"])
 
 
 class Shapes(unittest.TestCase):

@@ -56,6 +56,10 @@ class MenuChangesApi(TestCase):
         self.assertEqual((dish()["note"], dish()["note_by"]), ("Shoot on Friday", "s"))
         note("")
         self.assertEqual(dish()["note"], "")
+        body = {"outlet_id": self.outlet.id, "platform": "zomato", "dish": "Bare", "note": "", "quiet_until": "2026-12-25"}
+        self.assertEqual(self.api.post("/api/staff/menu-notes", body, format="json").status_code, 200)
+        self.assertEqual(str(dish()["quiet_until"]), "2026-12-25")
+        self.assertEqual(self.api.post("/api/staff/menu-notes", {**body, "quiet_until": "soon"}, format="json").status_code, 400)
 
     def test_only_staff_see_anything(self):
         self.api.force_authenticate(get_user_model().objects.create_user("o", password="x"))

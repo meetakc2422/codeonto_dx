@@ -1,6 +1,6 @@
 """Staff page 'Menu': what our outlets' menus lost or had changed, as found by the collector's 2-hourly look (collector/core/menus.py)."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.db import transaction
 from django.db.models import Count
@@ -69,10 +69,11 @@ def menu_changes(request):
     if not outlet.isdigit():
         return Response(_overview())
     changes = MenuChange.objects.filter(outlet_id=outlet).defer("photo")
-    notes = {(n.platform, n.dish): {"note": n.note, "note_by": n.by.get_full_name() or n.by.get_username() if n.by else "", "note_at": n.updated_at}
+    notes = {(n.platform, n.dish): {"note": n.note, "note_by": n.by.get_full_name() or n.by.get_username() if n.by else "", "note_at": n.updated_at,
+                                   "quiet_until": n.quiet_until}
              for n in MenuNote.objects.filter(outlet_id=outlet).select_related("by")}
     apps = [{"platform": m.platform, "checked_at": m.checked_at,
-             "dishes": [{**d, **notes.get((m.platform, d["name"][:300]), {"note": ""})} for d in gaps(m.items)]}
+             "dishes": [{**d, **notes.get((m.platform, d["name"][:300]), {"note": "", "quiet_until": None})} for d in gaps(m.items)]}
             for m in OutletMenu.objects.filter(outlet_id=outlet).order_by("platform")]
     return Response({"apps": apps, "open": [_row(c) for c in changes.filter(fixed_at__isnull=True).order_by("-seen_at")[:SHOWN]],
                      "closed": [_row(c) for c in changes.filter(fixed_at__gte=timezone.now() - RECENT).order_by("-fixed_at")[:100]]})
@@ -123,14 +124,21 @@ def menu_watch(request):
 @api_view(["POST"])
 @permission_classes([IsStaff])
 def menu_note(request):
-    """{outlet_id, platform, dish, note}: keep a note on a dish; an empty note removes it."""
+    """{outlet_id, platform, dish, note, quiet_until}: keep a note on a dish, and optionally a date (YYYY-MM-DD) before which it
+    raises no alert email. With both empty it is removed."""
     data = request.data
     outlet = str(data.get("outlet_id") or "")
     platform, dish, note = data.get("platform"), str(data.get("dish") or "")[:300], str(data.get("note") or "").strip()[:500]
     if not outlet.isdigit() or platform not in dict(PLATFORMS) or not dish or not BrandOutlet.objects.filter(pk=outlet).exists():
         return Response({"detail": "Pick a dish"}, status=400)
-    if note:
-        MenuNote.objects.update_or_create(outlet_id=outlet, platform=platform, dish=dish, defaults={"note": note, "by": request.user})
+    said = str(data.get("quiet_until") or "")
+    try:
+        until = date.fromisoformat(said) if said else None
+    except ValueError:
+        return Response({"detail": "That date isn't valid"}, status=400)
+    if note or until:
+        MenuNote.objects.update_or_create(outlet_id=outlet, platform=platform, dish=dish,
+                                          defaults={"note": note, "quiet_until": until, "by": request.user})
     else:
         MenuNote.objects.filter(outlet_id=outlet, platform=platform, dish=dish).delete()
     return Response({})
