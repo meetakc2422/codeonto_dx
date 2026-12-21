@@ -1,0 +1,104 @@
+"""Staff page 'Discounts': the coupons each of our outlets shows on Zomato and Swiggy right now (read by the collector every
+2 hours), the list of coupons that are meant to run, and what appeared or vanished lately."""
+
+from django.utils import timezone
+from rest_framework.decorators import api_view
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
+
+from apps.outlets.access import is_staff
+from apps.outlets.models import BrandOutlet
+
+from .models import PLATFORMS, ExpectedOffer, OfferChange, OutletOffers
+
+CHANGES_SHOWN = 100
+
+
+def _staff(request):
+    if not is_staff(request.user):
+        raise PermissionDenied("Only SocialSpork staff can see discounts.")
+
+
+def offer_key(code: str, text: str) -> str:
+    """Same as the collector: the code, or the text when there is none."""
+    return (code or "").strip().upper() or " ".join((text or "").lower().split())
+
+
+def _outlet_name(o: BrandOutlet) -> str:
+    return o.display_name
+
+
+@api_view(["GET", "POST"])
+def discounts(request):
+    _staff(request)
+    if request.method == "POST":
+        return _add_expected(request)
+    live = {(r.outlet_id, r.platform): r for r in OutletOffers.objects.all()}
+    expected: dict = {}
+    for e in ExpectedOffer.objects.all():
+        expected.setdefault((e.outlet_id, e.platform), []).append(e)
+    rows, missing_total = [], 0
+    for o in BrandOutlet.objects.filter(is_active=True).select_related("brand").order_by("brand__name", "outlet_name"):
+        for code, _ in PLATFORMS:
+            if not getattr(o, f"{code}_id", None) and not live.get((o.id, code)):
+                continue
+            r = live.get((o.id, code))
+            running = {offer_key(x.get("code"), x.get("text")) for x in (r.offers if r else [])}
+            exp = [{"id": e.id, "code": e.code, "text": e.text, "is_active": e.is_active,
+                    "missing": bool(r) and e.is_active and e.key not in running} for e in expected.get((o.id, code), [])]
+            missing = sum(1 for e in exp if e["missing"])
+            missing_total += missing
+            rows.append({"outlet_id": o.id, "outlet": _outlet_name(o), "brand": o.brand.name, "platform": code,
+                         "offers": (r.offers if r else []), "checked_at": r.checked_at if r else None,
+                         "changed_at": r.changed_at if r else None, "expected": exp, "missing": missing})
+    names = {o.id: _outlet_name(o) for o in BrandOutlet.objects.filter(id__in={c.outlet_id for c in OfferChange.objects.order_by("-seen_at")[:CHANGES_SHOWN]}).select_related("brand")}
+    changes = [{"outlet": names.get(c.outlet_id, ""), "platform": c.platform, "kind": c.kind, "code": c.code, "text": c.text, "seen_at": c.seen_at}
+               for c in OfferChange.objects.order_by("-seen_at")[:CHANGES_SHOWN]]
+    checked = [r["checked_at"] for r in rows if r["checked_at"]]
+    return Response({"rows": rows, "changes": changes,
+                     "summary": {"outlets_checked": len(checked), "outlets_listed": len(rows), "missing": missing_total,
+                                 "last_check": max(checked) if checked else None}})
+
+
+def _add_expected(request):
+    """Add one expected coupon by hand ({outlet_id, platform, code, text}), or {outlet_id, platform, from_running: true} to take
+    everything running now."""
+    outlet = BrandOutlet.objects.filter(pk=request.data.get("outlet_id")).first()
+    platform = request.data.get("platform")
+    if not outlet or platform not in dict(PLATFORMS):
+        return Response({"detail": "Pick an outlet and a platform"}, status=400)
+    if request.data.get("from_running"):
+        live = OutletOffers.objects.filter(outlet=outlet, platform=platform).first()
+        if not live or not live.offers:
+            return Response({"detail": "Nothing has been read for this outlet yet"}, status=400)
+        pairs = [(o.get("code", ""), o.get("text", "")) for o in live.offers]
+    else:
+        code, text = (request.data.get("code") or "").strip(), (request.data.get("text") or "").strip()
+        if not (code or text):
+            return Response({"detail": "Enter a coupon code or the offer's text"}, status=400)
+        pairs = [(code, text)]
+    added = 0
+    for code, text in pairs:
+        k = offer_key(code, text)
+        if not k:
+            continue
+        _, made = ExpectedOffer.objects.get_or_create(outlet=outlet, platform=platform, key=k[:300],
+                                                      defaults={"code": code[:60], "text": text[:300]})
+        added += made
+    return Response({"added": added}, status=201)
+
+
+@api_view(["POST", "DELETE"])
+def expected_offer(request, offer_id: int):
+    """POST {is_active} switches a coupon on or off (off = ended on purpose, no alert); DELETE removes it from the list."""
+    _staff(request)
+    e = ExpectedOffer.objects.filter(pk=offer_id).first()
+    if not e:
+        return Response({"detail": "Not found"}, status=404)
+    if request.method == "DELETE":
+        e.delete()
+        return Response(status=204)
+    e.is_active = bool(request.data.get("is_active"))
+    e.last_alerted_at = None
+    e.save(update_fields=["is_active", "last_alerted_at"])
+    return Response({"ok": True})

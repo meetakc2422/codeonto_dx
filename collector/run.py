@@ -9,6 +9,8 @@
     python run.py all session --check              # validate .env only, no external calls
     python run.py worker                           # keep running: do login refreshes staff ask for on the Sessions page
     python run.py alerts send --every 15           # WhatsApp/email: low reviews, payout problems, ad spikes
+    python run.py all offers --seed               # once: save the coupons running now as the expected list (then edit it in admin)
+    python run.py all offers --every 120          # live coupons on both apps, mails ops when an expected one is missing
     python run.py alerts health                    # daily: email ops the outlets whose data stopped arriving
     python run.py swiggy payouts --start 2026-10-01 --end 2026-11-09   # one-off: these dates instead of the usual window
     python run.py zomato business --res-id 22222916 --start 2026-06-01 # one-off: only these outlets
@@ -39,8 +41,8 @@ from core.common import ConfigError, log, session_path, setup_logging  # noqa: E
 # per-account jobs or run_all(accounts, headless, force) for jobs that need every account
 # at once (e.g. outlets, to know what disappeared). Add a job: one module + one line here.
 TASKS = {
-    "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu", "dining_cycles": "zomato.dining_cycles"},
-    "swiggy": {"session": "swiggy.session", "outlets": "swiggy.outlets", "reviews": "swiggy.reviews", "stockouts": "swiggy.stockouts", "orders": "swiggy.orders", "business": "swiggy.business", "business_yesterday": "swiggy.business_yesterday", "payouts": "swiggy.payouts", "complaints": "swiggy.complaints", "ratings": "swiggy.ratings", "replies": "swiggy.replies"},
+    "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu", "dining_cycles": "zomato.dining_cycles", "offers": "zomato.offers"},
+    "swiggy": {"session": "swiggy.session", "outlets": "swiggy.outlets", "reviews": "swiggy.reviews", "stockouts": "swiggy.stockouts", "orders": "swiggy.orders", "business": "swiggy.business", "business_yesterday": "swiggy.business_yesterday", "payouts": "swiggy.payouts", "complaints": "swiggy.complaints", "ratings": "swiggy.ratings", "replies": "swiggy.replies", "offers": "swiggy.offers"},
     "alerts": {"send": "core.notify", "health": "core.health", "odd": "core.odd_data"},
     "google": {"session": "google_business.session", "outlets": "google_business.outlets", "reviews": "google_business.reviews", "performance": "google_business.performance", "profile": "google_business.profile"},
 }
@@ -230,6 +232,7 @@ def main() -> int:
     parser.add_argument("--start", "--from", dest="start", metavar="YYYY-MM-DD",
                         help="business, item_sales, complaints, payouts, dining_cycles, swiggy reviews: start of the dates to fetch")
     parser.add_argument("--end", "--to", dest="end", metavar="YYYY-MM-DD", help="end of the dates to fetch (default: the job's usual end)")
+    parser.add_argument("--seed", action="store_true", help="offers: save what is running now as each outlet's expected coupons (adds only, sends no alert)")
     parser.add_argument("--dry-run", action="store_true", help="swiggy business_yesterday: ask for a few outlets and print what came back; save nothing")
     parser.add_argument("--res-id", action="append", help="only these outlets (repeatable or comma separated)")
     args = parser.parse_args()
@@ -247,6 +250,8 @@ def main() -> int:
         parser.error("--start is after --end")
     if args.dry_run:
         os.environ["SWIGGY_T1_DRY_RUN"] = "1"
+    if args.seed:
+        os.environ["OFFERS_SEED"] = "1"
     if args.res_id:
         os.environ["ONLY_RES_IDS"] = ",".join(x.strip() for v in args.res_id for x in v.split(",") if x.strip())
 

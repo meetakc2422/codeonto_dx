@@ -1,0 +1,51 @@
+from datetime import timedelta
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.masters.models import Industry
+from apps.outlets.models import Brand, BrandOutlet, Client
+
+from .models import ExpectedOffer, OfferChange, OutletOffers
+
+User = get_user_model()
+
+
+class DiscountsApi(TestCase):
+    def setUp(self):
+        client = Client.objects.create(name="Acme")
+        self.outlet = BrandOutlet.objects.create(brand=Brand.objects.create(client=client, name="Kendo", industry=Industry.objects.first()), outlet_name="Sector 29")
+        self.staff, self.other = User.objects.create_user("s", password="x", is_staff=True), User.objects.create_user("o", password="x")
+        OutletOffers.objects.create(outlet=self.outlet, platform="zomato", res_id="1", checked_at=timezone.now(),
+                                    offers=[{"text": "Flat ₹100 OFF", "code": "SAVE100"}])
+
+    def api(self, user):
+        c = APIClient()
+        c.force_login(user)
+        return c
+
+    def test_staff_only(self):
+        self.assertEqual(self.api(self.other).get("/api/staff/discounts").status_code, 403)
+        self.assertEqual(self.api(self.staff).get("/api/staff/discounts").status_code, 200)
+
+    def test_missing_expected_is_flagged_and_running_one_is_not(self):
+        a = self.api(self.staff)
+        self.assertEqual(a.post("/api/staff/discounts", {"outlet_id": self.outlet.id, "platform": "zomato", "from_running": True}, format="json").json()["added"], 1)
+        a.post("/api/staff/discounts", {"outlet_id": self.outlet.id, "platform": "zomato", "code": "welcome50"}, format="json")
+        d = a.get("/api/staff/discounts").json()
+        row = next(r for r in d["rows"] if r["platform"] == "zomato")
+        self.assertEqual(row["missing"], 1)
+        self.assertEqual([e["code"] for e in row["expected"] if e["missing"]], ["welcome50"])
+        self.assertEqual(d["summary"]["missing"], 1)
+
+    def test_switching_off_stops_it_counting_as_missing(self):
+        e = ExpectedOffer.objects.create(outlet=self.outlet, platform="zomato", key="WELCOME50", code="WELCOME50")
+        self.assertEqual(self.api(self.staff).post(f"/api/staff/discounts/expected/{e.id}", {"is_active": False}, format="json").status_code, 200)
+        row = next(r for r in self.api(self.staff).get("/api/staff/discounts").json()["rows"] if r["platform"] == "zomato")
+        self.assertEqual(row["missing"], 0)
+
+    def test_changes_are_listed(self):
+        OfferChange.objects.create(outlet=self.outlet, platform="zomato", kind="removed", code="SAVE100", seen_at=timezone.now() - timedelta(hours=1))
+        self.assertEqual(self.api(self.staff).get("/api/staff/discounts").json()["changes"][0]["code"], "SAVE100")

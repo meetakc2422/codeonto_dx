@@ -9,6 +9,7 @@ const ICONS = {
   reviews: '<path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8 5.8 21l1.2-6.9-5-4.9 6.9-1z"/>',
   ai_replies: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
   activity: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  discounts: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
   reply_service: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h7M8.5 14.5h4"/>',
   listings: '<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>',
   reports: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
@@ -282,7 +283,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("discounts", "Discounts")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -446,6 +447,13 @@ async function render() {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
     try { await renderSessions(page); }
+    catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
+    return;
+  }
+  if (route === "discounts") {
+    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
+    $("#filters").style.display = "none";
+    try { await renderDiscounts(page); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
@@ -3476,6 +3484,62 @@ async function consultSettings(page) {
     try { await apiJSON("/staff/consultations/settings", "PUT", body); toast("Saved"); }
     catch (err) { toast(userMessage(err)); }
     b.disabled = false;
+  }));
+}
+
+// ---------- staff: coupons running on Zomato / Swiggy for our outlets, what should be running, and what changed ----------
+const discountsView = { platform: "", problems: false };
+async function renderDiscounts(page) {
+  const d = await api("/staff/discounts");
+  const PN = { zomato: "Zomato", swiggy: "Swiggy" };
+  const offerLine = (o) => `<div>${o.code ? `<b>${esc(o.code)}</b> ` : ""}<span class="muted">${esc(o.text)}</span></div>`;
+  const rows = d.rows.filter((r) => (!discountsView.platform || r.platform === discountsView.platform) && (!discountsView.problems || r.missing));
+  const s = d.summary;
+  page.innerHTML = `<div class="page-head"><h2>Discounts</h2><p class="muted">The coupons customers see on each outlet's Zomato and Swiggy page, read by the collector every 2 hours. List the coupons that are meant to run, and ops are emailed when one is missing.</p></div>
+    <div class="act-tiles"><div class="act-tile"><span class="muted">Outlets read</span><b>${s.outlets_checked} / ${s.outlets_listed}</b></div>
+      <div class="act-tile"><span class="muted">Coupons missing</span><b style="${s.missing ? "color:var(--red)" : ""}">${s.missing}</b></div>
+      <div class="act-tile"><span class="muted">Last check</span><b>${s.last_check ? timeAgo(s.last_check) : "never"}</b></div></div>
+    <div class="card" style="margin-top:14px"><div class="card-head"><h3>Outlets</h3>
+      <div><select id="dscPlatform"><option value="">Both platforms</option><option value="zomato">Zomato</option><option value="swiggy">Swiggy</option></select>
+      <label style="margin-left:10px"><input type="checkbox" id="dscProblems"> Only outlets with a missing coupon</label></div></div>
+      ${rows.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th>Running now</th><th>Meant to run</th><th>Checked</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><b>${esc(r.outlet)}</b><div class="muted">${PN[r.platform]}</div></td>
+        <td>${r.checked_at ? (r.offers.length ? r.offers.map(offerLine).join("") : '<span class="muted">No offers shown</span>') : '<span class="muted">not read yet</span>'}</td>
+        <td>${r.expected.map((e) => `<div style="${e.missing ? "color:var(--red);font-weight:600" : e.is_active ? "" : "opacity:.5"}">
+            ${e.missing ? "⚠ " : ""}${e.code ? `<b>${esc(e.code)}</b> ` : ""}${esc(e.text)}${e.missing ? " — not running" : e.is_active ? "" : " (ended)"}
+            <button class="btn light" data-toggle="${e.id}|${e.is_active ? 0 : 1}" style="padding:0 6px">${e.is_active ? "Ended" : "Resume"}</button>
+            <button class="btn light" data-del="${e.id}" style="padding:0 6px" title="Remove from the list">✕</button></div>`).join("") || '<span class="muted">nothing listed: no alerts</span>'}
+          <div style="margin-top:6px">${r.offers.length ? `<button class="btn light" data-running="${r.outlet_id}|${r.platform}">Add all running</button> ` : ""}<button class="btn light" data-add="${r.outlet_id}|${r.platform}">Add a coupon</button></div></td>
+        <td class="nowrap">${r.checked_at ? timeAgo(r.checked_at) : "—"}${r.changed_at ? `<div class="muted">changed ${timeAgo(r.changed_at)}</div>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>` : '<p class="muted" style="margin:12px 0">Nothing to show. Offers appear once the collector has run: <code>python run.py all offers --every 120</code>.</p>'}</div>
+    <div class="card" style="margin-top:14px"><div class="card-head"><h3>Recent changes</h3></div>
+      ${d.changes.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>When</th><th>Outlet</th><th></th><th>Offer</th></tr></thead><tbody>
+      ${d.changes.map((c) => `<tr><td class="nowrap">${timeAgo(c.seen_at)}</td><td>${esc(c.outlet)} <span class="muted">${PN[c.platform]}</span></td>
+        <td style="${c.kind === "removed" ? "color:var(--red);font-weight:600" : "color:#12a150"}">${c.kind === "removed" ? "Removed" : "Added"}</td>
+        <td>${c.code ? `<b>${esc(c.code)}</b> ` : ""}<span class="muted">${esc(c.text)}</span></td></tr>`).join("")}</tbody></table></div>` : '<p class="muted" style="margin:12px 0">No changes seen yet.</p>'}</div>`;
+  const again = () => renderDiscounts(page);
+  const fail = (err) => toast(`Couldn't save: ${userMessage(err)}`);
+  page.querySelector("#dscPlatform").value = discountsView.platform;
+  page.querySelector("#dscProblems").checked = discountsView.problems;
+  page.querySelector("#dscPlatform").addEventListener("change", (e) => { discountsView.platform = e.target.value; again(); });
+  page.querySelector("#dscProblems").addEventListener("change", (e) => { discountsView.problems = e.target.checked; again(); });
+  page.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("click", async () => {
+    const [id, on] = b.dataset.toggle.split("|");
+    try { await apiJSON(`/staff/discounts/expected/${id}`, "POST", { is_active: on === "1" }); again(); } catch (err) { fail(err); }
+  }));
+  page.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
+    try { await api(`/staff/discounts/expected/${b.dataset.del}`, {}, { method: "DELETE" }); again(); } catch (err) { fail(err); }
+  }));
+  page.querySelectorAll("[data-running]").forEach((b) => b.addEventListener("click", async () => {
+    const [outlet_id, platform] = b.dataset.running.split("|");
+    try { await apiJSON("/staff/discounts", "POST", { outlet_id: Number(outlet_id), platform, from_running: true }); again(); } catch (err) { fail(err); }
+  }));
+  page.querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", async () => {
+    const [outlet_id, platform] = b.dataset.add.split("|");
+    const code = (prompt("Coupon code that should be running (leave empty for an offer with no code):") ?? null);
+    if (code === null) return;
+    const text = code.trim() ? "" : (prompt("The offer's text as the app shows it, e.g. Items starting at ₹99:") || "");
+    try { await apiJSON("/staff/discounts", "POST", { outlet_id: Number(outlet_id), platform, code, text }); again(); } catch (err) { fail(err); }
   }));
 }
 

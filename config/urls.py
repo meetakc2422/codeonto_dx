@@ -37,7 +37,7 @@ from apps.alerts import api as alerts
 from apps.integrations import google_oauth, instagram
 from apps.assistant import api as assistant
 from apps.competition import api as competition
-from apps.competition import head_to_head, market_api, market_export, photos
+from apps.competition import head_to_head, market_api, market_export, offers_api, photos
 from apps.activity import api as activity
 from apps.consult import api as consult
 from apps.consult import page as consult_page
@@ -73,6 +73,8 @@ api = [
     path("staff/consultations/build", consult.build),
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
+    path("staff/discounts", offers_api.discounts),
+    path("staff/discounts/expected/<int:offer_id>", offers_api.expected_offer),
     path("staff/sessions", sessions_api.platform_sessions),
     path("staff/sessions/alerts", sessions_api.session_alerts),
     path("staff/reply-service", reply_service.reply_service),

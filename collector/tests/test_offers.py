@@ -1,0 +1,81 @@
+"""Live offers: telling one offer from another, and what counts as added or removed."""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from core.offers import clean, diff, key  # noqa: E402
+from swiggy.offers import parse as swiggy_parse  # noqa: E402
+
+try:
+    from zomato.offers import parse as zomato_parse  # noqa: E402
+except ImportError:  # menu_proxy needs requests, which only the collector's venv has
+    zomato_parse = None
+
+
+def o(text="", code=""):
+    return {"text": text, "code": code}
+
+
+class Keys(unittest.TestCase):
+    def test_code_wins_and_ignores_case(self):
+        self.assertEqual(key(o("Flat ₹100 OFF", "save100")), key(o("another wording", "SAVE100")))
+
+    def test_without_a_code_the_text_is_the_key(self):
+        self.assertEqual(key(o("Items  starting at ₹99")), key(o("items starting at ₹99")))
+
+    def test_clean_drops_blanks_and_repeats(self):
+        self.assertEqual(clean([o("A", "X1"), o("A again", "x1"), o(), o("B")]), [o("A", "X1"), o("B")])
+
+
+class Diff(unittest.TestCase):
+    def test_removed_and_added(self):
+        added, removed = diff([o("A", "X1"), o("B", "X2")], [o("B", "X2"), o("C", "X3")])
+        self.assertEqual([x["code"] for x in added], ["X3"])
+        self.assertEqual([x["code"] for x in removed], ["X1"])
+
+    def test_no_change(self):
+        self.assertEqual(diff([o("A", "X1")], [o("A changed words", "X1")]), ([], []))
+
+    def test_everything_gone(self):
+        self.assertEqual(len(diff([o("A", "X1"), o("B")], [])[1]), 2)
+
+
+class SwiggyParse(unittest.TestCase):
+    def test_header_offers_with_codes(self):
+        resp = {"success": {"cards": [{"card": {"card": {"@type": "type.googleapis.com/swiggy.presentation.food.v2.CompactMenuHeader",
+                "offers": {"offers": [{"info": {"header": "60% OFF UPTO ₹120", "description": "ABOVE ₹199", "couponCode": "USE TRYNEW"}},
+                                      {"info": {"header": "Free delivery", "description": "", "couponCode": ""}}]}}}}]}}
+        self.assertEqual(swiggy_parse(resp), [o("60% OFF UPTO ₹120 ABOVE ₹199", "TRYNEW"), o("Free delivery")])
+
+    def test_no_header_means_no_offers(self):
+        self.assertEqual(swiggy_parse({"success": {"cards": []}}), [])
+
+
+class Alert(unittest.TestCase):
+    def test_a_missing_expected_offer_is_mailed_once_and_not_repeated_as_removed(self):
+        from unittest import mock
+
+        from core import offers
+
+        gone = o("Flat ₹100 OFF", "SAVE100")
+        with mock.patch.object(offers.alerts, "send_email") as send:
+            offers.alert("zomato", [{"name": "Kendo · Sector 29", "added": [], "removed": [gone], "missing": [gone]}])
+        body = send.call_args[0][2]
+        self.assertEqual(body.count("SAVE100"), 1)
+        self.assertIn("Not running", body)
+        self.assertIn("1 missing or removed", body)
+
+
+@unittest.skipIf(zomato_parse is None, "collector venv not active")
+class ZomatoParse(unittest.TestCase):
+    def test_code_line_attaches_to_the_offer_before_it(self):
+        promo = [{"text": "Flat ₹100 OFF above ₹399"}, {"text": "Use code WELCOME100 | Min order"}, {"text": "Items starting at ₹99"}]
+        promo = [{"title": {"text": p["text"]}} for p in promo]
+        self.assertEqual(zomato_parse({"promo": promo}), [o("Flat ₹100 OFF above ₹399", "WELCOME100"), o("Items starting at ₹99")])
+
+
+if __name__ == "__main__":
+    unittest.main()

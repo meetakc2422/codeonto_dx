@@ -128,3 +128,55 @@ class MarketCompetitor(TimeStamped):
 
     class Meta:
         unique_together = [("outlet", "restaurant")]
+
+
+class OutletOffers(models.Model):
+    """The coupons and offers a delivery app shows customers for one of our own outlets, as of the collector's last
+    check (every 2 hours). offers is [{text, code}] exactly as the customer app lists them."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="live_offers")
+    platform = models.CharField(max_length=10, choices=PLATFORMS)
+    res_id = models.CharField(max_length=40)
+    offers = models.JSONField(default=list, blank=True)
+    checked_at = models.DateTimeField()
+    changed_at = models.DateTimeField(null=True, blank=True, help_text="When the list last gained or lost an offer")
+
+    class Meta:
+        db_table = "outlet_offers"
+        unique_together = [("outlet", "platform")]
+
+
+class OfferChange(models.Model):
+    """An offer that appeared on, or vanished from, an outlet's listing between two checks."""
+
+    ADDED, REMOVED = "added", "removed"
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="offer_changes")
+    platform = models.CharField(max_length=10, choices=PLATFORMS)
+    kind = models.CharField(max_length=8, choices=[(ADDED, "Added"), (REMOVED, "Removed")])
+    code = models.CharField(max_length=60, blank=True)
+    text = models.CharField(max_length=300, blank=True)
+    seen_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "offer_changes"
+        ordering = ["-seen_at"]
+        indexes = [models.Index(fields=["outlet", "-seen_at"])]
+
+
+class ExpectedOffer(models.Model):
+    """A coupon that is meant to be running on an outlet's listing. The collector mails ops while it is missing from what
+    the customer app shows. Filled from the first reading (`run.py all offers --seed`), then kept by staff in the admin:
+    untick is_active for a coupon that was ended on purpose."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="expected_offers")
+    platform = models.CharField(max_length=10, choices=PLATFORMS)
+    key = models.CharField(max_length=300, help_text="The code, or the offer's text when it has no code")
+    code = models.CharField(max_length=60, blank=True)
+    text = models.CharField(max_length=300, blank=True)
+    is_active = models.BooleanField(default=True)
+    last_alerted_at = models.DateTimeField(null=True, blank=True, help_text="When ops were last told it is missing")
+
+    class Meta:
+        db_table = "expected_offers"
+        unique_together = [("outlet", "platform", "key")]
