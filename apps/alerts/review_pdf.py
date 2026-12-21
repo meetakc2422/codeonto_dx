@@ -222,6 +222,32 @@ def _case_table(data):
     return t
 
 
+def _replies(data):
+    r = data.get("replies")
+    if not r:
+        return []
+    w = (W - GAP * 2) / 3
+    cards = []
+    for label, value, color in (("REPLIES WE SENT", r["sent"], GREEN), ("TO 1–2★ REVIEWS", r["low"], RED if r["low"] else GREY),
+                                ("STILL WAITING", r["open"], AMBER if r["open"] else GREY)):
+        d = _card(w, 46)
+        _text(d, 10, 31, label, 7.5, FS, GREY)
+        _text(d, 10, 9, str(value), 18, FB, color)
+        cards.append(d)
+    out = [Paragraph("Replies we sent for you", H), _row(cards), Spacer(1, 4)]
+    if r["sent"]:
+        thanks = f" {r['thanks']} were Swiggy's ready-made thank-you." if r["thanks"] else ""
+        out.append(Paragraph(f"Typically replied {r['speed']} after the review.{thanks}", SMALL))
+    for x in r["examples"]:
+        stars = f"{x['stars']} ★ · " if x["stars"] is not None else ""
+        t = Table([[[Paragraph(f"{stars}{escape(x['outlet'])} · {escape(x['app'])}", SMALL), Paragraph(escape(x["review"]) or "<i>Rating only, no text</i>", BODY),
+                     Paragraph(f'<font color="#12803F" name="{FB}">Our reply:</font> {escape(x["reply"])}', BODY)]]], colWidths=[W])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), CARD), ("LINEBEFORE", (0, 0), (0, -1), 3, GREEN), ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                               ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        out += [Spacer(1, 4), t]
+    return out
+
+
 def _header(data):
     d = Drawing(W, 56)
     d.add(Rect(0, 0, W, 56, rx=10, ry=10, fillColor=NAVY, strokeColor=None))
@@ -243,7 +269,7 @@ def build_review_pdf(data: dict) -> bytes:
                            _bars(half, 126, "What complaints are about", types, RED, "No complaints.")]))
     else:
         story.append(_bars(W, 126, "What reviews talk about", topics, BLUE, "No written reviews."))
-    story += [Paragraph("Outlet scorecard", H), _scorecard(data), Paragraph("Reviews that need a reply or a fix (1–2★)", H), *_review_cards(data)]
+    story += [*_replies(data), Paragraph("Outlet scorecard", H), _scorecard(data), Paragraph("Reviews that need a reply or a fix (1–2★)", H), *_review_cards(data)]
     if data["has_complaints"]:
         story += [Paragraph("Complaints", H), _case_table(data)]
         if data["cases_more"]:

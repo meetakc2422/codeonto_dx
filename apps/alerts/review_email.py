@@ -155,6 +155,32 @@ def _actions(d: dict) -> str:
     return "".join(out)
 
 
+def _replies(d: dict) -> str:
+    r = d.get("replies")
+    if not r:
+        return ""
+    box = lambda big, small, color: (f'<td width="33%" style="text-align:center;padding:0 4px"><div style="font-size:26px;font-weight:800;color:{color}">{big}</div>'
+                                     f'<div style="font-size:11px;color:{GREY}">{small}</div></td>')
+    body = (f'<table {TABLE} width="100%"><tr>{box(r["sent"], "replies sent", GREEN)}'
+            f'{box(r["low"], "to 1–2★ reviews", RED if r["low"] else GREY)}{box(r["open"], "still waiting", AMBER if r["open"] else GREY)}</tr></table>')
+    notes = []
+    if r["sent"]:
+        notes.append(f"Typically replied {r['speed']} after the review.")
+    if r["thanks"]:
+        notes.append(f"{r['thanks']} of these {'is' if r['thanks'] == 1 else 'are'} Swiggy's ready-made thank-you to happy customers.")
+    if notes:
+        body += f'<div style="font-size:12px;color:{GREY};margin-top:10px">{" ".join(notes)}</div>'
+    for x in r["examples"]:
+        said = e(x["review"]) or "<i>Rating only, no text</i>"
+        stars = f"{x['stars']}★ · " if x["stars"] is not None else ""
+        body += (f'<div style="margin-top:10px;background:#fafbfd;border-radius:10px;padding:9px 12px">'
+                 f'<div style="font-size:12px;color:{GREY}">{stars}{e(x["outlet"])} · {e(x["app"])}</div>'
+                 f'<div style="font-size:13px;color:{NAVY};margin-top:3px">{said}</div>'
+                 f'<div style="border-left:4px solid {GREEN};background:#ecf8f0;padding:7px 10px;margin-top:6px;font-size:13px;color:#14532d">'
+                 f'<b>Our reply:</b> {e(x["reply"])}</div></div>')
+    return _card(body, "Replies we sent for you", "posted yesterday by SocialSpork")
+
+
 def html_body(d: dict, when: str, link: str, outlet_limit: int) -> str:
     title = "reviews and complaints" if d["has_complaints"] else "reviews"
     header = (f'<div style="background:{NAVY};border-radius:14px;padding:18px 18px 16px;margin:0 0 12px">'
@@ -162,7 +188,7 @@ def html_body(d: dict, when: str, link: str, outlet_limit: int) -> str:
               f'<div style="font-size:23px;font-weight:800;color:#ffffff;margin-top:4px">{e(d["brand"])}</div>'
               f'<div style="font-size:13px;color:#c7d2e5">Yesterday\'s {title} · {when}</div></div>')
     topics = [(t["name"], t["count"], f' <span style="color:{RED};font-size:11px">{t["low"]} low</span>' if t["low"] else "") for t in d["topics"]]
-    parts = [header, _verdict(d), _kpis(d), _stars(d), _trend(d)]
+    parts = [header, _verdict(d), _kpis(d), _replies(d), _stars(d), _trend(d)]
     if d["has_complaints"]:
         parts.append(_bars("What complaints are about", [(t["name"], t["count"], "") for t in d["complaint_types"]], RED, "No complaints yesterday."))
     parts += [_bars("What customers talked about", topics, BLUE, "No written reviews yesterday.", "mentions in written reviews"),

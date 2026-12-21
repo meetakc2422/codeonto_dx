@@ -17,7 +17,7 @@ from django.utils import timezone as djtz
 from apps.billing.access import unlocked
 from apps.complaints.models import Complaint
 from apps.outlets.models import Brand
-from apps.reviews.models import Review
+from apps.reviews.models import ReplyService, Review, ReviewReply
 from apps.reviews.topics import TOPIC_LABELS, topics_of
 
 from . import opens
@@ -36,6 +36,7 @@ APP = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 ISSUE = {"missing_items": "Missing items", "wrong_items": "Wrong items", "quality": "Food quality", "quantity": "Quantity",
          "packaging": "Packaging", "other": "Other", "": "Other"}
 TREND_DAYS = 7
+MAX_EXAMPLES = 3  # reviews shown with the reply we sent
 
 
 def _outlet(o) -> str:
@@ -61,8 +62,41 @@ def _trend(brand, day: date, with_complaints: bool) -> list[dict]:
     return out
 
 
+def _replies(brand, day: date) -> dict | None:
+    """What the reply service did for `day`: replies posted that day (they can answer older reviews) and that day's reviews
+    still waiting. None when no outlet of the brand is switched on in Reply service, so only paying clients see it."""
+    on = set(ReplyService.objects.filter(is_active=True).values_list("platform", "res_id"))
+    ids = {p: [o.id for o in brand.outlets.filter(is_active=True) if (p, str(getattr(o, f"{p}_id") or "")) in on] for p in ("zomato", "swiggy")}
+    if not any(ids.values()):
+        return None
+    start = datetime.combine(day, time(0), tzinfo=IST)
+    end = start + timedelta(days=1)
+    sent, waiting = [], 0
+    for platform, outlets in ids.items():
+        sent += ReviewReply.objects.filter(review__outlet_id__in=outlets, review__platform_id=platform, status="published",
+                                           source__in=("manual", "template", "ai"), published_at__gte=start, published_at__lt=end).select_related("review", "review__outlet")
+        open_now = Review.objects.filter(outlet_id__in=outlets, platform_id=platform, reply_status__in=("pending", "drafted"),
+                                         reviewed_at__gte=start, reviewed_at__lt=end)
+        if platform == "swiggy":
+            open_now = open_now.filter(rating__gte=4)  # Swiggy lets a restaurant answer good ratings only
+        waiting += open_now.count()
+    stars = lambda r: None if r.review.rating is None else float(r.review.rating)
+    thanks = [r for r in sent if r.review.platform_id == "swiggy" and r.source == "template"]  # Swiggy's ready-made thank-you
+    hours = sorted((r.published_at - r.review.reviewed_at).total_seconds() / 3600 for r in sent)
+    written = sorted((r for r in sent if r not in thanks), key=lambda r: (stars(r) if stars(r) is not None else 9, not r.review.body.strip(), -r.published_at.timestamp()))
+    return {"sent": len(sent), "good": sum((stars(r) or 0) >= 4 for r in sent), "low": sum(stars(r) is not None and stars(r) < 3 for r in sent),
+            "thanks": len(thanks), "open": waiting, "hours": max(0.0, hours[len(hours) // 2]) if hours else None,
+            "examples": [{"stars": int(stars(r)) if stars(r) is not None else None, "outlet": _outlet(r.review.outlet),
+                          "app": APP.get(r.review.platform_id, r.review.platform_id), "review": r.review.body.strip()[:220],
+                          "reply": r.body.strip()[:320]} for r in written[:MAX_EXAMPLES]]}
+
+
+def reply_speed(hours: float) -> str:
+    return "within an hour" if hours < 1 else f"about {round(hours)} hour{'s' if round(hours) != 1 else ''}" if hours < 48 else f"about {round(hours / 24)} days"
+
+
 def build(brand, day: date) -> dict | None:
-    """The figures for `day` (India time), or None when the brand had no reviews and no complaints that day. Complaints are
+    """The figures for `day` (India time), or None when the brand had no reviews, complaints or replies of ours that day. Complaints are
     left out (has_complaints False) for a client whose plan or sidebar does not include them."""
     start = datetime.combine(day, time(0), tzinfo=IST)
     rows = list(Review.objects.filter(outlet__brand=brand, outlet__is_active=True, reviewed_at__gte=start, reviewed_at__lt=start + timedelta(days=1))
@@ -70,8 +104,11 @@ def build(brand, day: date) -> dict | None:
     with_complaints = unlocked(brand.client, "tickets")
     cases = list(Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=start + timedelta(days=1))
                  .select_related("outlet").order_by("expires_at", "-raised_at")) if with_complaints else []
-    if not rows and not cases:
+    replies = _replies(brand, day)
+    if not rows and not cases and not (replies and replies["sent"]):
         return None
+    if replies:
+        replies["speed"] = reply_speed(replies["hours"]) if replies["hours"] is not None else ""
     rated = [float(r.rating) for r in rows if r.rating is not None]
     band = lambda r: "" if r.rating is None else "low" if r.rating < 3 else "mid" if r.rating < 4 else "high"
     bands = Counter(band(r) for r in rows)
@@ -100,6 +137,7 @@ def build(brand, day: date) -> dict | None:
     trend = _trend(brand, day, with_complaints)
     money = lambda cs: round(sum(float(c.refund_amount or 0) for c in cs))
     return {
+        "replies": replies,
         "low_unreplied": sum(r.reply_status != "replied" for r in low), "has_complaints": with_complaints, "complaints": len(cases), "refunds": money(cases), "trend": trend, "scorecard": scorecard,
         "stars": {n: stars[n] for n in (5, 4, 3, 2, 1)},
         "complaint_types": [{"name": ISSUE.get(t, t.replace("_", " ").title()), "count": n} for t, n in Counter(c.issue_type for c in cases).most_common()],
@@ -146,6 +184,10 @@ def render(d: dict) -> tuple[str, str, str]:
     site = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/")
     if d.get("has_complaints"):
         text.append(f"Complaints: {d['complaints']}" + (": " + ", ".join(f"{t['name']} {t['count']}" for t in d["complaint_types"]) if d["complaint_types"] else ""))
+    if d.get("replies"):
+        ours = d["replies"]
+        text.append(f"Replies we sent for you: {ours['sent']}" + (f", typically {ours['speed']} after the review" if ours["sent"] else "")
+                    + (f". {ours['open']} of yesterday's reviews still waiting" if ours["open"] else ""))
     text.append("The full picture is in the attached PDF.")
     reviews_link = d.get("link") or f"{site}/#/reviews"  # the tracked address when sending
     text += ["", f"All reviews: {reviews_link}"]
@@ -164,7 +206,8 @@ def send(brand, day: date, to: list[str]) -> tuple[str | None, str]:
     msg.attach_alternative(html, "text/html")
     msg.attach(f"{brand.name} - Reviews and complaints - {day:%d %b %Y}.pdf".replace("/", "-"), build_review_pdf(d), "application/pdf")
     msg.send()
-    return None, f"{d['count']} reviews, {d['low']} at 1-2★" + (f", {d['complaints']} complaints" if d["has_complaints"] else "")
+    return None, (f"{d['count']} reviews, {d['low']} at 1-2★" + (f", {d['complaints']} complaints" if d["has_complaints"] else "")
+                  + (f", {d['replies']['sent']} replies" if d["replies"] else ""))
 
 
 def run(now=None, dry_run: bool = False) -> list[str]:
@@ -181,7 +224,8 @@ def run(now=None, dry_run: bool = False) -> list[str]:
             continue
         if not unlocked(brand.client, "reviews"):
             continue
-        to = [x.strip() for x in (brand.client.contact_email or "").replace(";", ",").split(",") if x.strip()]
+        addresses = brand.client.report_emails or brand.client.contact_email or ""
+        to = [x.strip() for x in addresses.replace(";", ",").split(",") if x.strip()]
         if not to:
             said.append(f"{brand.name}: review report switched on but the client has no contact email")
             continue

@@ -1,9 +1,14 @@
 """Client management for Codeonto staff (the dashboard's Client management section)."""
 
+import re
+
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.paginator import Paginator
+from django.core.validators import validate_email
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
@@ -27,6 +32,7 @@ class IsStaff(BasePermission):
 def _client_json(c: Client, counts: bool = True) -> dict:
     data = {"id": c.id, "name": c.name, "contact_name": c.contact_name, "contact_email": c.contact_email,
             "contact_phone": c.contact_phone, "is_active": c.is_active, "daily_report": c.daily_report, "review_report": c.review_report,
+            "report_emails": c.report_emails,
             "hidden_pages": list(c.hidden_pages or [])}
     if counts:
         data.update({"brands": c.n_brands, "users": c.n_users,
@@ -42,11 +48,29 @@ def _with_counts(qs):
     )
 
 
+MAX_REPORT_EMAILS = 10
+
+
+def _emails(text: str) -> str:
+    """'a@x.com; b@y.com' -> 'a@x.com, b@y.com', without repeats. A 400 naming the first address that isn't one."""
+    found = list(dict.fromkeys(x.strip().lower() for x in re.split(r"[,;\s]+", str(text)) if x.strip()))
+    for address in found:
+        try:
+            validate_email(address)
+        except DjangoValidationError:
+            raise ValidationError({"detail": f"'{address}' is not an email address"})
+    if len(found) > MAX_REPORT_EMAILS:
+        raise ValidationError({"detail": f"At most {MAX_REPORT_EMAILS} report email addresses"})
+    return ", ".join(found)
+
+
 def _fields(data: dict) -> dict:
     out = {k: (data.get(k) or "").strip() for k in ("name", "contact_name", "contact_email", "contact_phone") if k in data}
     for flag in ("is_active", "daily_report", "review_report"):
         if flag in data:
             out[flag] = bool(data[flag])
+    if "report_emails" in data:
+        out["report_emails"] = _emails(data.get("report_emails") or "")
     if "hidden_pages" in data:
         allowed = {p["code"] for p in page_choices()}
         out["hidden_pages"] = sorted({str(c) for c in (data.get("hidden_pages") or []) if str(c) in allowed})

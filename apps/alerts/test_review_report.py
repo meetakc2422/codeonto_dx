@@ -1,14 +1,17 @@
 from datetime import datetime, timedelta
 
+from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import TestCase
+from rest_framework.test import APIClient
 
 from apps.alerts import review_report
 from apps.alerts.models import AlertDelivery
 from apps.complaints.models import Complaint
 from apps.masters.models import Industry, Platform
 from apps.outlets.models import Brand, BrandOutlet, Client
-from apps.reviews.models import Review
+from apps.outlets.models import ZomatoOutlet
+from apps.reviews.models import ReplyService, Review, ReviewReply
 
 
 class ReviewReportTests(TestCase):
@@ -72,6 +75,40 @@ class ReviewReportTests(TestCase):
         self.complaint()
         review_report.run(now=self.now)
         self.assertEqual(len(mail.outbox), 1)
+
+    def reply_to(self, review, body="Sorry, we will fix it"):
+        sent_at = review.reviewed_at + timedelta(hours=2)
+        return ReviewReply.objects.create(review=review, body=body, source="ai", status="published", published_at=sent_at)
+
+    def test_replies_are_shown_only_for_outlets_on_the_reply_service(self):
+        self.outlet.zomato = ZomatoOutlet.objects.create(res_id="555", name="Greedy's", client=self.client_row)
+        self.outlet.save()
+        self.reply_to(self.review(1, "Cold food", replied=True))
+        self.review(5, "Lovely")
+        self.assertIsNone(review_report.build(self.brand, self.day)["replies"])  # not paying for replies
+        ReplyService.objects.create(platform="zomato", res_id="555")
+        d = review_report.build(self.brand, self.day)
+        r = d["replies"]
+        self.assertEqual((r["sent"], r["low"], r["open"], r["speed"]), (1, 1, 1, "about 2 hours"))
+        _subject, text, html = review_report.render(d)
+        self.assertIn("Replies we sent for you", html)
+        self.assertIn("Sorry, we will fix it", html)
+        self.assertIn("Replies we sent for you: 1", text)
+
+    def test_report_emails_replace_the_contact_email_when_filled_in(self):
+        self.review(2, "Cold")
+        Client.objects.filter(pk=self.client_row.pk).update(report_emails="a@example.com, b@example.com")
+        review_report.run(now=self.now)
+        self.assertEqual(mail.outbox[0].to, ["a@example.com", "b@example.com"])
+
+    def test_staff_can_save_several_addresses_and_a_bad_one_is_refused(self):
+        api = APIClient()
+        api.force_login(get_user_model().objects.create_user("s", password="x", is_staff=True))
+        url = f"/api/staff/clients/{self.client_row.pk}"
+        self.assertEqual(api.patch(url, {"report_emails": "A@x.com; b@y.com, a@x.com"}, format="json").json()["report_emails"], "a@x.com, b@y.com")
+        bad = api.patch(url, {"report_emails": "a@x.com, nope"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("nope", str(bad.json()))
 
     def test_sends_once_from_ten_and_logs_it(self):
         self.review(2, "Paneer was rubbery")
