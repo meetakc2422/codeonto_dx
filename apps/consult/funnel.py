@@ -162,6 +162,35 @@ def _reading(app, p, tot, prior, cart) -> dict:
             "app": {"id": p, "name": app, "stages": stages, "discount": share, "cost": cost, "ads": ads, "slipped": min(moved, key=moved.get) if moved and min(moved.values()) <= -SLIP else None}}
 
 
+def _cell(rate: float, typical: float) -> dict:
+    return {"rate": round(rate, 4), "typical": round(typical, 4), "ratio": round(rate / typical, 3) if typical else None}
+
+
+def _outlet_row(r: dict, p: str, use_cart: bool, typical: tuple, label: str) -> dict | None:
+    """One outlet on one app for the heatmap and the scatter: each step's rate against the client's typical outlet (a step is left out when
+    the outlet has too few people at it to judge), the discount share and the orders. None when there is nothing to show."""
+    m_open, m_cart, m_buy, m_ord = typical
+    imp, mv, od, ct = r["impressions"], r["menu_views"], r["delivered_orders"], r["add_to_cart"]
+    cells = {}
+    if m_open and imp >= MIN_VIEWS:
+        cells["open"] = _cell(mv / imp, m_open)
+    if use_cart:
+        if m_cart and mv >= MIN_OPENS:
+            cells["cart"] = _cell(ct / mv, m_cart)
+        if m_buy and ct >= MIN_CARTS:
+            cells["buy"] = _cell(od / ct, m_buy)
+    elif m_ord and mv >= MIN_OPENS:
+        cells["order"] = _cell(od / mv, m_ord)
+    if r["prior_days"] >= 14 and r["prior_imp"] >= MIN_VIEWS and r["days"]:
+        now_day, before_day = imp / r["days"], r["prior_imp"] / r["prior_days"]
+        cells["seen"] = _cell(now_day, before_day)
+    if not cells and r["discount"] is None:
+        return None
+    conv = cells.get("buy") or cells.get("order")
+    return {"outlet": label, "platform": p, "orders": round(od), "views": round(imp), "discount": round(r["discount"], 4) if r["discount"] is not None else None,
+            "cells": cells, "conv": conv, "worst": min((c["ratio"] for c in cells.values() if c["ratio"] is not None), default=None)}
+
+
 def compute(data: rules.Data, day) -> dict:
     """{lines, hi, voice, note, leaks, short, focus}: the funnel for the 4 weeks to `day`, and the outlets losing customers."""
     start, end = day - timedelta(days=WINDOW - 1), day
@@ -220,6 +249,13 @@ def compute(data: rules.Data, day) -> dict:
         m_ord = statistics.median(b) if len(b) >= MIN_PEERS else None
         m_cart = statistics.median(c) if len(c) >= MIN_PEERS else None
         m_buy = statistics.median(d) if len(d) >= MIN_PEERS else None
+        out.setdefault("typical", {})[p] = {k: (round(v, 4) if v is not None else None) for k, v in (("open", m_open), ("cart", m_cart), ("buy", m_buy), ("order", m_ord), ("discount", discounts["typical"][p]))}
+        for (oid, pl), r in rows.items():
+            if pl != p or r["days"] < 14:
+                continue
+            entry = _outlet_row(r, p, use_cart.get(p), (m_open, m_cart, m_buy, m_ord), rules.label(r["o"], data))
+            if entry:
+                out.setdefault("outlets", []).append(entry)
         for (oid, pl), r in rows.items():
             if pl != p or r["days"] < 14:
                 continue

@@ -3455,6 +3455,7 @@ async function renderConsult(page) {
     : only && d.switched_on === false ? `<p class="muted">${esc(only.client)} isn't switched on, so it gets no consultation. Tick it under <b>Who gets it</b> to send it each morning, or press <b>Preview this day</b> to see what ${esc(d.day)}'s message would say. Nothing is sent.</p>`
     : only ? `<p class="muted">No consultation for ${esc(only.client)} on ${esc(d.day)} yet. <b>Preview this day</b> builds it without sending.</p>`
     : `<p class="muted">No consultations for ${esc(d.day)}. Switch clients on under <b>Who gets it</b>; they are sent each morning once yesterday's figures are in. <b>Preview this day</b> shows what a day's message would say, without sending it.</p>`;
+  $("#consBody").querySelectorAll("[data-heat-more]").forEach((b) => b.addEventListener("click", () => { b.previousElementSibling.querySelector(".heat-more").hidden = false; b.remove(); }));
   $("#consBody").querySelectorAll("[data-plan]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;
     try { await apiJSON("/staff/consultations/plan", "POST", { plan: Number(b.dataset.plan), action: b.dataset.act }); toast(b.dataset.act === "start" ? "Plan marked as started" : "Plan closed"); renderConsult(page); }
@@ -3484,8 +3485,66 @@ function consultPicture(f) {
   const cards = (f.cards || []).map((x, i) => `<div class="fn-card ${esc(x.kind)}"><span class="fn-num">${i + 1}</span><div><b>${esc(x.title)}</b> <small class="muted">${esc(x.app)}</small><br>${esc(x.why)}<br><b>Do:</b> ${esc(x.do)}</div></div>`).join("");
   const leaks = (f.leaks || []).map((x) => `<li>${esc(x.line)}${x.evidence.map((e) => `<br><span class="muted">${esc(e)}</span>`).join("") || '<br><span class="muted">Nothing in our checks explains it yet.</span>'}</li>`).join("");
   return `<div class="cons-plan cons-funnel"><h4 class="act-sub">What is happening</h4>${apps}${f.note ? `<p class="muted">${esc(f.note)}</p>` : ""}
+    ${consultHeat(f)}${consultScatter(f)}
     ${cards ? `<h4 class="act-sub">What to do</h4>${cards}` : '<p class="muted">No funnel action to suggest from these figures.</p>'}
     ${leaks ? `<h4 class="act-sub">Outlets to fix first</h4><ul>${leaks}</ul>` : ""}</div>`;
+}
+
+const HEAT_COLS = [["seen", "Views vs the 3 weeks before"], ["open", "Saw it, opened the menu"], ["cart", "Opened, added to cart"], ["buy", "Cart, ordered"], ["order", "Opened, ordered"]];
+function heatTone(r) { return r == null ? "" : r < 0.6 ? "h-bad" : r < 0.85 ? "h-warn" : r > 1.15 ? "h-good" : ""; }
+function consultHeat(f) {
+  const rows = f?.outlets || [];
+  if (!rows.length) return "";
+  const names = { zomato: "Zomato", swiggy: "Swiggy" };
+  const blocks = ["zomato", "swiggy"].map((p) => {
+    const mine = rows.filter((x) => x.platform === p);
+    if (!mine.length) return "";
+    const cols = HEAT_COLS.filter(([k]) => mine.some((x) => x.cells[k]));
+    const sorted = [...mine].sort((a, b) => (a.worst ?? 9) - (b.worst ?? 9));
+    const shown = sorted.slice(0, 15), typ = f.typical?.[p] || {};
+    const cell = (x, k) => {
+      const c = x.cells[k];
+      if (!c) return '<td class="h-none">·</td>';
+      const txt = k === "seen" ? `${c.ratio >= 1 ? "+" : "−"}${Math.abs(Math.round((c.ratio - 1) * 100))}%` : `${CONSULT_PCT(c.rate)}%`;
+      return `<td class="${heatTone(c.ratio)}" title="${esc(k === "seen" ? `${Math.round(c.rate)} views a day now, ${Math.round(c.typical)} before` : `typical outlet: ${CONSULT_PCT(c.typical)}%`)}">${txt}</td>`;
+    };
+    const head = `<tr><th>Outlet</th>${cols.map(([k, l]) => `<th>${esc(l)}</th>`).join("")}</tr>`;
+    const typical = `<tr class="h-typ"><td>Typical outlet</td>${cols.map(([k]) => `<td>${k === "seen" ? "" : typ[k] != null ? `${CONSULT_PCT(typ[k])}%` : ""}</td>`).join("")}</tr>`;
+    const body = (list) => list.map((x) => `<tr><td>${esc(x.outlet)}</td>${cols.map(([k]) => cell(x, k)).join("")}</tr>`).join("");
+    return `<div class="fn-title">${names[p]} <small class="muted">${mine.length} outlets, weakest first. Red: under 60% of the typical outlet; amber: under 85%; green: over 115%.</small></div>
+      <div class="table-wrap"><table class="heat"><thead>${head}</thead><tbody>${typical}${body(shown)}</tbody>${sorted.length > shown.length ? `<tbody class="heat-more" hidden>${body(sorted.slice(15))}</tbody>` : ""}</table></div>
+      ${sorted.length > shown.length ? `<button class="btn light" data-heat-more>Show all ${sorted.length}</button>` : ""}`;
+  }).join("");
+  return blocks ? `<h4 class="act-sub">Outlets against the typical outlet</h4>${blocks}` : "";
+}
+
+function consultScatter(f) {
+  const rows = (f?.outlets || []).filter((x) => x.discount != null && x.conv);
+  if (rows.length < 6) return "";
+  const names = { zomato: "Zomato", swiggy: "Swiggy" };
+  const out = ["zomato", "swiggy"].map((p) => {
+    const mine = rows.filter((x) => x.platform === p);
+    const typ = f.typical?.[p];
+    if (mine.length < 6 || !typ || typ.discount == null) return "";
+    const W = 560, H = 300, L = 46, B = 36, T = 12, R = 14;
+    const xmax = Math.max(0.5, ...mine.map((x) => x.discount)) * 1.05, ymax = Math.max(...mine.map((x) => x.conv.rate), typ.buy || typ.order || 0.1) * 1.15;
+    const sx = (v) => L + (v / xmax) * (W - L - R), sy = (v) => H - B - (v / ymax) * (H - B - T);
+    const tc = mine[0].conv.typical, maxo = Math.max(...mine.map((x) => x.orders), 1);
+    const dots = mine.map((x) => {
+      const more = x.discount > typ.discount, less = x.conv.rate < tc * 0.85;
+      const tone = more && less ? "#d64545" : !more && x.conv.rate > tc ? "#1f7a45" : "#7aa7d8";
+      return `<circle cx="${sx(x.discount).toFixed(1)}" cy="${sy(x.conv.rate).toFixed(1)}" r="${(3 + 7 * Math.sqrt(x.orders / maxo)).toFixed(1)}" fill="${tone}" fill-opacity=".65" stroke="#fff"><title>${esc(x.outlet)}: discount ${CONSULT_PCT(x.discount)}%, ${CONSULT_PCT(x.conv.rate)}% ${x.cells.buy ? "of carts ordered" : "of menu opens ordered"}, ${x.orders} orders</title></circle>`;
+    }).join("");
+    const ticks = [0, 0.1, 0.2, 0.3, 0.4, 0.5].filter((v) => v <= xmax).map((v) => `<text x="${sx(v)}" y="${H - B + 14}" font-size="10" text-anchor="middle" fill="#6b7585">${Math.round(v * 100)}%</text>`).join("");
+    const yt = [0, 0.25, 0.5, 0.75, 1].map((q) => q * ymax).map((v) => `<text x="${L - 6}" y="${sy(v) + 3}" font-size="10" text-anchor="end" fill="#6b7585">${Math.round(v * 100)}%</text>`).join("");
+    return `<div class="fn-title">${names[p]} <small class="muted">each dot is an outlet; bigger means more orders. Red: gives more discount than the typical outlet and converts less.</small></div>
+      <svg viewBox="0 0 ${W} ${H}" class="scatter" role="img">
+        <line x1="${sx(typ.discount)}" y1="${T}" x2="${sx(typ.discount)}" y2="${H - B}" stroke="#9aa5b5" stroke-dasharray="4 3"/><line x1="${L}" y1="${sy(tc)}" x2="${W - R}" y2="${sy(tc)}" stroke="#9aa5b5" stroke-dasharray="4 3"/>
+        <line x1="${L}" y1="${H - B}" x2="${W - R}" y2="${H - B}" stroke="#c8d0dc"/><line x1="${L}" y1="${T}" x2="${L}" y2="${H - B}" stroke="#c8d0dc"/>
+        ${dots}${ticks}${yt}<text x="${(L + W - R) / 2}" y="${H - 4}" font-size="11" text-anchor="middle" fill="#3a4557">Discount, share of order value</text>
+        <text x="12" y="${(T + H - B) / 2}" font-size="11" text-anchor="middle" fill="#3a4557" transform="rotate(-90 12 ${(T + H - B) / 2})">${mine[0].cells.buy ? "Carts that became orders" : "Menu opens that became orders"}</text></svg>`;
+  }).join("");
+  return out ? `<h4 class="act-sub">Discounts against orders won</h4>${out}` : "";
 }
 
 function consultCard(c) {

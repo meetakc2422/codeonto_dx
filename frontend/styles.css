@@ -1957,6 +1957,10 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 @media (max-width: 900px) { .cons-cols { grid-template-columns: 1fr; } }
 .cons-plan { background: #fff8e8; border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
 .cons-funnel { background: #eef5ff; }
+.heat { border-collapse: collapse; width: 100%; font-size: 12.5px; margin-bottom: 6px; } .heat th { text-align: center; font-weight: 600; color: #3a4557; padding: 4px 6px; background: #f3f6fb; }
+.heat th:first-child, .heat td:first-child { text-align: left; } .heat td { text-align: center; padding: 4px 6px; border-bottom: 1px solid #e8edf4; }
+.heat .h-bad { background: #f8c9c4; color: #8a1f14; font-weight: 700; } .heat .h-warn { background: #fde7b8; color: #7a5200; } .heat .h-good { background: #cfeedd; color: #15613a; }
+.heat .h-none { color: #b8c0cc; } .heat .h-typ td { background: #eef3fb; font-weight: 600; color: #3a4557; } .scatter { width: 100%; max-width: 640px; display: block; margin: 4px 0 10px; }
 .fn-app { margin-bottom: 12px; } .fn-title { font-weight: 700; margin-bottom: 6px; }
 .fn-row { display: flex; align-items: center; gap: 10px; margin: 3px 0; } .fn-row > div.fn-bar { flex: 0 0 auto; }
 .fn-bar { color: #fff; border-radius: 6px; padding: 5px 10px; font-size: 13px; text-align: center; min-width: 120px; }

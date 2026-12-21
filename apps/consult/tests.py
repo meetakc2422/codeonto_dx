@@ -624,6 +624,30 @@ class FunnelTests(Base):
         self.assertEqual(f["lines"][0], "Zomato: 168,000 views, 5,040 menu opens (3%), 308 orders (6.1%).")
         self.assertEqual([x["name"] for x in f["apps"][0]["stages"]], ["Views", "Menu opens", "Orders"])
 
+    def test_every_outlet_is_in_the_heatmap_data_against_the_typical_outlet(self):
+        for o in self.peers:
+            self.flow(o, orders=2, add_to_cart=12, gross_revenue=1000, discount_given=100)
+        self.flow(self.weak, orders=0.6, add_to_cart=12, gross_revenue=1000, discount_given=10)
+        f = self.compute()
+        by = {x["outlet"]: x for x in f["outlets"]}
+        self.assertEqual(len(f["outlets"]), 6)
+        weak = by["Weak area"]
+        self.assertLess(weak["cells"]["buy"]["ratio"], 0.4)
+        self.assertEqual(weak["worst"], min(c["ratio"] for c in weak["cells"].values()))
+        self.assertAlmostEqual(weak["discount"], 10 / 1010, places=3)
+        self.assertEqual(weak["conv"], weak["cells"]["buy"])
+        peer = next(x for x in f["outlets"] if x["outlet"] != "Weak area")
+        self.assertAlmostEqual(peer["cells"]["buy"]["ratio"], 1.0, places=2)
+        self.assertEqual(f["typical"]["zomato"]["buy"], 0.1667)
+
+    def test_a_three_step_funnel_uses_the_order_step_in_the_heatmap(self):
+        self.flow(self.weak, orders=1)
+        f = self.compute()
+        weak = next(x for x in f["outlets"] if x["outlet"] == "Weak area")
+        self.assertIn("order", weak["cells"])
+        self.assertNotIn("buy", weak["cells"])
+
+
     def test_carts_that_do_not_become_orders_are_a_leak_and_the_discount_is_the_first_reason(self):
         for o in self.peers:
             self.flow(o, orders=2, add_to_cart=12, gross_revenue=1000, discount_given=100)
