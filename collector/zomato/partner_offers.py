@@ -25,9 +25,11 @@ def config(account: str) -> dict:
     return require_env("SOCIALSPORK_DATABASE_URL")
 
 
-def fetch(headers: dict, res_id: str, all_ids: list[str]) -> dict:
-    """The offers screen as the app asks for it: the outlet it is opened from, and every outlet of the login to list."""
-    body = {"res_filters": [{"category_name": "restaurant", "selected_values": list(all_ids)}], "campaign_tab": TAB, "res_id": str(res_id)}
+def fetch(headers: dict, res_id: str, all_ids: list[str] | None = None) -> dict:
+    """The offers screen as the app asks for it. The screen lists campaigns for at most 10 restaurants ("Please select up to 10
+    restaurants to view campaign performance"), so it is asked about the one outlet it is opened from, or the few given."""
+    ids = [str(x) for x in (all_ids or [res_id])][:10]
+    body = {"res_filters": [{"category_name": "restaurant", "selected_values": ids}], "campaign_tab": TAB, "res_id": str(res_id)}
     r = requests.post(URL, headers={**headers, "content-type": "application/json; charset=UTF-8"}, json=body, timeout=cfg.http_timeout())
     if r.status_code in (401, 403):
         raise PermissionError(f"Zomato merchant-app login rejected ({r.status_code}): paste a fresh request in the Merchant app column on the Sessions page")
@@ -70,7 +72,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             continue
         for rid in picked:
             try:
-                resp = fetch(saved["headers"], rid, ids)
+                resp = fetch(saved["headers"], rid)
             except PermissionError as e:
                 log.error("zomato partner offers %s: %s", label, e)
                 ok = False
