@@ -3455,6 +3455,7 @@ async function renderConsult(page) {
     : only && d.switched_on === false ? `<p class="muted">${esc(only.client)} isn't switched on, so it gets no consultation. Tick it under <b>Who gets it</b> to send it each morning, or press <b>Preview this day</b> to see what ${esc(d.day)}'s message would say. Nothing is sent.</p>`
     : only ? `<p class="muted">No consultation for ${esc(only.client)} on ${esc(d.day)} yet. <b>Preview this day</b> builds it without sending.</p>`
     : `<p class="muted">No consultations for ${esc(d.day)}. Switch clients on under <b>Who gets it</b>; they are sent each morning once yesterday's figures are in. <b>Preview this day</b> shows what a day's message would say, without sending it.</p>`;
+  $("#consBody").querySelectorAll(".scatter").forEach((g) => g.addEventListener("click", () => zoomGraph(g)));
   $("#consBody").querySelectorAll("[data-heat-more]").forEach((b) => b.addEventListener("click", () => { b.previousElementSibling.querySelector(".heat-more").hidden = false; b.remove(); }));
   $("#consBody").querySelectorAll("[data-plan]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;
@@ -3518,6 +3519,18 @@ function consultHeat(f) {
   return blocks ? `<h4 class="act-sub">Outlets against the typical outlet</h4>${blocks}` : "";
 }
 
+// click a small graph to see it large; click anywhere or press Escape to close
+function zoomGraph(svg) {
+  const box = document.createElement("div");
+  box.className = "zoom-back";
+  box.innerHTML = `<div class="zoom-card"><button class="zoom-x" aria-label="Close">×</button>${svg.outerHTML}</div>`;
+  const close = () => { box.remove(); document.removeEventListener("keydown", esc2); };
+  const esc2 = (e) => { if (e.key === "Escape") close(); };
+  box.addEventListener("click", close);
+  document.addEventListener("keydown", esc2);
+  document.body.appendChild(box);
+}
+
 function consultScatter(f) {
   const rows = (f?.outlets || []).filter((x) => x.discount != null && x.conv);
   if (rows.length < 6) return "";
@@ -3538,7 +3551,7 @@ function consultScatter(f) {
     const ticks = [0, 0.1, 0.2, 0.3, 0.4, 0.5].filter((v) => v <= xmax).map((v) => `<text x="${sx(v)}" y="${H - B + 14}" font-size="10" text-anchor="middle" fill="#6b7585">${Math.round(v * 100)}%</text>`).join("");
     const yt = [0, 0.25, 0.5, 0.75, 1].map((q) => q * ymax).map((v) => `<text x="${L - 6}" y="${sy(v) + 3}" font-size="10" text-anchor="end" fill="#6b7585">${Math.round(v * 100)}%</text>`).join("");
     return `<div class="fn-title">${names[p]} <small class="muted">each dot is an outlet; bigger means more orders. Red: gives more discount than the typical outlet and converts less.</small></div>
-      <svg viewBox="0 0 ${W} ${H}" class="scatter" role="img">
+      <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="scatter" role="img" title="Click to enlarge">
         <line x1="${sx(typ.discount)}" y1="${T}" x2="${sx(typ.discount)}" y2="${H - B}" stroke="#9aa5b5" stroke-dasharray="4 3"/><line x1="${L}" y1="${sy(tc)}" x2="${W - R}" y2="${sy(tc)}" stroke="#9aa5b5" stroke-dasharray="4 3"/>
         <line x1="${L}" y1="${H - B}" x2="${W - R}" y2="${H - B}" stroke="#c8d0dc"/><line x1="${L}" y1="${T}" x2="${L}" y2="${H - B}" stroke="#c8d0dc"/>
         ${dots}${ticks}${yt}<text x="${(L + W - R) / 2}" y="${H - 4}" font-size="11" text-anchor="middle" fill="#3a4557">Discount, share of order value</text>
