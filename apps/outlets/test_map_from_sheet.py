@@ -49,3 +49,15 @@ class CreateClients(TestCase):
         call_command("create_clients", groups=path, apply=True, stdout=io.StringIO())
         self.assertEqual(Client.objects.count(), 2)
         self.assertEqual(sorted(Brand.objects.values_list("name", flat=True)), ["Melt Bakery", "Neelkanth Sweets", "Solo"])
+
+
+class PunctuationMatch(TestCase):
+    def test_brand_matched_ignoring_punctuation(self):
+        c = Client.objects.create(name="cake o clocks")
+        Brand.objects.create(client=c, name="cake o clocks", industry=Industry.objects.first())
+        path = "/tmp/_punct_test.csv"
+        open(path, "w").write("Brand Name,Outlets,Delivery,\n,,Z,S\nCake 'O' Clocks,A,5,\n")
+        self.assertEqual(plan(sheet_rows(path))[0]["status"], "blocked")  # brand found (the id is just not in the catalog)
+        import io
+        call_command("create_clients", from_sheet=path, apply=True, stdout=io.StringIO())
+        self.assertEqual(Client.objects.count(), 1)

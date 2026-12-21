@@ -12,7 +12,7 @@ Existing clients and brands are reused by name, never duplicated. Brands are cre
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.masters.models import Industry
-from apps.outlets.management.commands.map_from_sheet import sheet_rows
+from apps.outlets.management.commands.map_from_sheet import key, sheet_rows
 from apps.outlets.models import Brand, Client
 
 
@@ -49,12 +49,12 @@ class Command(BaseCommand):
             raise CommandError("No 'restaurant' industry found.")
         new_clients = new_brands = 0
         for client_name, brands in wanted:
-            client = Client.objects.filter(name__iexact=client_name).first()
+            client = next((c for c in Client.objects.all() if key(c.name) == key(client_name)), None)
             todo = []
             for name in brands:
-                if client and Brand.objects.filter(client=client, name__iexact=name).exists():
+                other = next((b for b in Brand.objects.select_related("client") if key(b.name) == key(name)), None)
+                if other and client and other.client_id == client.pk:
                     continue
-                other = Brand.objects.filter(name__iexact=name).select_related("client").first()
                 if other:
                     self.stdout.write(f"  SKIPPED brand {name}: already exists under client {other.client}")
                     continue

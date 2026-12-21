@@ -9,6 +9,8 @@ Zomato and Swiggy run in parallel (different logins); inside a platform chunks g
 
     python run_backfill.py --zomato 22222916,22222917 --swiggy 123456 --from 2026-05-01 --to 2026-11-08
     python run_backfill.py --new-since 2026-11-01 --from 2026-05-01        # every outlet first seen since that day
+    python run_backfill.py --clients-since 2026-12-18 --months 3           # every client created since that day, ONE CLIENT AT A TIME
+    python run_backfill.py --client "Phuktaan" --client "Bakington" --months 3   # named clients, one at a time
     python run_backfill.py --zomato-file new_zomato.txt --days 180         # ids one per line (or comma separated)
     python run_backfill.py ... --jobs business,item_sales --parallel 2 --chunk-days 30
     python run_backfill.py ... --dry-run                                   # show the plan only
@@ -90,6 +92,36 @@ def new_since(day: date) -> dict[str, list[str]]:
     return {"zomato": zom, "swiggy": swg}
 
 
+def client_ids(names: list[str], since: date | None) -> list[tuple[str, dict[str, list[str]]]]:
+    """[(client name, {'zomato': [...], 'swiggy': [...]})] for the named clients and/or every client created on or after `since`,
+    each with the ids of its active, mapped stores."""
+    sys.path.insert(0, str(HERE))
+    from core import db
+
+    out = []
+    with db.transaction() as cur:
+        found = {}
+        for n in names:
+            cur.execute("SELECT id, name FROM clients WHERE lower(name) = lower(%s)", (n.strip(),))
+            rows = cur.fetchall()
+            if not rows:
+                say(f"No client called '{n}'")
+            for r in rows:
+                found[r["id"]] = r["name"]
+        if since:
+            cur.execute("SELECT id, name FROM clients WHERE created_at >= %s ORDER BY name", (since,))
+            for r in cur.fetchall():
+                found[r["id"]] = r["name"]
+        for cid, name in found.items():
+            cur.execute("""SELECT z.res_id FROM brand_outlets bo JOIN brands b ON b.id = bo.brand_id JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id
+                           WHERE b.client_id = %s AND bo.is_active AND z.is_active ORDER BY z.res_id""", (cid,))
+            zom = [str(r["res_id"]) for r in cur.fetchall()]
+            cur.execute("""SELECT s.swiggy_id FROM brand_outlets bo JOIN brands b ON b.id = bo.brand_id JOIN swiggy_outlets s ON s.swiggy_id = bo.swiggy_id
+                           WHERE b.client_id = %s AND bo.is_active AND s.is_active ORDER BY s.swiggy_id""", (cid,))
+            out.append((name, {"zomato": zom, "swiggy": [str(r["swiggy_id"]) for r in cur.fetchall()]}))
+    return out
+
+
 def chunks(start: date, end: date, size: int) -> list[tuple[date, date]]:
     out, cur = [], end
     while cur >= start:  # newest first, so recent data lands soonest
@@ -148,6 +180,9 @@ def main():
     ap.add_argument("--swiggy", help="Swiggy res_ids, comma separated")
     ap.add_argument("--zomato-file"), ap.add_argument("--swiggy-file")
     ap.add_argument("--new-since", metavar="YYYY-MM-DD", help="every mapped outlet first seen on/after this day")
+    ap.add_argument("--client", action="append", help="a client's name (repeatable): its mapped outlets, one client at a time")
+    ap.add_argument("--clients-since", metavar="YYYY-MM-DD", help="every client created on/after this day, one client at a time")
+    ap.add_argument("--months", type=int, help="when --from isn't given: this many months back (30 days each); instead of --days")
     ap.add_argument("--from", dest="start", metavar="YYYY-MM-DD")
     ap.add_argument("--to", dest="end", metavar="YYYY-MM-DD", help="default: yesterday")
     ap.add_argument("--days", type=int, default=180, help="when --from isn't given: this many days back (default 180)")
@@ -164,7 +199,8 @@ def main():
     args = ap.parse_args()
 
     end = date.fromisoformat(args.end) if args.end else date.today() - timedelta(days=1)
-    start = date.fromisoformat(args.start) if args.start else end - timedelta(days=args.days - 1)
+    days = args.months * 30 if args.months else args.days
+    start = date.fromisoformat(args.start) if args.start else end - timedelta(days=days - 1)
     if start > end:
         ap.error("--from is after --to")
 
@@ -172,8 +208,26 @@ def main():
     if args.new_since:
         for p, found in new_since(date.fromisoformat(args.new_since)).items():
             ids[p] = list(dict.fromkeys(ids[p] + found))
-    if not any(ids.values()):
-        ap.error("no outlets: pass --zomato / --swiggy / --zomato-file / --swiggy-file / --new-since")
+    if args.client or args.clients_since:
+        groups = client_ids(args.client or [], date.fromisoformat(args.clients_since) if args.clients_since else None)
+        if not groups:
+            ap.error("no matching clients")
+    elif not any(ids.values()):
+        ap.error("no outlets: pass --zomato / --swiggy / --zomato-file / --swiggy-file / --new-since / --client / --clients-since")
+    else:
+        groups = [("", ids)]
+    all_ok = True
+    for name, group_ids in groups:
+        if name:
+            say(f"===== Client: {name} =====")
+            if not any(group_ids.values()):
+                say(f"  {name}: no mapped Zomato or Swiggy outlets yet, skipped")
+                continue
+        all_ok = backfill(args, group_ids, start, end, ap) and all_ok
+    sys.exit(0 if all_ok else 1)
+
+
+def backfill(args, ids, start, end, ap) -> bool:
     wanted = {j.strip() for j in (args.jobs or "").split(",") if j.strip()}
 
     done = set() if args.redo else load_state()
@@ -200,7 +254,7 @@ def main():
         for tasks in plan.values():
             for t in tasks:
                 say(f"  would run {t['platform']} {t['job']} {len(t['ids'])} outlets " + (f"{t['window'][0]}..{t['window'][1]}" if t["window"] else "by pages"))
-        return
+        return True
 
     def run_platform(tasks: list[dict]) -> list[str]:
         results, stop = [], threading.Event()
@@ -222,7 +276,7 @@ def main():
     ok = results.count("ok")
     say(f"Backfill finished: {ok}/{len(results)} runs done, {results.count('failed')} failed, "
         f"{results.count('expired') + results.count('skipped')} stopped by an expired login. Run the same command again to retry what's left.")
-    sys.exit(0 if ok == len(results) else 1)
+    return ok == len(results)
 
 
 if __name__ == "__main__":

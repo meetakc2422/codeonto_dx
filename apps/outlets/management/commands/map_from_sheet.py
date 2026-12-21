@@ -36,11 +36,16 @@ def sheet_rows(source: str) -> list[dict]:
     return out
 
 
+def key(name: str) -> str:
+    """Brand names compared without case, spaces or punctuation: Cake 'O' Clocks = cake o clocks."""
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
 def plan(rows: list[dict]) -> list[dict]:
     """One decision per sheet row: {row, status, note, outlet, set}. Changes nothing."""
     brands = {}
     for b in Brand.objects.select_related("client"):
-        brands.setdefault(b.name.strip().lower(), []).append(b)
+        brands.setdefault(key(b.name), []).append(b)
     out = []
     for row in rows:
         def add(status, note="", outlet=None, set_=None, brand=None):
@@ -48,7 +53,7 @@ def plan(rows: list[dict]) -> list[dict]:
         if not row["zomato"] and not row["swiggy"]:
             add("no ids", "closed or empty in the sheet")
             continue
-        found = brands.get(row["brand"].lower(), [])
+        found = brands.get(key(row["brand"]), [])
         if len(found) != 1:
             add("brand not found" if not found else "brand ambiguous", f"{len(found)} brands called '{row['brand']}'")
             continue
