@@ -3485,7 +3485,7 @@ function consultPicture(f) {
   const cards = (f.cards || []).map((x, i) => `<div class="fn-card ${esc(x.kind)}"><span class="fn-num">${i + 1}</span><div><b>${esc(x.title)}</b> <small class="muted">${esc(x.app)}</small><br>${esc(x.why)}<br><b>Do:</b> ${esc(x.do)}</div></div>`).join("");
   const leaks = (f.leaks || []).map((x) => `<li>${esc(x.line)}${x.evidence.map((e) => `<br><span class="muted">${esc(e)}</span>`).join("") || '<br><span class="muted">Nothing in our checks explains it yet.</span>'}</li>`).join("");
   return `<div class="cons-plan cons-funnel"><h4 class="act-sub">What is happening</h4>${apps}${f.note ? `<p class="muted">${esc(f.note)}</p>` : ""}
-    ${consultHeat(f)}${consultScatter(f)}
+    ${consultOutlets(f)}
     ${cards ? `<h4 class="act-sub">What to do</h4>${cards}` : '<p class="muted">No funnel action to suggest from these figures.</p>'}
     ${leaks ? `<h4 class="act-sub">Outlets to fix first</h4><ul>${leaks}</ul>` : ""}</div>`;
 }
@@ -3545,6 +3545,61 @@ function consultScatter(f) {
         <text x="12" y="${(T + H - B) / 2}" font-size="11" text-anchor="middle" fill="#3a4557" transform="rotate(-90 12 ${(T + H - B) / 2})">${mine[0].cells.buy ? "Carts that became orders" : "Menu opens that became orders"}</text></svg>`;
   }).join("");
   return out ? `<h4 class="act-sub">Discounts against orders won</h4>${out}` : "";
+}
+
+// Owner view: a few outlet cards in plain words, each with a traffic light, what is wrong, and what to try. The numbers sit behind "Show numbers".
+const OC_STEP = {
+  seen: ["Views", "Check the outlet was online at lunch and dinner, and that photos and offers are up to date."],
+  open: ["Opening the menu", "Try a brighter cover photo and put a best-seller or an offer at the very top."],
+  cart: ["Adding to cart", "Look at prices and the top of the menu. Are your best-sellers easy to find?"],
+  buy: ["Placing the order", "Check the delivery fee and time, and that the discount shows at checkout."],
+  order: ["Placing the order", "Check prices, delivery time and that the discount shows at checkout."],
+};
+function ocFewer(r) { return r < 0.4 ? "far fewer" : r < 0.65 ? "about half as many" : "somewhat fewer"; }
+function ocDrop(r) { const d = 1 - r; return d >= 0.55 ? "less than half" : d >= 0.4 ? "almost half" : d >= 0.25 ? "about a third" : "about a fifth"; }
+function ocSentence(k, r, good) {
+  if (good) return k === "seen" ? "Getting more views than 3 weeks ago." : `Doing better than your other outlets at ${OC_STEP[k][0].toLowerCase()}.`;
+  if (k === "seen") return `Views are down by ${ocDrop(r)} compared with 3 weeks ago.`;
+  const few = ocFewer(r), cap = few[0].toUpperCase() + few.slice(1);
+  if (k === "open") return `${cap} people open your menu than at your other outlets.`;
+  if (k === "cart") return `${cap} people add to cart than at your other outlets.`;
+  return `${cap} orders come from the people who are ready to buy than at your other outlets.`;
+}
+function consultOutlets(f) {
+  const rows = f?.outlets || [];
+  if (!rows.length) return "";
+  const names = { zomato: "Zomato", swiggy: "Swiggy" };
+  const seen = {}, count = {};
+  rows.forEach((x) => { const k = `${x.platform}|${x.outlet}`; seen[k] = (seen[k] || 0) + 1; });
+  const label = (x) => { const k = `${x.platform}|${x.outlet}`; if (seen[k] < 2) return x.outlet; count[k] = (count[k] || 0) + 1; return `${x.outlet} (${count[k]} of ${seen[k]})`; };
+  const items = rows.map((x) => {
+    const entries = Object.entries(x.cells).filter(([, c]) => c.ratio != null);
+    if (!entries.length) return null;
+    const [wk, wc] = entries.reduce((a, b) => (b[1].ratio < a[1].ratio ? b : a));
+    const [bk, bc] = entries.reduce((a, b) => (b[1].ratio > a[1].ratio ? b : a));
+    const tone = wc.ratio < 0.6 ? "bad" : wc.ratio < 0.85 ? "warn" : bc.ratio > 1.15 ? "good" : "ok";
+    return { x, name: label(x), tone, k: tone === "good" ? bk : wk, c: tone === "good" ? bc : wc, score: wc.ratio };
+  }).filter(Boolean);
+  const need = items.filter((i) => i.tone === "bad" || i.tone === "warn").sort((a, b) => a.score - b.score);
+  const good = items.filter((i) => i.tone === "good").sort((a, b) => b.c.ratio - a.c.ratio).slice(0, 2);
+  const fine = items.length - need.length;
+  const pill = { bad: "Needs attention", warn: "Keep an eye on it", good: "Doing well" };
+  const card = (i) => {
+    const pct = Math.min(i.c.ratio, 1.5) / 1.5 * 100;
+    const num = Object.entries(i.x.cells).map(([k, c]) => k === "seen" ? `Views a day: ${Math.round(c.rate)} now, ${Math.round(c.typical)} before` : `${OC_STEP[k][0]}: ${CONSULT_PCT(c.rate)}% here, ${CONSULT_PCT(c.typical)}% at your other outlets`).join("<br>");
+    return `<div class="oc oc-${i.tone}"><div class="oc-top"><span class="oc-pill">${pill[i.tone]}</span><span class="oc-app">${names[i.x.platform]}</span></div>
+      <h5>${esc(i.name)}</h5><p>${esc(ocSentence(i.k, i.c.ratio, i.tone === "good"))}</p>
+      <div class="oc-bar" title="The line marks your other outlets"><i style="width:${pct.toFixed(0)}%"></i><b></b></div><small class="oc-key"><span>This outlet</span><span>Your other outlets</span></small>
+      ${i.tone !== "good" ? `<div class="oc-tip"><span>💡</span>${esc(OC_STEP[i.k][1])}</div>` : ""}
+      <details class="oc-num"><summary>Show numbers</summary><div>${num}</div></details></div>`;
+  };
+  const angry = rows.filter((x) => x.discount != null && x.conv && f.typical?.[x.platform]?.discount != null && x.discount > f.typical[x.platform].discount && x.conv.ratio < 0.85).length;
+  const head = need.length ? `<h4 class="act-sub">Outlets to look at first</h4>` : `<h4 class="act-sub">Your outlets</h4>`;
+  const body = need.length ? `<div class="oc-grid">${need.slice(0, 6).map(card).join("")}${good.map(card).join("")}</div>${need.length > 6 ? `<p class="muted">And ${need.length - 6} more. See the detailed view below.</p>` : ""}`
+    : `<div class="oc-all"><span>🎉</span><div><b>No outlet is falling behind.</b> Every outlet is close to, or better than, your others.</div></div>${good.length ? `<div class="oc-grid">${good.map(card).join("")}</div>` : ""}`;
+  const disc = angry ? `<div class="oc-note"><span>🏷️</span><div><b>${angry} outlet${angry > 1 ? "s give" : " gives"} more discount than your others but still win fewer orders.</b> A bigger discount is not buying more orders there.</div></div>` : "";
+  return `${head}${body}${need.length && fine > 0 ? `<p class="muted oc-fine">${fine} other outlet${fine > 1 ? "s are" : " is"} doing fine.</p>` : ""}${disc}
+    <details class="oc-detail"><summary>Detailed view with all the numbers</summary>${consultHeat(f)}${consultScatter(f)}</details>`;
 }
 
 function consultCard(c) {

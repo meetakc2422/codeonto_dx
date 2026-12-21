@@ -1977,6 +1977,22 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .heat th:first-child, .heat td:first-child { text-align: left; } .heat td { text-align: center; padding: 4px 6px; border-bottom: 1px solid #e8edf4; }
 .heat .h-bad { background: #f8c9c4; color: #8a1f14; font-weight: 700; } .heat .h-warn { background: #fde7b8; color: #7a5200; } .heat .h-good { background: #cfeedd; color: #15613a; }
 .heat .h-none { color: #b8c0cc; } .heat .h-typ td { background: #eef3fb; font-weight: 600; color: #3a4557; } .scatter { width: 100%; max-width: 640px; display: block; margin: 4px 0 10px; }
+.oc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 8px 0; }
+.oc { background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; box-shadow: 0 2px 8px rgba(15,23,42,.05); border-top: 5px solid #9aa5b5; }
+.oc-bad { border-top-color: #e5584d; background: linear-gradient(180deg, #fff6f5, #fff 55%); } .oc-warn { border-top-color: #f0a020; background: linear-gradient(180deg, #fff9ec, #fff 55%); } .oc-good { border-top-color: #2e9e5f; background: linear-gradient(180deg, #f0fbf4, #fff 55%); }
+.oc-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; } .oc-app { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.oc-pill { font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: #eef1f6; color: #3a4557; }
+.oc-bad .oc-pill { background: #fbd5d1; color: #9b1c12; } .oc-warn .oc-pill { background: #fde7b8; color: #7a5200; } .oc-good .oc-pill { background: #cfeedd; color: #15613a; }
+.oc h5 { margin: 4px 0 4px; font-size: 16px; } .oc p { margin: 0 0 10px; font-size: 14px; line-height: 1.5; color: #1f2a3c; }
+.oc-bar { position: relative; height: 10px; border-radius: 6px; background: #e8edf4; } .oc-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: #9aa5b5; }
+.oc-bad .oc-bar i { background: #e5584d; } .oc-warn .oc-bar i { background: #f0a020; } .oc-good .oc-bar i { background: #2e9e5f; }
+.oc-bar b { position: absolute; left: 66.7%; top: -4px; bottom: -4px; width: 2px; background: #1f2a3c; border-radius: 1px; }
+.oc-key { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin: 5px 0 10px; } .oc-key span:last-child { margin-right: 18%; }
+.oc-tip { display: flex; gap: 8px; background: #f3f7fd; border-radius: 10px; padding: 8px 10px; font-size: 13px; line-height: 1.45; color: #2c3a52; } .oc-tip span { flex: 0 0 auto; }
+.oc-num { margin-top: 8px; font-size: 12px; color: var(--muted); } .oc-num summary { cursor: pointer; } .oc-num div { margin-top: 6px; line-height: 1.6; }
+.oc-all, .oc-note { display: flex; gap: 12px; align-items: center; background: #f0fbf4; border: 1px solid #cfeedd; border-radius: 14px; padding: 12px 16px; margin: 8px 0; font-size: 14px; } .oc-all > span, .oc-note > span { font-size: 24px; }
+.oc-note { background: #fff6e6; border-color: #fde7b8; } .oc-fine { margin: 4px 2px; }
+.oc-detail { margin: 14px 0; } .oc-detail > summary { cursor: pointer; font-weight: 600; color: var(--blue); padding: 8px 0; }
 .fn-app { margin-bottom: 12px; } .fn-title { font-weight: 700; margin-bottom: 6px; }
 .fn-row { display: flex; align-items: center; gap: 10px; margin: 3px 0; } .fn-row > div.fn-bar { flex: 0 0 auto; }
 .fn-bar { color: #fff; border-radius: 6px; padding: 5px 10px; font-size: 13px; text-align: center; min-width: 120px; }
