@@ -18,7 +18,7 @@ from apps.outlets.staff_api import IsStaff
 
 from . import menu, menu_facts, pitch
 
-NEEDS_WORK = 75   # our score under this is flagged; on 274 outlets it caught 95 of the 99 Zomato scored under 70, and 3 in 4 flags were right
+NEEDS_WORK = 75   # our score under this is flagged; on 274 outlets it caught 93 of the 99 Zomato scored under 70, and 3 in 4 flags were right
 READS = 5         # menus read in one request, one at a time: more in a hurry gets the server blocked
 FRESH = market_api.PROFILE_FRESH
 

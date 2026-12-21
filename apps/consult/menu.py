@@ -1,10 +1,11 @@
 """The menu report: a score out of 100 for one outlet's menu on one delivery app, the things most worth fixing, and whether the
 outlet should spend more on ads before making them. Pure functions: the menu is the list of dishes as the app shows it.
 
-The score is START plus points for the share of dishes with photos, descriptions and add-ons, and for variety. The points were
-set against Zomato's own menu scores for 274 outlets (16 Dec 2026): on brands left out of the fit it is about 6 points off on
-average. It is what goes with a higher score, not Zomato's formula and not a link to orders, so the report never promises a gain.
-The best it gives is 97."""
+The score is START plus points for dish photos, descriptions and add-ons, set against Zomato's own menu scores for 274 outlets
+(17 Dec 2026). Zomato judges each in steps, not evenly: photos and descriptions count in full once about 9 dishes in 10 have them,
+and add-ons count mostly for being there at all (1 dish in 7). On brands left out of the fit it is about 6 points off on average.
+It is what goes with a higher score, not Zomato's formula and not a link to orders, so the report never promises a gain.
+Zomato also judges menu structure and packaging charges; neither could be worked out from the app. The best it gives is 89."""
 
 from statistics import median
 
@@ -14,14 +15,17 @@ GOOD_SCORE = 70   # under this, the menu needs work before more ad money
 LOW_CART = 0.85   # adding to cart under this share of the comparison is "low"
 SHOWN = 50        # dish names listed under a fix
 START = 18
-WEIGHTS = {"photos": 28, "desc": 24, "addon": 22, "variety": 5}
-FULL_VARIETY = 15  # kinds of dish that earn all the variety points
+WEIGHTS = {"photos": 32, "desc": 15, "addon": 24}
+ENOUGH = 0.9          # this share of dishes with photos, or descriptions, earns all their points
+SOME_ADDONS = 0.14    # this share of dishes with add-ons earns ADDONS_THERE of the add-on points; the rest grow with the share
+ADDONS_THERE = 2 / 3
 
 
 def score(items: list, combos: list | None = None, platform: str = "zomato") -> dict | None:
     """{score, dishes, parts: [{key, name, got, of}], fixes: [{key, points, title, why, dishes}]} or None for an empty menu."""
     if not items:
         return None
+    items = menu_facts._own(items) or items  # the app's made-up "recommended" sections are not the menu
     n = len(items)
     names = lambda xs: [x.get("name", "") for x in xs][:SHOWN]
     no_photo = [i for i in items if not i.get("has_photo")]
@@ -35,14 +39,15 @@ def score(items: list, combos: list | None = None, platform: str = "zomato") -> 
     mid = median(prices) if prices else 0
     spread = bool(mid) and min(prices) <= 0.7 * mid and max(prices) >= 1.3 * mid
 
-    share = {"photos": 1 - len(no_photo) / n, "desc": 1 - len(no_desc) / n, "addon": 1 - len(no_addon) / n,
-             "variety": min(len(menu_facts.kinds(items)), FULL_VARIETY) / FULL_VARIETY}
+    addons = 1 - len(no_addon) / n
+    share = {"photos": min((1 - len(no_photo) / n) / ENOUGH, 1), "desc": min((1 - len(no_desc) / n) / ENOUGH, 1),
+             "addon": ADDONS_THERE * min(addons / SOME_ADDONS, 1) + (1 - ADDONS_THERE) * addons}
     weights = dict(WEIGHTS)
     if not knows_addons:
         weights.pop("addon")
     scale = sum(WEIGHTS.values()) / sum(weights.values())  # an unknown part counts as the others do, not as missing
     got = {k: share[k] * w * scale for k, w in weights.items()}
-    label = {"photos": "Dish photos", "desc": "Descriptions", "addon": "Add-ons", "variety": "Variety"}
+    label = {"photos": "Dish photos", "desc": "Descriptions", "addon": "Add-ons"}
     s = round(START + sum(got.values()))
     text = {
         "photos": (f"Add photos to {len(no_photo)} dish{'es' if len(no_photo) != 1 else ''}", "Start with your best-selling dishes.", names(no_photo)),
@@ -54,8 +59,8 @@ def score(items: list, combos: list | None = None, platform: str = "zomato") -> 
         "prices": ("Offer a low and a high priced choice", "Add something affordable and something special around your usual price.", []),
     }
     fix = lambda k, points: {"key": k, "points": points, "title": text[k][0], "why": text[k][1], "dishes": text[k][2]}
-    # first what the score was fitted on, by the points it would add; variety is not asked for, a specialist need not sell everything
-    fixes = [fix(k, round(weights[k] * scale - got[k])) for k in weights if k != "variety"]
+    # first what the score was fitted on, by the points it would add
+    fixes = [fix(k, round(weights[k] * scale - got[k])) for k in weights]
     fixes = sorted([f for f in fixes if f["points"] >= 1], key=lambda f: -f["points"])
     # then plain good practice, which the score does not count
     other = {"stock": bool(out), "combos": not has_combo, "marked": not marked and platform == "zomato", "prices": not spread}
