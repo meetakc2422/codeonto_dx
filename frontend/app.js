@@ -2216,11 +2216,11 @@ function complaintRow(c) {
     <td>${ticket}</td></tr>`;
 }
 
-function complaintDetail(c) {
-  const canEdit = Boolean(state.me?.can_edit);
 // The Give refund and Dismiss buttons on a Zomato complaint are switched off for now (the backend can still do both). Set to true to bring them back.
 const ZOMATO_ACTIONS_ON = false;
 
+function complaintDetail(c) {
+  const canEdit = Boolean(state.me?.can_edit);
   const kv = (k, v) => (v ? `<div><span>${k}</span>${esc(v)}</div>` : "");
   return `<tr class="cp-detail" data-detail="${c.id}"><td colspan="10"><div class="cp-kv">
       ${kv("Order", c.order_id)}${kv("Complaint", c.issue_detail)}${kv("Items", c.items)}${c.review ? `<div class="cp-wide">${orderReviewHtml(c)}</div>` : ""}
@@ -3234,10 +3234,14 @@ function syncCell(a) {
 }
 
 // staff only: which Zomato outlets (by res ID) get review replies sent to Zomato. No row = no replies are ever sent.
+let replyServicePlatform = "zomato";
 async function renderReplyService(page) {
-  const d = await api("/staff/reply-service");
-  const MODE = { manual: "Manual only (no automatic replies)", ai: "Automatic AI replies" };
+  const plat = replyServicePlatform, swiggy = plat === "swiggy";
+  const d = await api(`/staff/reply-service?platform=${plat}`);
+  const MODE = { manual: "Manual only (no automatic replies)", ai: swiggy ? "Automatic thank-you (4 and 5 stars)" : "Automatic AI replies" };
   page.innerHTML = `<div class="page-head"><h2>Reply service</h2>
+      <div class="segmented rs-platform" style="margin:6px 0 10px"><button data-rs-plat="zomato" class="${swiggy ? "" : "active"}">Zomato</button><button data-rs-plat="swiggy" class="${swiggy ? "active" : ""}">Swiggy</button></div>
+      ${swiggy ? '<p class="muted"><b>Swiggy</b> only lets a restaurant answer <b>4 and 5 star</b> ratings, with Swiggy\'s own ready-made thank-you: no AI writes it. Ratings whose text sounds like a complaint are left for a person. The collector sends them within about 15 minutes.</p>' : ""}
       <p class="muted">The <b>Send to Zomato</b> button on the Reviews page works for everyone who can edit an outlet. This page controls the <b>automatic replies</b>: <b>an outlet is answered automatically only if its res ID is listed below and switched on.</b> The collector on the Windows server answers new reviews right after each review fetch (every 2 hours) and sends queued replies every 15 minutes.</p></div>
     <div class="card"><div class="card-head"><h3>Switch on automatic replies</h3></div>
       <div class="rs-pick">
@@ -3254,9 +3258,9 @@ async function renderReplyService(page) {
         <label>Most automatic replies a day, per outlet<input id="rsMax" type="number" min="1" max="500" value="60"></label>
         <label class="check" style="align-self:end"><input id="rsHold" type="checkbox" checked> Leave food-safety, refund and legal reviews for a person</label>
       </div>
-      <label class="rs-wide">Sign-off, added under every automatic reply ({brand} becomes the brand name; leave empty for none)
+      <label class="rs-wide" ${swiggy ? 'style="display:none"' : ""}>Sign-off, added under every automatic reply ({brand} becomes the brand name; leave empty for none)
         <textarea id="rsSign" rows="2">Warm regards,&#10;Team {brand}</textarea></label>
-      <label class="rs-wide">Extra wording rules for the AI (optional), e.g. a contact number
+      <label class="rs-wide" ${swiggy ? 'style="display:none"' : ""}>Extra wording rules for the AI (optional), e.g. a contact number
         <textarea id="rsNotes" rows="2" placeholder="For ratings below 3, ask the guest to call 9XXXXXXXXX."></textarea></label>
       <div class="btn-row"><button class="btn blue" id="rsSave">Switch on</button></div>
       <p class="muted" style="margin:8px 0 0">Only outlets mapped on Brands &amp; Outlets can be picked. The collector writes a reply with Gemini for each new unreplied review (up to 3 days old) at these outlets, and holds the risky ones for a person.</p></div>
@@ -3277,7 +3281,7 @@ async function renderReplyService(page) {
     const list = shown();
     $("#rsList").innerHTML = list.length ? list.map((o) => `<label class="rs-item ${o.listed ? "muted" : ""}"><input type="checkbox" data-rs-pick="${esc(o.res_id)}" ${picked.has(o.res_id) ? "checked" : ""} ${o.listed ? "disabled" : ""}>
         <span><b>${esc(o.brand)}</b> · ${esc(o.place)}${o.city ? `, ${esc(o.city)}` : ""}<br><span class="muted">${esc(o.client)} · res ID ${esc(o.res_id)}${o.listed ? " · already listed below" : ""}</span></span></label>`).join("")
-      : `<p class="muted">${d.outlets.length ? "No outlet matches." : "No Zomato outlets are mapped yet: map them on Brands &amp; Outlets first."}</p>`;
+      : `<p class="muted">${d.outlets.length ? "No outlet matches." : `No ${swiggy ? "Swiggy" : "Zomato"} outlets are mapped yet: map them on Brands &amp; Outlets first.`}</p>`;
     $("#rsCount").textContent = `${picked.size} selected · ${list.length} shown`;
     page.querySelectorAll("[data-rs-pick]").forEach((x) => x.addEventListener("change", () => { x.checked ? picked.add(x.dataset.rsPick) : picked.delete(x.dataset.rsPick); $("#rsCount").textContent = `${picked.size} selected · ${shown().length} shown`; }));
   };
@@ -3310,14 +3314,15 @@ async function renderReplyService(page) {
       try { await apiJSON(`/staff/reply-service/${b.dataset.rsDel}`, "DELETE", {}); toast("Removed"); renderReplyService(page); } catch (err) { toast(userMessage(err)); }
     }));
   };
+  page.querySelectorAll("[data-rs-plat]").forEach((b) => b.addEventListener("click", () => { replyServicePlatform = b.dataset.rsPlat; renderReplyService(page); }));
   const save = async (body, done) => {
-    try { await apiJSON("/staff/reply-service", "POST", body); toast(done); renderReplyService(page); } catch (err) { toast(userMessage(err)); }
+    try { await apiJSON("/staff/reply-service", "POST", { ...body, platform: plat }); toast(done); renderReplyService(page); } catch (err) { toast(userMessage(err)); }
   };
   $("#rsFind").addEventListener("input", draw);
   $("#rsSave").addEventListener("click", () => {
     const ids = [...new Set([...picked, ...$("#rsIds").value.split(/[\s,;]+/).filter(Boolean)])];
     if (!ids.length) return toast("Pick at least one outlet");
-    if (!confirm(`Switch on AUTOMATIC replies for ${ids.length} outlet${ids.length === 1 ? "" : "s"}? The collector will write and send replies on its own for their new reviews.`)) return;
+    if (!confirm(`Switch on AUTOMATIC replies for ${ids.length} outlet${ids.length === 1 ? "" : "s"}? The collector will ${swiggy ? "send Swiggy's thank-you on its own for their new 4 and 5 star ratings" : "write and send replies on its own for their new reviews"}.`)) return;
     save({ res_ids: ids, mode: "ai", max_per_day: Number($("#rsMax").value) || 60, hold_risky: $("#rsHold").checked, instructions: $("#rsNotes").value, sign_off: $("#rsSign").value, is_active: true },
       `Automatic replies on for ${ids.length} outlet${ids.length === 1 ? "" : "s"}`);
   });

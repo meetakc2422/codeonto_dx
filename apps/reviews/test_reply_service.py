@@ -36,3 +36,34 @@ class ReplyServicePickerTests(TestCase):
     def test_not_for_clients(self):
         self.web.force_authenticate(get_user_model().objects.create_user("c", password="x"))
         self.assertEqual(self.web.get("/api/staff/reply-service").status_code, 403)
+
+
+class SwiggyReplyServiceTests(TestCase):
+    """The same staff page switches Swiggy outlets on, by Swiggy restaurant id, apart from Zomato's rows."""
+
+    def setUp(self):
+        from apps.outlets.models import SwiggyOutlet
+
+        brand = Brand.objects.create(client=Client.objects.create(name="Alpha"), name="Louis Burger", industry=Industry.objects.first())
+        BrandOutlet.objects.create(brand=brand, outlet_name="A", area="Sector 59", city="Delhi", zomato=ZomatoOutlet.objects.create(res_id="111"),
+                                   swiggy=SwiggyOutlet.objects.create(swiggy_id="915278"))
+        BrandOutlet.objects.create(brand=brand, outlet_name="B", area="Saket", zomato=ZomatoOutlet.objects.create(res_id="222"))  # not on Swiggy
+        self.web = APIClient()
+        self.web.force_authenticate(get_user_model().objects.create_user("s", password="x", is_staff=True))
+
+    def test_the_picker_offers_only_swiggy_mapped_outlets_by_their_swiggy_id(self):
+        d = self.web.get("/api/staff/reply-service", {"platform": "swiggy"}).json()
+        self.assertEqual([o["res_id"] for o in d["outlets"]], ["915278"])
+        self.assertEqual(sorted(o["res_id"] for o in self.web.get("/api/staff/reply-service").json()["outlets"]), ["111", "222"])  # Zomato unchanged
+
+    def test_switching_on_a_swiggy_outlet_makes_a_swiggy_row_only(self):
+        r = self.web.post("/api/staff/reply-service", {"platform": "swiggy", "res_ids": ["915278"], "mode": "ai"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(list(ReplyService.objects.values_list("platform", "res_id", "mode")), [("swiggy", "915278", "ai")])
+        self.assertEqual(self.web.get("/api/staff/reply-service").json()["rows"], [])  # not listed under Zomato
+        self.assertEqual(len(self.web.get("/api/staff/reply-service", {"platform": "swiggy"}).json()["rows"]), 1)
+
+    def test_a_zomato_id_is_not_accepted_as_a_swiggy_one(self):
+        r = self.web.post("/api/staff/reply-service", {"platform": "swiggy", "res_ids": ["111"], "mode": "ai"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(ReplyService.objects.exists())

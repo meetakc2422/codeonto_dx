@@ -1,4 +1,4 @@
-"""Staff page: which Zomato outlets (by res ID) get review replies sent to Zomato for them. Staff only; no row means no replies."""
+"""Staff page: which outlets (Zomato by res ID, Swiggy by restaurant id) get automatic review replies. Staff only; no row means no replies."""
 import re
 
 from rest_framework.decorators import api_view
@@ -16,10 +16,17 @@ def _staff(request):
         raise PermissionDenied("Only Codeonto staff can manage the reply service.")
 
 
-def _outlets() -> dict[str, dict]:
-    """Every mapped Zomato outlet by res ID, so a row can show which outlet it is (for reading only)."""
-    rows = BrandOutlet.objects.filter(is_active=True, zomato__isnull=False).select_related("brand__client")
-    return {o.zomato_id: {"name": f"{o.brand.name} · {o.area or o.outlet_name}", "city": o.city, "client": o.brand.client.name,
+PLATFORMS = ("zomato", "swiggy")
+
+
+def _platform(value) -> str:
+    return value if value in PLATFORMS else "zomato"
+
+
+def _outlets(platform: str = "zomato") -> dict[str, dict]:
+    """Every mapped outlet of the platform by its id there, so a row can show which outlet it is (for reading only)."""
+    rows = BrandOutlet.objects.filter(is_active=True, **{f"{platform}__isnull": False}).select_related("brand__client")
+    return {getattr(o, f"{platform}_id"): {"name": f"{o.brand.name} · {o.area or o.outlet_name}", "city": o.city, "client": o.brand.client.name,
                           "brand": o.brand.name, "place": o.area or o.outlet_name} for o in rows}
 
 
@@ -34,13 +41,14 @@ def _row(r: ReplyService, outlets: dict) -> dict:
 @api_view(["GET", "POST"])
 def reply_service(request):
     _staff(request)
-    outlets = _outlets()
+    d = request.data if request.method == "POST" else request.query_params
+    platform = _platform(d.get("platform"))
+    outlets = _outlets(platform)
     if request.method == "POST":
-        d = request.data
         raw = d.get("res_ids") if isinstance(d.get("res_ids"), list) else re.split(r"[\s,;]+", str(d.get("res_ids") or d.get("res_id") or ""))
         ids = list(dict.fromkeys(str(x).strip() for x in raw if str(x).strip()))
         if not ids:
-            return Response({"detail": "Enter at least one Zomato res ID"}, status=400)
+            return Response({"detail": f"Enter at least one {platform.title()} {'res ID' if platform == 'zomato' else 'restaurant id'}"}, status=400)
         unknown = [i for i in ids if i not in outlets]
         if unknown and not d.get("allow_unmapped"):
             return Response({"detail": f"Not mapped to any outlet: {', '.join(unknown[:15])}{' …' if len(unknown) > 15 else ''}. Map them on Brands & Outlets first.",
@@ -48,14 +56,14 @@ def reply_service(request):
         mode = d.get("mode") if d.get("mode") in dict(ReplyService.MODES) else "manual"
         saved = []
         for res_id in ids:
-            row, _ = ReplyService.objects.update_or_create(platform="zomato", res_id=res_id, defaults={
+            row, _ = ReplyService.objects.update_or_create(platform=platform, res_id=res_id, defaults={
                 "mode": mode, "hold_risky": bool(d.get("hold_risky", True)), "instructions": str(d.get("instructions") or "")[:2000],
                 "sign_off": str(d["sign_off"])[:200].strip() if d.get("sign_off") is not None else ReplyService.SIGN_OFF,
                 "max_per_day": max(1, min(int(d.get("max_per_day") or 60), 500)), "is_active": bool(d.get("is_active", True)),
                 "enabled_by": request.user.get_username()})
             saved.append(_row(row, outlets))
         return Response({"saved": saved}, status=201)
-    rows = list(ReplyService.objects.all())
+    rows = list(ReplyService.objects.filter(platform=platform))
     listed = {r.res_id for r in rows}
     choices = sorted(({"res_id": k, **v, "listed": k in listed} for k, v in outlets.items()),
                      key=lambda o: (o["client"].lower(), o["brand"].lower(), o["place"].lower()))
