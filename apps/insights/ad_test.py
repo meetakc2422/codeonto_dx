@@ -129,9 +129,21 @@ def balance(pairs: list[dict]) -> dict:
     return {k: {"treated": avg("treated", k), "control": avg("control", k)} for k in ("orders", "spend", "discount")}
 
 
-def make_plan(client: dict, platform: str, start: date, days: int, dose: float, seed: int, pairs: list[dict]) -> dict:
+MIN_DOSE = 50.0         # rupees a day: a smaller rise is lost in the noise of the daily budget
+
+
+def assign_doses(pairs: list[dict], pct: float | None, flat: float | None) -> float:
+    """Give each treated outlet its extra daily spend: a share of its own budget (rounded to Rs10, at least Rs50), or one flat amount.
+    Returns the average dose."""
+    for p in pairs:
+        t = p["treated"]
+        t["dose"] = float(flat) if flat is not None else max(MIN_DOSE, round(t["spend"] * pct / 100 / 10) * 10)
+    return statistics.fmean(p["treated"]["dose"] for p in pairs) if pairs else 0.0
+
+
+def make_plan(client: dict, platform: str, start: date, days: int, dose: float, seed: int, pairs: list[dict], dose_pct: float | None = None) -> dict:
     return {"client": client, "platform": platform, "start": start.isoformat(), "end": (start + timedelta(days=days - 1)).isoformat(), "days": days,
-            "dose": dose, "seed": seed, "baseline_days": BASELINE_DAYS, "pairs": pairs}
+            "dose": dose, "dose_pct": dose_pct, "seed": seed, "baseline_days": BASELINE_DAYS, "pairs": pairs}
 
 
 def save_plan(plan: dict, path: str) -> None:
@@ -170,7 +182,8 @@ def pair_effects(plan: dict, data: dict) -> dict:
                 a, b = _mean_in(by.get(o, {}), *pre)[0], _mean_in(by.get(o, {}), start, end)[0]
                 vals.append((a if a is not None else 0.0, b if b is not None else 0.0))
             (tp, tq), (cp, cq) = vals
-            out[m].append({"d": (tq - tp) - (cq - cp), "treated_change": tq - tp, "control_change": cq - cp, "control_pre": cp})
+            out[m].append({"d": (tq - tp) - (cq - cp), "treated_change": tq - tp, "control_change": cq - cp, "control_pre": cp,
+                           "tp": tp, "tq": tq, "cp": cp, "cq": cq, "dose": p["treated"].get("dose", plan["dose"])})
     return {"effects": out, "dropped": dropped, "pairs": len(plan["pairs"])}
 
 
@@ -183,6 +196,22 @@ def summarise(diffs: list[float], control_pre: list[float], seed: int = 1, flips
     base = statistics.fmean(control_pre)
     h = t_crit(n - 1) * se
     return {"pairs": n, "effect": mean, "low": mean - h, "high": mean + h, "p": (big + 1) / (flips + 1), "relative": mean / base if base else None, "control_base": base}
+
+
+def summarise_relative(rows: list[dict], seed: int = 1, flips: int = 20000) -> dict | None:
+    """The percentage change at each treated outlet against its control, one number per pair so a big outlet counts the same as a small
+    one: the log of (treated after / treated before) over (control after / control before), averaged, then turned back into a percentage.
+    Pairs where any of the four averages is zero are skipped."""
+    lr = [math.log((r["tq"] / r["tp"]) / (r["cq"] / r["cp"])) for r in rows if min(r["tp"], r["tq"], r["cp"], r["cq"]) > 0]
+    n = len(lr)
+    if n < 3:
+        return None
+    mean = statistics.fmean(lr)
+    se = statistics.stdev(lr) / math.sqrt(n)
+    rnd = random.Random(seed)
+    big = sum(1 for _ in range(flips) if abs(statistics.fmean(v if rnd.random() < 0.5 else -v for v in lr)) >= abs(mean) - 1e-12)
+    h = t_crit(n - 1) * se
+    return {"pairs": n, "pct": math.exp(mean) - 1, "low": math.exp(mean - h) - 1, "high": math.exp(mean + h) - 1, "p": (big + 1) / (flips + 1)}
 
 
 def cost_per_extra(spend_d: list[float], orders_d: list[float], seed: int = 2, draws: int = 4000) -> dict:
@@ -210,14 +239,14 @@ def verdict(res: dict, margin: float | None) -> list[str]:
     comp = res["compliance"]
     if not comp["ok"]:
         return [f"The budget was not raised enough to read this: treated outlets spent only Rs{comp['extra_spend']:.0f} a day more than the controls, against a plan of Rs{comp['dose']:.0f}. Do not read the results below."]
-    o = res["metrics"].get("orders")
+    o = (res["metrics"].get("orders") or {}).get("rel")
     if o:
         if o["p"] < 0.05 and o["low"] > 0:
-            lines.append(f"Total orders went up: about {o['effect']:+.2f} per outlet per day ({o['relative']:+.0%} of the controls' level), range {o['low']:+.2f} to {o['high']:+.2f}.")
+            lines.append(f"Total orders went up about {o['pct']:+.0%} at the treated outlets compared with their matched controls (range {o['low']:+.0%} to {o['high']:+.0%}), across {o['pairs']} pairs.")
         elif o["p"] < 0.05 and o["high"] < 0:
-            lines.append(f"Total orders went DOWN at the treated outlets ({o['effect']:+.2f} a day, range {o['low']:+.2f} to {o['high']:+.2f}). Look for a cause other than ads.")
+            lines.append(f"Total orders went DOWN about {o['pct']:+.0%} at the treated outlets (range {o['low']:+.0%} to {o['high']:+.0%}). Look for a cause other than ads.")
         else:
-            lines.append(f"No clear change in total orders: {o['effect']:+.2f} per outlet per day, range {o['low']:+.2f} to {o['high']:+.2f}. The test can miss a small lift; this does not prove ads do nothing.")
+            lines.append(f"No clear change in total orders: {o['pct']:+.0%} at the treated outlets against their controls (range {o['low']:+.0%} to {o['high']:+.0%}). The test can miss a small lift; this does not prove ads do nothing.")
     c = res.get("cost")
     if c and c["point"] is not None:
         lines.append(f"Each extra order cost about Rs{c['point']:,.0f}" + (f" (range Rs{c['low']:,.0f} to Rs{c['high']:,.0f})." if c["pinned"] else ", but the range is open-ended: the extra orders cannot be told from zero."))
@@ -243,10 +272,12 @@ def analyse(plan: dict, data: dict, margin: float | None = None, seed: int = 1) 
     for m, rows in ef.items():
         if len(rows) >= 3:
             metrics[m] = summarise([r["d"] for r in rows], [r["control_pre"] for r in rows], seed)
+            metrics[m]["rel"] = summarise_relative(rows, seed) if m not in ("sales_after_ads",) else None
     res = {"pairs_used": len(pe["effects"]["orders"]), "pairs_planned": pe["pairs"], "dropped": pe["dropped"], "metrics": metrics}
     sp = pe["effects"].get("ad_spend", [])
     extra = statistics.fmean(r["d"] for r in sp) if sp else 0.0
-    res["compliance"] = {"extra_spend": extra, "dose": plan["dose"], "ok": extra >= plan["dose"] * COMPLIANCE}
+    dose = statistics.fmean(r["dose"] for r in sp) if sp else plan["dose"]
+    res["compliance"] = {"extra_spend": extra, "dose": dose, "ok": extra >= dose * COMPLIANCE}
     if len(pe["effects"]["orders"]) >= 3 and sp:
         res["cost"] = cost_per_extra([r["d"] for r in sp], [r["d"] for r in pe["effects"]["orders"]], seed + 1)
     res["verdict"] = verdict(res, margin)

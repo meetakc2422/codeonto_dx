@@ -17,7 +17,8 @@ class Command(BaseCommand):
         parser.add_argument("--start", required=True, help="First day of the test, YYYY-MM-DD (a Monday is best)")
         parser.add_argument("--days", type=int, default=21)
         parser.add_argument("--pairs", type=int, default=40, help="Pairs wanted (fewer are used if not enough outlets match)")
-        parser.add_argument("--dose", type=float, default=100.0, help="Extra ad spend a day for treated outlets, in rupees")
+        parser.add_argument("--dose-pct", type=float, default=50.0, help="Raise each treated outlet's ad budget by this percent (default 50; at least Rs50 a day)")
+        parser.add_argument("--dose", type=float, help="Instead, raise every treated outlet by this flat amount a day, in rupees")
         parser.add_argument("--platform", default="zomato", choices=["zomato", "swiggy"])
         parser.add_argument("--seed", type=int, default=2027, help="Seed of the coin flips; the same seed gives the same plan")
         parser.add_argument("--exclude", default="", help="Outlet ids to leave out, comma separated (outages, plans running, planned changes)")
@@ -50,12 +51,13 @@ class Command(BaseCommand):
         if len(ok) < 8:
             raise CommandError("Fewer than 8 outlets can join: too few for a test. Wait for more history or use another client.")
         pairs = ad_test.pick_pairs(ok, o["pairs"], o["seed"])
-        plan = ad_test.make_plan({"id": client.id, "name": client.name}, o["platform"], start, o["days"], o["dose"], o["seed"], pairs)
+        avg_dose = ad_test.assign_doses(pairs, None if o["dose"] is not None else o["dose_pct"], o["dose"])
+        plan = ad_test.make_plan({"id": client.id, "name": client.name}, o["platform"], start, o["days"], avg_dose, o["seed"], pairs, None if o["dose"] is not None else o["dose_pct"])
         path = o["out"] or f"ad_tests/client_{client.id}_{start.isoformat()}.json"
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         ad_test.save_plan(plan, path)
         bal = ad_test.balance(pairs)
-        w(f"\n{len(pairs)} pairs picked (the best-matched first). Test: {plan['start']} to {plan['end']} ({plan['days']} days), extra Rs{plan['dose']:,.0f} a day. Plan saved to {path}")
+        w(f"\n{len(pairs)} pairs picked (the best-matched first). Test: {plan['start']} to {plan['end']} ({plan['days']} days), {('budget +%.0f%%' % plan['dose_pct']) if plan['dose_pct'] else ('flat +Rs%.0f a day' % plan['dose'])} (about Rs{plan['dose']:,.0f} a day on average). Plan saved to {path}")
         w("\nHOW ALIKE THE TWO GROUPS CAME OUT (they should be close)")
         w(f"  orders a day:   treated {bal['orders']['treated']:.2f}   control {bal['orders']['control']:.2f}")
         w(f"  ad spend a day: treated Rs{bal['spend']['treated']:,.0f}   control Rs{bal['spend']['control']:,.0f}")
@@ -64,10 +66,10 @@ class Command(BaseCommand):
         w(f"  {left} eligible outlets were left out: no partner close enough (orders within x{ad_test.MAX_ORDER_RATIO}, ad spend within x{ad_test.MAX_SPEND_RATIO}) or beyond the {o['pairs']} pairs wanted.")
         def who(p):
             return f"{p['name']} · {p['area'] or p['city']} (Zomato id {p['platform_id']}; outlet id {p['id']}) {p['address']}"
-        w(f"\nRAISE THE DAILY AD BUDGET BY Rs{plan['dose']:,.0f} AT THESE {len(pairs)} OUTLETS, from {plan['start']} to {plan['end']}")
+        w(f"\nRAISE THE DAILY AD BUDGET AT THESE {len(pairs)} OUTLETS, from {plan['start']} to {plan['end']}")
         for i, p in enumerate(pairs, 1):
             t = p["treated"]
-            w(f"  {i:2d}. {who(t)}: {t['orders']:.1f} orders a day, now about Rs{t['spend']:,.0f} -> about Rs{t['spend'] + plan['dose']:,.0f} a day")
+            w(f"  {i:2d}. {who(t)}: {t['orders']:.1f} orders a day, now about Rs{t['spend']:,.0f} -> about Rs{t['spend'] + t['dose']:,.0f} a day (raise by Rs{t['dose']:,.0f})")
         w(f"\nLEAVE THESE {len(pairs)} OUTLETS EXACTLY AS THEY ARE (each is matched to the same number above)")
         for i, p in enumerate(pairs, 1):
             c = p["control"]

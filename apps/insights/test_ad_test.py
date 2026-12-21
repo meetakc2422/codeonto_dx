@@ -23,23 +23,24 @@ def planned(n_pairs=40, seed=7, dose=100.0):
     return ad_test.make_plan({"id": 1, "name": "C"}, "zomato", START, 21, dose, seed, ad_test.pick_pairs(ok, n_pairs, seed))
 
 
-def figures(plan, effect=0.0, spend_rise=None, noise=0.25, seed=3, lam=2.0):
+def figures(plan, effect=0.0, spend_rise=None, noise=0.25, seed=3, lam=2.0, mult=0.0):
     """Daily figures for every outlet in the plan: 28 days before and the test days; treated outlets get `effect` extra orders a day and
     `spend_rise` (default the dose) extra spend during the test."""
     rnd = random.Random(seed)
-    rise = plan["dose"] if spend_rise is None else spend_rise
+    rise_all = spend_rise
     pre0, end = START - timedelta(days=plan["baseline_days"]), date.fromisoformat(plan["end"])
     data = {"orders": {}, "ad_spend": {}, "sales": {}}
     for p in plan["pairs"]:
         for side in ("treated", "control"):
             oid = p[side]["id"]
             size = rnd.uniform(0.8, 1.2) * lam
+            rise = p["treated"].get("dose", plan["dose"]) if rise_all is None else rise_all
             for m in data:
                 data[m][oid] = {}
             d = pre0
             while d <= end:
                 test = d >= START
-                lift = effect if side == "treated" and test else 0.0
+                lift = (effect + mult * size) if side == "treated" and test else 0.0
                 data["orders"][oid][d] = max(0.0, size + lift + rnd.gauss(0, noise * size ** 0.5))
                 data["ad_spend"][oid][d] = 200 + (rise if side == "treated" and test else 0.0)
                 data["sales"][oid][d] = data["orders"][oid][d] * 400
@@ -88,6 +89,27 @@ class PickerTests(SimpleTestCase):
         pairs = ad_test.pick_pairs(ad_test.eligible(f), 2, 1)
         for p in pairs:
             self.assertEqual(p["treated"]["city"], p["control"]["city"])
+
+
+class DoseTests(SimpleTestCase):
+    def test_a_share_of_each_budget_rounded_with_a_floor(self):
+        pairs = [{"treated": {"spend": 96.0}}, {"treated": {"spend": 972.0}}, {"treated": {"spend": 40.0}}]
+        avg = ad_test.assign_doses(pairs, 50.0, None)
+        self.assertEqual([p["treated"]["dose"] for p in pairs], [50.0, 490.0, 50.0])
+        self.assertAlmostEqual(avg, 196.67, places=1)
+
+    def test_a_flat_dose(self):
+        pairs = [{"treated": {"spend": 96.0}}, {"treated": {"spend": 972.0}}]
+        ad_test.assign_doses(pairs, None, 100.0)
+        self.assertEqual([p["treated"]["dose"] for p in pairs], [100.0, 100.0])
+
+    def test_compliance_is_judged_against_each_outlets_own_dose(self):
+        plan = planned()
+        ad_test.assign_doses(plan["pairs"], 50.0, None)
+        plan["dose"] = 150.0
+        res = ad_test.analyse(plan, figures(plan, effect=0.3))
+        self.assertTrue(res["compliance"]["ok"])
+        self.assertAlmostEqual(res["compliance"]["extra_spend"], res["compliance"]["dose"], delta=1)
 
 
 class MatchTests(SimpleTestCase):
@@ -174,6 +196,34 @@ class AnalysisTests(SimpleTestCase):
         self.assertAlmostEqual(res["metrics"]["sales_after_ads"]["effect"], 140, delta=40)
 
 
+class RelativeTests(SimpleTestCase):
+    def test_a_share_lift_is_found_in_percent(self):
+        plan = planned()
+        res = ad_test.analyse(plan, figures(plan, effect=0.0, mult=0.3, noise=0.15))
+        rel = res["metrics"]["orders"]["rel"]
+        self.assertAlmostEqual(rel["pct"], 0.3, delta=0.06)
+        self.assertTrue(rel["low"] < 0.3 < rel["high"])
+        self.assertLess(rel["p"], 0.01)
+        self.assertIn("Total orders went up about +30%", res["verdict"][0].replace("+29%", "+30%").replace("+31%", "+30%"))
+
+    def test_one_giant_outlet_does_not_decide_the_percent(self):
+        plan = planned()
+        data = figures(plan, effect=0.0, mult=0.3, noise=0.15)
+        big = plan["pairs"][0]
+        for side, boost in (("treated", 10), ("control", 10)):
+            oid = big[side]["id"]
+            data["orders"][oid] = {d: v * boost for d, v in data["orders"][oid].items()}
+        res = ad_test.analyse(plan, data)
+        self.assertAlmostEqual(res["metrics"]["orders"]["rel"]["pct"], 0.3, delta=0.07)
+
+    def test_pairs_with_a_zero_average_are_skipped_in_percent_not_dropped(self):
+        rows = [{"tp": 0.0, "tq": 1.0, "cp": 1.0, "cq": 1.0}] + [{"tp": 2.0, "tq": 2.4, "cp": 2.0, "cq": 2.0}] * 5
+        self.assertEqual(ad_test.summarise_relative(rows)["pairs"], 5)
+
+    def test_too_few_pairs_gives_no_percent(self):
+        self.assertIsNone(ad_test.summarise_relative([{"tp": 2.0, "tq": 2.4, "cp": 2.0, "cq": 2.0}] * 2))
+
+
 class CommandTests(TestCase):
     def test_plan_then_report_end_to_end(self):
         from apps.masters.models import Industry, Kpi
@@ -195,7 +245,9 @@ class CommandTests(TestCase):
         out = StringIO()
         call_command("ad_test_plan", client=client.id, start=START.isoformat(), pairs=6, out=path, stdout=out)
         text = out.getvalue()
-        self.assertIn("RAISE THE DAILY AD BUDGET BY Rs100", text)
+        self.assertIn("RAISE THE DAILY AD BUDGET AT THESE 6", text)
+        self.assertIn("budget +50%", text)
+        self.assertIn("(raise by Rs100)", text)
         self.assertIn("LEAVE THESE 6 OUTLETS EXACTLY AS THEY ARE", text)
         plan = ad_test.load_plan(path)
         self.assertEqual(len(plan["pairs"]), 6)
