@@ -1,12 +1,13 @@
+import tempfile
 from datetime import datetime, timedelta
 
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.alerts import review_report
-from apps.alerts.models import AlertDelivery
+from apps.alerts.models import AlertDelivery, ReportLink, ReportOpen
 from apps.complaints.models import Complaint
 from apps.masters.models import Industry, Platform
 from apps.outlets.models import Brand, BrandOutlet, Client
@@ -14,6 +15,7 @@ from apps.outlets.models import ZomatoOutlet
 from apps.reviews.models import ReplyService, Review, ReviewReply
 
 
+@override_settings(SHARED_REPORTS_DIR=tempfile.mkdtemp())
 class ReviewReportTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -46,8 +48,8 @@ class ReviewReportTests(TestCase):
         self.assertTrue(d["topics"])
         subject, text, html = review_report.render(d)
         self.assertIn("Greedy's: yesterday's reviews", subject)
-        self.assertIn("Food was cold and tasteless", text)
-        self.assertIn("What customers talked about", html)
+        self.assertIn("View the full report", text)
+        self.assertIn("View full report", html)
         self.assertIn("Greedy&#x27;s", html)  # escaped
 
     def complaint(self, n=1):
@@ -55,21 +57,33 @@ class ReviewReportTests(TestCase):
         return Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id=f"o{n}:1", order_id=f"o{n}",
                                         issue_type="missing_items", issue_detail="Naan <missing>", refund_amount=120, raised_at=when)
 
-    def test_complaints_are_in_the_infographic_and_the_attached_pdf(self):
+    def test_the_email_is_short_and_links_to_the_full_report(self):
         self.review(1, "Cold food")
         self.complaint()
         d = review_report.build(self.brand, self.day)
         self.assertEqual((d["complaints"], d["refunds"], d["low_unreplied"]), (1, 120, 1))
         self.assertEqual(d["scorecard"][0], {"name": "Dwarka", "reviews": 1, "avg": 1.0, "low": 1, "complaints": 1})
-        subject, text, html = review_report.render(d)
+        subject, _text, html = review_report.render({**d, "link": "https://x.test/r/abc"})
         self.assertIn("1 complaint)", subject)
-        for part in ("Needs you today", "Star ratings", "Last 7 days", "What complaints are about", "Missing items", "Outlet scorecard", "Naan &lt;missing&gt;"):
+        for part in ("Needs you today", "COMPLAINTS", "View full report", "https://x.test/r/abc"):
             self.assertIn(part, html)
-        self.assertLess(len(html.encode()), 100_000)  # Gmail cuts off a longer email
+        for part in ("Naan", "Cold food", "Last 7 days"):  # those are in the report, not the mail
+            self.assertNotIn(part, html)
+
+    def test_each_person_gets_their_own_link_to_the_pdf_and_is_sent_once(self):
+        self.review(2, "Cold")
+        Client.objects.filter(pk=self.client_row.pk).update(report_emails="a@example.com, b@example.com")
         review_report.run(now=self.now)
-        name, content, kind = mail.outbox[0].attachments[0]
-        self.assertEqual(kind, "application/pdf")
-        self.assertTrue(content.startswith(b"%PDF"))
+        review_report.run(now=self.now.replace(hour=11))
+        self.assertEqual([m.to for m in mail.outbox], [["a@example.com"], ["b@example.com"]])
+        self.assertEqual(mail.outbox[0].attachments, [])
+        links = {x.sent_to: x.token for x in ReportLink.objects.all()}
+        self.assertEqual(sorted(links), ["a@example.com", "b@example.com"])
+        self.assertNotEqual(links["a@example.com"], links["b@example.com"])
+        self.assertIn(f"/r/{links['a@example.com']}", mail.outbox[0].body)
+        got = self.client.get(f"/r/{links['b@example.com']}", HTTP_USER_AGENT="Mozilla/5.0 (iPhone) Safari/604.1")
+        self.assertTrue(b"".join(got.streaming_content).startswith(b"%PDF"))
+        self.assertEqual([o.link.sent_to for o in ReportOpen.objects.all()], ["b@example.com"])
 
     def test_a_day_with_only_complaints_is_still_sent(self):
         self.complaint()
@@ -91,15 +105,9 @@ class ReviewReportTests(TestCase):
         r = d["replies"]
         self.assertEqual((r["sent"], r["low"], r["open"], r["speed"]), (1, 1, 1, "about 2 hours"))
         _subject, text, html = review_report.render(d)
-        self.assertIn("Replies we sent for you", html)
-        self.assertIn("Sorry, we will fix it", html)
-        self.assertIn("Replies we sent for you: 1", text)
-
-    def test_report_emails_replace_the_contact_email_when_filled_in(self):
-        self.review(2, "Cold")
-        Client.objects.filter(pk=self.client_row.pk).update(report_emails="a@example.com, b@example.com")
-        review_report.run(now=self.now)
-        self.assertEqual(mail.outbox[0].to, ["a@example.com", "b@example.com"])
+        self.assertIn("1 reply we sent for you", html)
+        self.assertNotIn("Sorry, we will fix it", html)  # the reply itself is in the report
+        self.assertIn("We sent 1 replies for you", text)
 
     def test_staff_can_save_several_addresses_and_a_bad_one_is_refused(self):
         api = APIClient()

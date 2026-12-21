@@ -16,6 +16,7 @@ from django.utils import timezone as djtz
 
 from apps.billing.access import unlocked
 from apps.complaints.models import Complaint
+from apps.metrics.report import keep_shared_pdf
 from apps.outlets.models import Brand
 from apps.reviews.models import ReplyService, Review, ReviewReply
 from apps.reviews.topics import TOPIC_LABELS, topics_of
@@ -37,6 +38,7 @@ ISSUE = {"missing_items": "Missing items", "wrong_items": "Wrong items", "qualit
          "packaging": "Packaging", "other": "Other", "": "Other"}
 TREND_DAYS = 7
 MAX_EXAMPLES = 3  # reviews shown with the reply we sent
+LINK_DAYS = 30  # how long the report link in the email works
 
 
 def _outlet(o) -> str:
@@ -166,48 +168,46 @@ def render(d: dict) -> tuple[str, str, str]:
     avg = f"{d['avg']:.1f}★" if d["avg"] is not None else "no ratings"
     cases = f", {d['complaints']} complaint{'' if d['complaints'] == 1 else 's'}" if d.get("has_complaints") else ""
     subject = f"{d['brand']}: yesterday's reviews{' and complaints' if d.get('has_complaints') else ''}, {when} ({d['count']} reviews, {avg}{cases})"
-    pct = lambda n: f"{round(100 * n / d['count'])}%" if d["count"] else "0%"
-    text = [f"{d['brand']}: reviews on {when}", "", f"{d['count']} reviews, average {avg}",
-            f"4-5 stars: {d['high']} ({pct(d['high'])}) · 3 stars: {d['mid']} · 1-2 stars: {d['low']} ({pct(d['low'])})", "",
-            "By app: " + ", ".join(f"{a['name']} {a['count']}" + (f" ({a['avg']:.1f}★)" if a["avg"] is not None else "") for a in d["apps"]),
-            "By outlet: " + ", ".join(f"{o['name']} {o['count']}" + (f" ({o['avg']:.1f}★)" if o["avg"] is not None else "") for o in d["outlets"])
-            + (f", +{d['outlets_more']} more" if d["outlets_more"] else ""), "",
-            "Most talked about: " + (", ".join(f"{t['name']} {t['count']}" + (f" ({t['low']} at 1-2★)" if t["low"] else "") for t in d["topics"]) or "nothing specific"), ""]
-    if d["action"]:
-        text.append("Needs action (1-2 stars):")
-        for a in d["action"]:
-            text.append(f"- {a['stars']}★ {a['author']} · {a['outlet']} · {a['app']}{' · replied' if a['replied'] else ' · NOT REPLIED'}: {a['text'] or '(no text)'}")
-        if d["action_more"]:
-            text.append(f"...and {d['action_more']} more on the Reviews page.")
-    else:
-        text.append("No 1-2 star reviews yesterday.")
-    site = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/")
-    if d.get("has_complaints"):
-        text.append(f"Complaints: {d['complaints']}" + (": " + ", ".join(f"{t['name']} {t['count']}" for t in d["complaint_types"]) if d["complaint_types"] else ""))
-    if d.get("replies"):
-        ours = d["replies"]
-        text.append(f"Replies we sent for you: {ours['sent']}" + (f", typically {ours['speed']} after the review" if ours["sent"] else "")
-                    + (f". {ours['open']} of yesterday's reviews still waiting" if ours["open"] else ""))
-    text.append("The full picture is in the attached PDF.")
-    reviews_link = d.get("link") or f"{site}/#/reviews"  # the tracked address when sending
-    text += ["", f"All reviews: {reviews_link}"]
+    link = d.get("link") or f"{_cfg('SITE_URL', 'https://compass.codeonto.com').rstrip('/')}/#/reviews"  # their own tracked link when sending
+    text = [f"{d['brand']}: {'reviews and complaints' if d['has_complaints'] else 'reviews'} on {when}", "",
+            f"{d['count']} reviews, average {avg}, {d['low']} at 1-2 stars" + (f", {d['complaints']} complaints" if d["has_complaints"] else "")]
+    if d.get("replies") and d["replies"]["sent"]:
+        text.append(f"We sent {d['replies']['sent']} replies for you.")
+    text += ["", f"View the full report: {link}"]
+    return subject, "\n".join(text), html_body(d, when, link)
 
-    return subject, "\n".join(text), html_body(d, when, reviews_link, MAX_OUTLETS)
+
+def _send_one(brand, day: date, d: dict, pdf: bytes, address: str) -> str | None:
+    """One person's copy: its own link to the full report, so the Report opens page shows who read it. None when sent, else the error."""
+    try:
+        name = f"{brand.name} - Reviews and complaints - {day:%d %b %Y}.pdf".replace("/", "-")
+        path = keep_shared_pdf(pdf, name, days=LINK_DAYS)["path"]
+        opens.note_link(path, brand.id, opens.ReportLink.REVIEWS, sent_to=address)
+        link = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + path
+        subject, text, html = render({**d, "link": link})
+        msg = EmailMultiAlternatives(subject, text, None, [address])
+        msg.attach_alternative(html, "text/html")
+        msg.send()
+    except Exception as e:  # noqa: BLE001  one address failing must not stop the rest
+        log.exception("review report failed for brand %s", brand.id)
+        return str(e) or e.__class__.__name__
+    return None
+
+
+def _summary(d: dict) -> str:
+    return (f"{d['count']} reviews, {d['low']} at 1-2★" + (f", {d['complaints']} complaints" if d["has_complaints"] else "")
+            + (f", {d['replies']['sent']} replies" if d["replies"] else ""))
 
 
 def send(brand, day: date, to: list[str]) -> tuple[str | None, str]:
-    """Email `day`'s review report. (None when sent or there was nothing to send, else the error; a one-line summary)."""
+    """Email `day`'s review report to each address. (None when all went or there was nothing to send, else the first error; a
+    one-line summary)."""
     d = build(brand, day)
     if d is None:
         return None, "no reviews"
-    d["link"] = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + opens.new_go_link(brand.id, ", ".join(to))
-    subject, text, html = render(d)
-    msg = EmailMultiAlternatives(subject, text, None, to)
-    msg.attach_alternative(html, "text/html")
-    msg.attach(f"{brand.name} - Reviews and complaints - {day:%d %b %Y}.pdf".replace("/", "-"), build_review_pdf(d), "application/pdf")
-    msg.send()
-    return None, (f"{d['count']} reviews, {d['low']} at 1-2★" + (f", {d['complaints']} complaints" if d["has_complaints"] else "")
-                  + (f", {d['replies']['sent']} replies" if d["replies"] else ""))
+    pdf = build_review_pdf(d)
+    errors = [e for e in (_send_one(brand, day, d, pdf, address) for address in to) if e]
+    return (errors[0] if errors else None), _summary(d)
 
 
 def run(now=None, dry_run: bool = False) -> list[str]:
@@ -220,26 +220,35 @@ def run(now=None, dry_run: bool = False) -> list[str]:
     for brand in brands:
         ref = f"reviews:{brand.id}:{day}"
         done = AlertDelivery.objects.filter(kind=KIND, ref=ref)
-        if done.filter(status__in=("sent", "empty")).exists() or done.filter(status="failed").count() >= MAX_TRIES:
-            continue
-        if not unlocked(brand.client, "reviews"):
+        if done.filter(status="empty").exists() or not unlocked(brand.client, "reviews"):
             continue
         addresses = brand.client.report_emails or brand.client.contact_email or ""
-        to = [x.strip() for x in addresses.replace(";", ",").split(",") if x.strip()]
+        to = list(dict.fromkeys(x.strip() for x in addresses.replace(";", ",").split(",") if x.strip()))
         if not to:
             said.append(f"{brand.name}: review report switched on but the client has no contact email")
             continue
-        if dry_run:
-            d = build(brand, day)
-            said.append(f"{brand.name}: would email {', '.join(to)}" if d else f"{brand.name}: no reviews yesterday, nothing to send")
+        had = {x.strip() for row in done.filter(status="sent") for x in row.address.split(",")}
+        due = [a for a in to if a not in had and done.filter(status="failed", address=a).count() < MAX_TRIES]
+        if not due:
             continue
         try:
-            error, summary = send(brand, day, to)
+            d = build(brand, day)
+            pdf = build_review_pdf(d) if d and not dry_run else b""
         except Exception as e:  # noqa: BLE001  one brand's failure must not stop the rest
             log.exception("review report failed for brand %s", brand.id)
-            error, summary = str(e) or e.__class__.__name__, ""
-        status = "failed" if error else "empty" if summary == "no reviews" else "sent"
-        AlertDelivery.objects.create(client=brand.client, kind=KIND, ref=ref, channel="email", address=", ".join(to),
-                                     status=status, summary=summary, error=error or "")
-        said.append(f"{brand.name}: {'FAILED ' + error if error else summary + (' · emailed ' + ', '.join(to) if status == 'sent' else '')}")
+            said.append(f"{brand.name}: FAILED {e}")
+            continue
+        if d is None:
+            if not dry_run:
+                AlertDelivery.objects.create(client=brand.client, kind=KIND, ref=ref, channel="email", address=", ".join(due)[:255], status="empty", summary="no reviews")
+            said.append(f"{brand.name}: no reviews yesterday, nothing to send")
+            continue
+        if dry_run:
+            said.append(f"{brand.name}: would email {', '.join(due)}")
+            continue
+        for address in due:
+            error = _send_one(brand, day, d, pdf, address)
+            AlertDelivery.objects.create(client=brand.client, kind=KIND, ref=ref, channel="email", address=address,
+                                         status="failed" if error else "sent", summary=_summary(d), error=error or "")
+            said.append(f"{brand.name}: {'FAILED ' + error if error else _summary(d)} · {address}")
     return said

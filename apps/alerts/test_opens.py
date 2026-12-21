@@ -44,7 +44,8 @@ class ReportOpens(TestCase):
         self.assertEqual((link["opens"], link["ignored"]), (0, 2))
 
     def test_the_review_email_button_is_noted_and_goes_to_reviews(self):
-        r = self.get(path=opens.new_go_link(self.brand.id, "a@b.c"))
+        opens.note_link("/go/abcdefghijklmnopqrstuv", self.brand.id, ReportLink.REVIEWS, "a@b.c")
+        r = self.get(path="/go/abcdefghijklmnopqrstuv")
         self.assertEqual((r.status_code, r["Location"]), (302, "https://app.example.test/#/reviews"))
         self.assertEqual(ReportOpen.objects.count(), 1)
         self.assertEqual(self.client.get("/go/not-a-real-code").status_code, 404)

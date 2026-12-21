@@ -22,7 +22,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--dry-run", action="store_true")
-        parser.add_argument("--review-sample", type=int, metavar="BRAND_ID", help="send or write one brand's review report now (logged nowhere)")
+        parser.add_argument("--review-sample", type=int, metavar="BRAND_ID", help="send or write one brand's review report now (not counted as the daily send)")
         parser.add_argument("--day", help="with --review-sample: the day (default yesterday)")
         parser.add_argument("--to", help="with --review-sample: email it to this address")
         parser.add_argument("--html", help="with --review-sample: write the email's HTML to this file")

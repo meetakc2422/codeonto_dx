@@ -657,8 +657,16 @@ def brand_report_share(request, brand_id):
     return Response(shared)
 
 
-def keep_shared_pdf(pdf: bytes, name: str) -> dict:
-    """Keep a PDF under a long random address for SHARE_DAYS and return what the page needs to send it."""
+def _life(f) -> int:
+    """Days this shared file's link works: its own, noted beside it, else SHARE_DAYS."""
+    try:
+        return int(f.with_suffix(".days").read_text())
+    except (OSError, ValueError):
+        return SHARE_DAYS
+
+
+def keep_shared_pdf(pdf: bytes, name: str, days: int = SHARE_DAYS) -> dict:
+    """Keep a PDF under a long random address for `days` and return what the page needs to send it."""
     import os
     import secrets
     import time
@@ -668,18 +676,20 @@ def keep_shared_pdf(pdf: bytes, name: str) -> dict:
 
     root = Path(settings.SHARED_REPORTS_DIR)
     root.mkdir(parents=True, exist_ok=True)
-    cutoff = time.time() - SHARE_DAYS * 86400
     for old in root.glob("*.pdf"):  # tidy up expired files whenever a new one is made
         try:
-            if old.stat().st_mtime < cutoff:
+            if old.stat().st_mtime < time.time() - _life(old) * 86400:
                 os.remove(old)
                 old.with_suffix(".name").unlink(missing_ok=True)
+                old.with_suffix(".days").unlink(missing_ok=True)
         except OSError:
             pass
     token = secrets.token_urlsafe(16)  # 22 characters, 128 bits: short and still not guessable
     (root / f"{token}.pdf").write_bytes(pdf)
     (root / f"{token}.name").write_text(_pdf_name(name), encoding="utf-8")
-    return {"path": f"/r/{token}", "expires_days": SHARE_DAYS}
+    if days != SHARE_DAYS:
+        (root / f"{token}.days").write_text(str(days))
+    return {"path": f"/r/{token}", "expires_days": days}
 
 
 def shared_report(request, token, name=None):
@@ -696,7 +706,7 @@ def shared_report(request, token, name=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", token):
         raise Http404
     f = Path(settings.SHARED_REPORTS_DIR) / f"{token}.pdf"
-    if not f.is_file() or f.stat().st_mtime < time.time() - SHARE_DAYS * 86400:
+    if not f.is_file() or f.stat().st_mtime < time.time() - _life(f) * 86400:
         raise Http404
     kept = f.with_suffix(".name")
     safe = _pdf_name(kept.read_text(encoding="utf-8") if kept.is_file() else name)

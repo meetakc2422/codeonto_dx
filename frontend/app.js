@@ -3563,7 +3563,7 @@ async function renderReportOpens(page) {
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Links</h3></div>
       ${d.links.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Sent</th><th>Brand</th><th>Report</th><th>Sent to</th><th class="num">Opens</th><th>Visits</th></tr></thead><tbody>
       ${d.links.map((l) => `<tr><td class="nowrap">${timeAgo(l.sent_at)}</td><td>${esc(l.brand)}</td><td>${esc(l.kind)}</td><td>${esc(l.sent_to) || '<span class="muted">shared by hand</span>'}</td>
-        <td class="num">${l.opens}</td><td>${l.visits.length ? `<details><summary>${l.visits.length} visit(s)</summary>${l.visits.map(visit).join("")}</details>` : '<span class="muted">none</span>'}</td></tr>`).join("")}
+        <td class="num">${l.opens || '<span style="color:var(--red)">not opened</span>'}</td><td>${l.visits.length ? `<details><summary>${l.visits.length} visit(s)</summary>${l.visits.map(visit).join("")}</details>` : '<span class="muted">none</span>'}</td></tr>`).join("")}
       </tbody></table></div>` : '<p class="muted" style="margin:12px 0">Nothing yet.</p>'}</div>`;
 }
 

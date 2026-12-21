@@ -3,7 +3,6 @@ a report being sent or downloaded, so failures are logged and swallowed."""
 
 import logging
 import re
-import secrets
 from datetime import timedelta
 
 from django.conf import settings
@@ -55,15 +54,8 @@ def note_open(request, token: str) -> None:
         log.exception("could not note a report open")
 
 
-def new_go_link(brand_id: int, sent_to: str) -> str:
-    """The address of a tracked button to the Reviews page."""
-    path = f"/go/{secrets.token_urlsafe(16)}"
-    note_link(path, brand_id, ReportLink.REVIEWS, sent_to)
-    return path
-
-
 def go(request, token):
-    """The review email's button: note the visit, then on to the Reviews page. The destination is fixed, never taken from the link."""
+    """The button in review emails sent before they linked to the report itself: note the visit, then on to the Reviews page. The destination is fixed, never taken from the link."""
     if not ReportLink.objects.filter(token=token, kind=ReportLink.REVIEWS).exists():
         raise Http404
     note_open(request, token)
