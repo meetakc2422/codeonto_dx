@@ -11,6 +11,7 @@ const ICONS = {
   activity: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   discounts: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
   report_opens: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  internal_menu: '<path d="M7 3v8a2 2 0 0 0 4 0V3M9 3v18M17 3c-2 2-3 4.5-3 8h3v10"/>',
   reply_service: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h7M8.5 14.5h4"/>',
   listings: '<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>',
   reports: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
@@ -284,7 +285,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("discounts", "Discounts")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}<div class="nav-group">Internal</div>${navLink("discounts", "Discounts")}${navLink("internal_menu", "Menu")}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -478,6 +479,15 @@ async function render() {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
     try { await renderConsult(page); }
+    catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
+    return;
+  }
+  if (route === "internal_menu") {
+    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
+    $("#filters").style.display = "none";
+    page.innerHTML = `<div class="page-head"><h2>Menu</h2><p class="muted">The menu report for an outlet of the client picked at the top: its score, what to fix and whether to add ad money yet. For the SocialSpork team only.</p></div>
+      <div class="card"><div class="act-pick act-bar"><span id="consPick"></span></div><div id="consBody"><p class="muted">Loading…</p></div></div>`;
+    try { await consultMenu(); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
@@ -3437,20 +3447,19 @@ async function renderActivityUser(page, id) {
 }
 
 // ---------- Consultations (staff): the daily advice each client gets on WhatsApp and email ----------
-const consultState = { tab: "menu", day: "", all: false, outlet: 0, app: "zomato" };
+const consultState = { tab: "messages", day: "", all: false, outlet: 0, app: "zomato" };
 const leadState = { area: "", cuisine: "", places: [], spot: null, found: [], rows: {}, failed: 0, note: "", busy: false, job: 0, picked: -1, pitch: null };
 const CONSULT_STATUS = { preview: "Preview, not sent", sent: "Sent", failed: "Failed" };
 const CONSULT_RESULT = { pending: "Waiting", worked: "Worked", not_yet: "Not yet", unclear: "No clear result" };
 const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Going well" };
 
 async function renderConsult(page) {
-  const tabs = [["menu", "Menu report"], ["leads", "Find new clients"], ["messages", "Messages"], ["advice", "Did it work?"], ["settings", "Who gets it"]];
+  const tabs = [["messages", "Messages"], ["leads", "Find new clients"], ["advice", "Did it work?"], ["settings", "Who gets it"]];
   page.innerHTML = `<div class="page-head"><h2>Consultations</h2>
       <p class="muted">Each switched-on client gets a short daily message on WhatsApp and a full one by email: the 3 things most worth acting on, worked out from their figures by the playbook's rules, with a link to a page where they can listen in English or Hindi (the link works for 7 days). It goes out on its own each morning once yesterday's figures are in; a failed send is retried. Every number comes from the database; nothing is written by AI. Staff only.</p></div>
     <div class="card"><div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${consultState.tab === k ? "blue" : "light"}" data-cons-tab="${k}">${l}</button>`).join("")}</div><span id="consPick"></span></div>
     <div id="consBody"><p class="muted">Loading…</p></div></div>`;
   page.querySelectorAll("[data-cons-tab]").forEach((b) => b.addEventListener("click", () => { consultState.tab = b.dataset.consTab; renderConsult(page); }));
-  if (consultState.tab === "menu") return consultMenu();
   if (consultState.tab === "leads") return consultLeads();
   if (consultState.tab === "settings") return consultSettings(page);
   if (consultState.tab === "advice") return consultAdvice();
