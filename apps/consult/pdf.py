@@ -83,7 +83,7 @@ def build_consult_pdf(c) -> bytes:
         for f in top:
             story += _finding(f)
     elif not c.plan and not (c.funnel or {}).get("lines"):
-        story += _box([Paragraph(f'<font name="{FB}">Nothing to flag</font>', BODY), Paragraph("No outages, sold-out best sellers or missing menu photos.", BODY)], GREEN, GREEN_BG)
+        story += _box([Paragraph(f'<font name="{FB}">Nothing to flag</font>', BODY), Paragraph("No sold-out best sellers or missing menu photos.", BODY)], GREEN, GREEN_BG)
     if c.missing:
         story.append(Paragraph(f"Some figures were not in yet: {escape(c.missing)}.", MUTED))
     earlier = service.earlier_advice(c.client, c.day)

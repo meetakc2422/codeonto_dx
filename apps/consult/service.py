@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 SEND_FROM, WAIT_UNTIL, SEND_UNTIL = time(8), time(11), time(20)
 TOP = 3  # lines in the owner's message, the plan's among them
 # What the owner is told, most urgent first: only what needs no interpreting. Every other finding stays on the staff page.
-OWNER_RULES = {"O1": 0, "O7": 0, "O2": 1, "P1": 2}
+OWNER_RULES = {"O2": 1, "P1": 2}  # an outage is not listed: how long an outlet was off is not the owner's business here, and the funnel names it as a reason when it matters
 LINK_DAYS = 7  # the owner's page and its voice notes are gone a week after sending
 
 
@@ -104,7 +104,7 @@ def email_text(c: Consultation, top: list[dict], earlier: list[Advice]) -> str:
     if c.missing:
         out += [f"Some figures were not in yet: {c.missing}.", ""]
     if c.funnel.get("lines"):
-        out += ["YOUR FUNNEL, LAST 4 WEEKS"] + [f"- {x}" for x in c.funnel["lines"]] + ([c.funnel["note"]] if c.funnel.get("note") else []) + [""]
+        out += ["YOUR FUNNEL, LAST 4 WEEKS"] + [(f"  {x}" if x.startswith("→") else f"- {x}") for x in c.funnel["lines"]] + ([c.funnel["note"]] if c.funnel.get("note") else []) + [""]
     if c.funnel.get("leaks"):
         out.append("WHERE CUSTOMERS ARE LOST")
         for i, x in enumerate(c.funnel["leaks"], 1):
@@ -116,7 +116,7 @@ def email_text(c: Consultation, top: list[dict], earlier: list[Advice]) -> str:
     if top:
         out += ["ALSO TODAY" if c.plan else "MOST IMPORTANT TODAY"] + [f"{i}. {f['line']}" for i, f in enumerate(top, 1)] + [""]
     elif not c.plan and not c.funnel.get("leaks"):
-        out += ["No outages, sold-out best sellers or missing menu photos to flag.", ""]
+        out += ["No sold-out best sellers or missing menu photos to flag.", ""]
     if earlier:
         out.append("EARLIER ADVICE: DID IT WORK?")
         out += [f"- {a.outlet.brand.name}, {a.outlet.area or a.outlet.outlet_name}: {a.action[0].upper() + a.action[1:]} {a.result_text}" for a in earlier]

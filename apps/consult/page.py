@@ -73,7 +73,7 @@ def script(c: Consultation, lang: str) -> str:
         if c.plan:
             out.append(f"{c.plan['title']}. " + " ".join(c.plan["lines"]))
         elif not top and not (c.funnel or {}).get("leaks"):
-            out.append("No outages, sold-out best sellers or missing menu photos to flag.")
+            out.append("No sold-out best sellers or missing menu photos to flag.")
         for i, f in enumerate(top):
             also = f" The same is happening at {f['more']} more outlet{'s' if f['more'] > 1 else ''}." if f.get("more") else ""
             out.append(f"{ORDINAL['en'][i]}: {f['where']}, on {f['platform'].title()}. {f['problem']}{also} {f['when']}: {f['action']}")
@@ -214,7 +214,7 @@ details summary{{cursor:pointer;color:#1d6b4f;font-weight:600;margin:14px 0}}.ad
 
 
 NOTHING = """<div class="card good"><div class="mark">✅</div><div class="body"><div class="where">Nothing to flag</div>
-<p>No outages, sold-out best sellers or missing menu photos.</p></div></div>"""
+<p>No sold-out best sellers or missing menu photos.</p></div></div>"""
 
 
 def _expired() -> HttpResponse:

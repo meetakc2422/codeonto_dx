@@ -55,6 +55,11 @@ class Base(TestCase):
         self.put(outlet, "discount_given", DAY, sales * 0.1, platform)
 
 
+    def photos(self, outlet, pct=60, day=DAY):
+        """Missing menu photos: the kind of finding the owner is told (an outage is not)."""
+        self.put(outlet, "menu_images_pct", day, pct)
+        self.put(self.o2 if outlet == self.o1 else self.o1, "menu_images_pct", day, 100)
+
     def outage(self, outlet, day=DAY, minutes=100, hour=13):
         start = datetime(day.year, day.month, day.day, hour, 0, tzinfo=IST)
         OfflineEpisode.objects.create(outlet=outlet, platform_id="zomato", is_active=False, log_date=day, first_detected_at=start,
@@ -147,39 +152,29 @@ class BuildTests(Base):
         self.assertIsNone(service.build(self.client_row, DAY))
         self.assertFalse(Consultation.objects.exists())
 
-    def test_builds_message_and_advice_then_does_not_repeat(self):
+    def test_builds_message_and_a_plan_for_missing_photos(self):
         self.steady(self.o1)
         self.today(self.o1)
-        self.outage(self.o1)
+        self.photos(self.o1)
         c = service.build(self.client_row, DAY)
         self.assertEqual(c.status, "preview")
         c.status = "sent"
         c.save()
         self.assertIn("Yesterday (Mon 16 Nov): sales ₹25,000. A usual Monday: ₹25,000.", c.text)
-        self.assertEqual(c.whatsapp_params, [c.header, "🔴 Store offline at Sector 104 (Zomato)"])
+        self.assertEqual(c.whatsapp_params, [c.header, "🔴 Menu photos missing at Sector 104 (Zomato)"])
         self.assertEqual(service.template(c), "daily_account_report_1")
-        self.assertIn("1. Sector 104 (Zomato): Zomato was off for 1 hour 40 minutes", c.email_text)
+        self.assertIn("Sector 104: only 60 of every 100 menu items have a photo.", c.email_text)
         self.assertIn(f"/c/{c.token}", c.email_text)
         self.assertEqual(c.header_hi, "कल (16 Nov) की बिक्री: ₹25,000। आम सोमवार को: ₹25,000।")
-        self.assertEqual(c.advice.count(), 1)
-        # the next day, the same outage is not told again unless it is worse
-        nxt = DAY + timedelta(days=1)
-        self.put(self.o1, "delivered_orders", nxt, 50)
-        self.put(self.o1, "gross_revenue", nxt, 25000)
-        self.outage(self.o1, nxt, hour=16)  # between lunch and dinner, so no plan takes it over
-        c2 = service.build(self.client_row, nxt)
-        off = [f for f in c2.findings if f["rule"] == "O1"]
-        self.assertTrue(off and off[0]["repeat"])
-        self.assertNotIn("Store offline", c2.text)
-
-    def test_one_line_per_kind_of_problem(self):
+    def test_an_outage_is_not_in_the_owners_message_at_all(self):
         for o, minutes in ((self.o1, 60), (self.o2, 200)):
             self.steady(o)
             self.today(o)
             self.outage(o, minutes=minutes)
         c = service.build(self.client_row, DAY)
-        self.assertEqual(c.whatsapp_params[1:], ["🔴 Store offline at Sector 50 (Zomato) and 1 more outlet"])  # the longest outage is named
-
+        self.assertEqual(c.whatsapp_params, [c.header])
+        self.assertEqual(len([f for f in c.findings if f["rule"] == "O1"]), 2)  # staff still see them
+        self.assertFalse(any(f.get("top") for f in c.findings))
     def test_outlets_are_counted_not_dishes(self):
         for o in (self.o1, self.o2):
             self.steady(o)
@@ -196,15 +191,10 @@ class BuildTests(Base):
     def test_overnight_outage_is_kept_for_staff_not_told_to_the_owner(self):
         self.steady(self.o1)
         self.today(self.o1)
-        self.outage(self.o1, hour=23, minutes=330)  # 11 pm to 4:30 am: closed for dinner by then
+        self.outage(self.o1, hour=23, minutes=330)
         c = service.build(self.client_row, DAY)
         self.assertEqual([f["rule"] for f in c.findings if f["rule"] == "O1"], ["O1"])
         self.assertEqual(c.whatsapp_params, [c.header])
-        self.outage(self.o2, hour=11, minutes=120)  # 11 am to 1 pm: an hour of it is lunch
-        self.steady(self.o2)
-        self.today(self.o2)
-        self.assertEqual(len(service.build(self.client_row, DAY).whatsapp_params), 2)
-
     def test_a_dish_out_all_day_says_restock(self):
         self.steady(self.o1)
         self.today(self.o1)
@@ -301,22 +291,6 @@ class FollowupTests(Base):
         self.assertEqual(a.result, "worked")
         self.assertIn("Then 50 orders, the same day a week later 48 orders.", a.result_text)
 
-    def test_offline_again(self):
-        self.steady(self.o1)
-        self.today(self.o1)
-        start = datetime(2026, 11, 16, 13, 0, tzinfo=IST)
-        OfflineEpisode.objects.create(outlet=self.o1, platform_id="zomato", is_active=False, log_date=DAY, first_detected_at=start,
-                                      last_detected_at=start, restored_at=start + timedelta(minutes=60), downtime_minutes=60)
-        c = service.build(self.client_row, DAY)
-        c.status = "sent"
-        c.save()
-        a = c.advice.get(rule="O1")
-        OfflineEpisode.objects.create(outlet=self.o1, platform_id="zomato", is_active=False, log_date=DAY + timedelta(days=2),
-                                      first_detected_at=start + timedelta(days=2), last_detected_at=start + timedelta(days=2), downtime_minutes=45)
-        service.followups(a.due + timedelta(days=1))
-        a.refresh_from_db()
-        self.assertEqual(a.result, "not_yet")
-
 
 class PlanTests(Base):
     """One outlet whose ads earn little, one whose ads earn well."""
@@ -399,8 +373,8 @@ class PlanTests(Base):
             self.offline(self.o2, DAY - timedelta(days=i))
         self.offline(self.o1, DAY)
         c = self.build()
-        self.assertEqual(c.whatsapp_params[1:], ["🔴 Offline at mealtimes at Sector 50 (Zomato)", "🔴 Store offline at Sector 104 (Zomato)"])
-        self.assertLess(c.email_text.index("SUGGESTED PLAN"), c.email_text.index("ALSO TODAY"))
+        self.assertEqual(c.whatsapp_params[1:], ["🔴 Offline at mealtimes at Sector 50 (Zomato)"])  # the lone outage at Sector 104 is not told
+        self.assertNotIn("ALSO TODAY", c.email_text)
         self.assertEqual([f["outlet_id"] for f in c.findings if f["rule"] == "O1"], [self.o1.id])
 
     def test_missing_photos_are_a_finding(self):
@@ -489,7 +463,7 @@ class ApiTests(Base):
         self.assertEqual(r.status_code, 200)
         self.steady(self.o1)
         self.today(self.o1)
-        self.outage(self.o1)
+        self.photos(self.o1)
         r = self.api.post("/api/staff/consultations/build", {"day": DAY.isoformat()}, format="json")
         self.assertIn("C: ", r.data["said"][0])
         c = self.api.get("/api/staff/consultations", {"day": DAY.isoformat()}).data["consultations"][0]
@@ -499,7 +473,7 @@ class ApiTests(Base):
             service.run(now=datetime(2026, 11, 17, 12, 0, tzinfo=IST))
         self.assertEqual(wa.call_args[0][0], "9888888888")
         self.assertEqual(Consultation.objects.get().status, "sent")
-        self.assertEqual(Advice.objects.count(), 1)
+        self.assertEqual(wa.call_count, 1)
 
 
 class OwnerPageTests(Base):
@@ -508,7 +482,7 @@ class OwnerPageTests(Base):
         self.web = Browser()
         self.steady(self.o1)
         self.today(self.o1)
-        self.outage(self.o1)
+        self.photos(self.o1)
         self.c = service.build(self.client_row, DAY)
 
     def sent(self, days_ago=0):
@@ -529,7 +503,7 @@ class OwnerPageTests(Base):
         r = self.web.get(f"/c/{self.c.token}")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Greetings from Codeonto.")
-        self.assertContains(r, "Zomato was off for 1 hour 40 minutes")
+        self.assertContains(r, "add the missing menu photos")
         self.assertContains(r, "हिंदी में सुनें")
         self.assertEqual(r["X-Robots-Tag"], "noindex, nofollow")
         self.assertEqual(self.web.get("/c/not-a-real-token").status_code, 404)
@@ -564,7 +538,6 @@ class OwnerPageTests(Base):
             self.web.get(f"/c/{self.c.token}/audio/hi")
             speak.assert_called_once()
             said = speak.call_args[0][0]
-            self.assertIn("1 घंटा 40 मिनट", said)
             self.assertIn("25,000 रुपये", said)
             self.assertNotIn("₹", said)
 
@@ -631,7 +604,7 @@ class FunnelTests(Base):
         self.assertEqual(leak["evidence"], ["Offline at lunch or dinner on 3 of the last 14 days."])
         self.assertEqual(f["short"], "🔴 Fewer orders from menu opens than your typical outlet at Weak area (Zomato)")
         self.assertEqual(f["focus"], [self.weak.id])
-        self.assertIn("Zomato, last 4 weeks: 168,000 views, 5,040 menu opens (3 of every 100 views), 308 orders (6.1 of every 100 menu opens).", f["lines"][0])
+        self.assertIn("Zomato: 168,000 views became 308 orders in 4 weeks. Of every 100 people who saw you, 3 opened the menu; of every 100 menu opens, 6.1 became orders.", f["lines"][0])
 
     def test_carts_that_do_not_become_orders_are_a_leak_and_the_discount_is_the_first_reason(self):
         for o in self.peers:
@@ -642,9 +615,8 @@ class FunnelTests(Base):
         self.assertEqual((leak["outlet"], leak["stage"]), ("Weak area", "buy"))
         self.assertIn("of every 100 people who added something to the cart, 5 ordered. Your typical outlet: 17.", leak["line"])
         self.assertTrue(leak["evidence"][0].startswith("Discount: this outlet gives 1 off on every ₹100 of orders, your typical outlet gives 9.1."), leak["evidence"][0])
-        self.assertIn("added something to the cart", f["lines"][0])
-        self.assertIn("of every 100 carts became an order", f["lines"][0])
-        self.assertTrue(any(x.startswith("Zomato: discounts took") for x in f["lines"]))
+        self.assertIn("of every 100 menu opens, 40 added to the cart; of every 100 carts, 15 became orders.", f["lines"][0])
+        self.assertTrue(any(x.startswith("→ Discounts are light (7.8 of every 100)") for x in f["lines"]), f["lines"])
         self.assertEqual(f["short"], "🔴 Fewer carts turn into orders than your typical outlet at Weak area (Zomato)")
 
     def test_an_outlet_with_no_discount_at_all_is_told_so(self):
@@ -652,6 +624,13 @@ class FunnelTests(Base):
             self.flow(o, orders=2, add_to_cart=12, gross_revenue=1000, discount_given=100)
         self.flow(self.weak, orders=0.6, add_to_cart=12, gross_revenue=1000, discount_given=0)
         self.assertIn("gives no discount", self.compute()["leaks"][0]["evidence"][0])
+
+    def test_the_funnel_says_which_step_slipped_against_the_four_weeks_before(self):
+        for o in self.peers + [self.weak]:
+            self.flow(o, orders=3, first=DAY - timedelta(days=55), last=DAY - timedelta(days=28))  # before: 3 orders a day
+            self.flow(o, orders=2)  # now: 2 a day
+        line = self.compute()["lines"][1]
+        self.assertTrue(line.startswith("→ Of every 100 menu opens, 6.7 became orders, down from 10 in the 4 weeks before. That is the step that slipped."), line)
 
     def test_leak_at_the_menu_opening_step(self):
         self.flow(self.weak, mv=12, orders=1)
@@ -676,13 +655,12 @@ class FunnelTests(Base):
         for o in self.peers + [self.weak]:
             self.flow(o, ad_impressions=800, ad_orders=1.5, ad_spend=100, ad_sales=500, gross_revenue=1000)
         line = self.compute()["lines"][1]
-        self.assertIn("ads paid for 80 of every 100 views", line)
-        self.assertIn("credited to ads", line)
-        self.assertIn("₹67 for each credited order", line)
+        self.assertIn("Ads paid for 80 of every 100 views, and 75 of every 100 orders are credited to them, at ₹67 each", line)
+        self.assertIn("Your visibility depends on ads", line)
         for o in self.peers + [self.weak]:
             for i in range(28):  # more credited to ads than the outlet sold in all
                 self.put(o, "ad_sales", DAY - timedelta(days=i), 5000)
-        self.assertIn("so we can't split ads from organic here", self.compute()["lines"][1])
+        self.assertIn("so we can't tell how much they brought", self.compute()["lines"][1])
 
     def test_the_message_leads_with_the_funnel_and_the_plan_follows_it(self):
         self.flow(self.weak, orders=1)

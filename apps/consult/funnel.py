@@ -90,6 +90,76 @@ def _evidence(data, o, p, stage, day, ratings, discounts=None) -> list[str]:
     return out
 
 
+STEP = {"open": ("people who saw you", "opened the menu"), "cart": ("menu opens", "added to the cart"), "buy": ("carts", "became orders"), "order": ("menu opens", "became orders")}
+STEP_HI = {"open": "मेन्यू खोलने", "cart": "कार्ट में डालने", "buy": "कार्ट से ऑर्डर बनने", "order": "ऑर्डर करने"}
+DEEP_DISCOUNT = 0.20     # the same line the D2 rule draws
+LIGHT_DISCOUNT = 0.08
+SLIP = 0.10              # a step that moved this much (relative) against the 4 weeks before is said to have slipped or improved
+ADS_DEPEND = 0.6         # share of views paid for from which visibility is said to depend on ads
+MIN_PRIOR_VIEWS = 15000
+
+
+def _rates(t, cart: bool) -> dict:
+    r = {"open": t["menu_views"] / t["impressions"] if t["impressions"] else None}
+    if cart:
+        r["cart"] = t["add_to_cart"] / t["menu_views"] if t["menu_views"] else None
+        r["buy"] = t["delivered_orders"] / t["add_to_cart"] if t["add_to_cart"] else None
+    else:
+        r["order"] = t["delivered_orders"] / t["menu_views"] if t["menu_views"] else None
+    return r
+
+
+def _reading(app, p, tot, prior, cart) -> tuple[list[str], list[str]]:
+    """What the app's 4 weeks mean, not just what they were: one line of numbers, then what it says about where the business slipped,
+    what discounts and ads cost, and what to look at. Lines starting with an arrow are the reading. (English lines, Hindi lines.)"""
+    now = _rates(tot, cart)
+    steps = " ".join(f"of every 100 {STEP[k][0]}, {_pct(v)} {STEP[k][1]};" for k, v in now.items() if v is not None).rstrip(";") + "."
+    en = [f"{app}: {big(tot['impressions'])} views became {big(tot['delivered_orders'])} orders in 4 weeks. {steps[0].upper() + steps[1:]}"]
+    hi = [f"{app}: पिछले 4 हफ़्तों में {big(tot['impressions'])} लोगों ने आपको देखा, {big(tot['menu_views'])} ने मेन्यू खोला और {big(tot['delivered_orders'])} ने ऑर्डर किया।"]
+    before = _rates(prior, cart) if prior["impressions"] >= MIN_PRIOR_VIEWS else {}
+    moved = {k: now[k] / before[k] - 1 for k in now if now[k] and before.get(k)}
+    if moved:
+        worst, best = min(moved, key=moved.get), max(moved, key=moved.get)
+        if moved[worst] <= -SLIP:
+            who, what = STEP[worst]
+            en.append(f"→ Of every 100 {who}, {_pct(now[worst])} {what}, down from {_pct(before[worst])} in the 4 weeks before. That is the step that slipped.")
+            hi.append(f"{app}: {STEP_HI[worst]} का अनुपात पिछले 4 हफ़्तों के {_pct(before[worst])} से घटकर {_pct(now[worst])} हो गया।")
+        elif moved[best] >= SLIP:
+            who, what = STEP[best]
+            en.append(f"→ Of every 100 {who}, {_pct(now[best])} {what}, up from {_pct(before[best])} in the 4 weeks before. That step improved.")
+            hi.append("")
+        else:
+            en.append("→ Every step is about where it was in the 4 weeks before: nothing has slipped.")
+            hi.append("")
+    billed, given, spend = tot["billed"], tot["given"], tot["ad_spend"]
+    if billed >= MIN_BILLED and given > 0:
+        share = given / billed
+        if share >= DEEP_DISCOUNT:
+            en.append(f"→ Discounts are deep: {_pct(share)} of every 100 of order value ({rules.rs(given)}). Offers are already generous, so a bigger discount is unlikely to bring "
+                      f"more carts. Photos, stock and delivery time are the better levers.")
+            hi.append(f"{app}: डिस्काउंट बहुत ज़्यादा है, हर 100 रुपये में {_pct(share)} रुपये। और डिस्काउंट से कार्ट नहीं बढ़ेंगे; फोटो, स्टॉक और डिलीवरी समय देखें।")
+        elif share < LIGHT_DISCOUNT and cart and now.get("buy") is not None and now["buy"] < 0.5:
+            en.append(f"→ Discounts are light ({_pct(share)} of every 100) and more than half of the carts are not ordered. An offer may help turn them into orders.")
+            hi.append("")
+        if spend > 0:
+            en.append(f"→ Together, discounts and ads take {_pct((given + spend) / billed)} of every 100 of order value.")
+            hi.append("")
+    if spend > 0:
+        can_split = (tot["ad_orders"] > 0 and tot["ad_orders"] <= tot["delivered_orders"] and tot["ad_sales"] <= tot[rules.SALES_KPI[p]]
+                     and 0 < tot["ad_impressions"] <= tot["impressions"])
+        if can_split:
+            views, orders_share, cost = tot["ad_impressions"] / tot["impressions"], tot["ad_orders"] / tot["delivered_orders"], spend / tot["ad_orders"]
+            aov = billed / tot["delivered_orders"] if billed and tot["delivered_orders"] else 0
+            of_order = f", about {_pct(cost / aov * 100)}% of an average order of {rules.rs(aov)}" if aov else ""
+            depend = " Your visibility depends on ads: if the budget stops, expect views to fall." if views >= ADS_DEPEND else ""
+            en.append(f"→ Ads paid for {_pct(views)} of every 100 views, and {_pct(orders_share)} of every 100 orders are credited to them, at {rules.rs(cost)} each{of_order}.{depend}")
+            hi.append(f"{app}: {round(orders_share * 100)} ऑर्डर प्रति 100 ऐड से जुड़े थे। ऐड पर {rules.rs(spend)} खर्च हुए।")
+        else:
+            en.append(f"→ You spent {rules.rs(spend)} on {app} ads, but {app} credits more to ads than it recorded in all, so we can't tell how much they brought.")
+            hi.append(f"{app}: ऐड पर {rules.rs(spend)} खर्च हुए।")
+    return en, hi
+
+
 def compute(data: rules.Data, day) -> dict:
     """{lines, hi, voice, note, leaks, short, focus}: the funnel for the 4 weeks to `day`, and the outlets losing customers."""
     start, end = day - timedelta(days=WINDOW - 1), day
@@ -98,9 +168,11 @@ def compute(data: rules.Data, day) -> dict:
     use_cart = {}
     for p in rules.PLATFORMS:
         app = rules.PLATFORM_NAME[p]
-        tot = defaultdict(float)
+        tot, prior = defaultdict(float), defaultdict(float)
         for o in data.outlets:
             r = rows[(o.id, p)]
+            for k in ("impressions", "menu_views", "delivered_orders", "add_to_cart"):
+                prior[k] += data.total(o, p, k, p_start, p_end)
             for k in ("impressions", "menu_views", "delivered_orders", "add_to_cart"):
                 r[k] = data.total(o, p, k, start, end)
             billed, given, _ = data.before_discount(o, p, start, end)
@@ -115,31 +187,14 @@ def compute(data: rules.Data, day) -> dict:
             tot["given"] += data.before_discount(o, p, start, end)[1]
         if tot["impressions"] <= 0 or tot["menu_views"] <= 0:
             continue
-        opens, orders = tot["menu_views"] / tot["impressions"], tot["delivered_orders"] / tot["menu_views"]
-        lines.append(f"{app}, last 4 weeks: {big(tot['impressions'])} views, {big(tot['menu_views'])} menu opens ({_pct(opens)} of every 100 views), "
-                     f"{big(tot['delivered_orders'])} orders ({_pct(orders)} of every 100 menu opens).")
-        hi.append(f"{app}: पिछले 4 हफ़्तों में {big(tot['impressions'])} लोगों ने आपको देखा, {big(tot['menu_views'])} ने मेन्यू खोला और {big(tot['delivered_orders'])} ने ऑर्डर किया।")
         # the cart step, only when the app's figures hang together (carts between menu opens and orders)
         use_cart[p] = tot["add_to_cart"] > 0 and tot["delivered_orders"] <= tot["add_to_cart"] * 1.05 and tot["add_to_cart"] <= tot["menu_views"] * 1.05
-        if use_cart[p]:
-            lines[-1] += (f" Of the menu opens, {_pct(tot['add_to_cart'] / tot['menu_views'])} in every 100 added something to the cart, "
-                          f"and {_pct(tot['delivered_orders'] / tot['add_to_cart'])} of every 100 carts became an order.")
-        voice.append(lines[-1])
-        if tot["billed"] >= MIN_BILLED and tot["given"] > 0:
-            lines.append(f"{app}: discounts took {_pct(tot['given'] / tot['billed'])} of every 100 of order value ({rules.rs(tot['given'])} in 4 weeks).")
-            voice.append(lines[-1])
-            hi.append(f"{app}: डिस्काउंट में हर 100 रुपये के ऑर्डर पर {_pct(tot['given'] / tot['billed'])} रुपये गए।")
-        if tot["ad_spend"] > 0:
-            can_split = (tot["ad_orders"] > 0 and tot["ad_orders"] <= tot["delivered_orders"] and tot["ad_sales"] <= tot[rules.SALES_KPI[p]]
-                         and 0 < tot["ad_impressions"] <= tot["impressions"])
-            if can_split:
-                lines.append(f"{app}: ads paid for {_pct(tot['ad_impressions'] / tot['impressions'])} of every 100 views. {big(tot['ad_orders'])} of the "
-                             f"{big(tot['delivered_orders'])} orders were credited to ads and {big(tot['delivered_orders'] - tot['ad_orders'])} came without them. "
-                             f"You spent {rules.rs(tot['ad_spend'])} on ads, {rules.rs(tot['ad_spend'] / tot['ad_orders'])} for each credited order.")
-                hi.append(f"{app}: {tot['delivered_orders'] and round(tot['ad_orders'] / tot['delivered_orders'] * 100)} ऑर्डर प्रति 100 ऐड से जुड़े थे। ऐड पर {rules.rs(tot['ad_spend'])} खर्च हुए।")
-            else:
-                lines.append(f"{app}: you spent {rules.rs(tot['ad_spend'])} on ads. {app} credits more to ads than it recorded in all, so we can't split ads from organic here.")
-                hi.append(f"{app}: ऐड पर {rules.rs(tot['ad_spend'])} खर्च हुए।")
+        got, got_hi = _reading(app, p, tot, prior, use_cart[p])
+        for text, text_hi in zip(got, got_hi):
+            lines.append(text)
+            voice.append(text.removeprefix("→ "))
+            if text_hi:
+                hi.append(text_hi)
     out = {"lines": lines, "hi": hi, "voice": voice, "note": NOTE if any("credited" in x for x in lines) else "", "leaks": [], "short": "", "focus": []}
     if not lines:
         return out
