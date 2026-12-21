@@ -23,8 +23,12 @@ class CartOffers(unittest.TestCase):
         self.assertEqual(got["next"], {"title": "Flat ₹125 Off", "code": "FLAT125", "more": 349.0})
         self.assertEqual(got["unlocked"], ["Free Molten Choco Lava"])
 
+    def test_a_coupon_the_cart_already_qualifies_for(self):
+        got = c.read_nudge(["done successfully", "'FLAT150' unlocked!", "Apply coupon to save ₹150!", "Add ₹54 more to get 'Flat ₹200 Off'", "<b>with 'NEWJOY'</b>"])
+        self.assertEqual((got["applied"], got["next"]["code"], got["next"]["more"]), (["FLAT150"], "NEWJOY", 54.0))
+
     def test_nothing_left_to_unlock(self):
-        self.assertEqual(c.read_nudge(["Saved ₹200 on your order!"]), {"next": None, "unlocked": []})
+        self.assertEqual(c.read_nudge(["Saved ₹200 on your order!"]), {"next": None, "unlocked": [], "applied": []})
 
     def test_cheapest_priced_item_in_stock(self):
         menu = {"cards": [{"info": {"id": 1, "name": "Choco Lava", "price": 9900}},  # under ₹100: often the freebie itself

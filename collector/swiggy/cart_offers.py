@@ -84,6 +84,7 @@ def strings(b: bytes, depth: int = 0, out: list | None = None) -> list[str]:
 NEXT = re.compile(r"Add\s*₹?\s*([\d,]+(?:\.\d+)?)\s*more to get\s*'([^']+)'", re.I)
 CODE = re.compile(r"with\s*'([A-Z0-9]{3,})'", re.I)
 UNLOCKED = re.compile(r"'([^']+)'\s*worth\s*₹?\s*([\d,]+)\s*unlocked", re.I)
+APPLIED = re.compile(r"'([A-Z0-9]{3,})'\s*unlocked!?", re.I)  # "'FLAT150' unlocked!": a coupon this cart already qualifies for
 
 
 def read_nudge(texts: list[str]) -> dict:
@@ -97,7 +98,11 @@ def read_nudge(texts: list[str]) -> dict:
     for m in UNLOCKED.finditer(joined):
         if m.group(1).strip() not in unlocked:
             unlocked.append(m.group(1).strip())
-    return {"next": nxt, "unlocked": unlocked}
+    applied = []
+    for m in APPLIED.finditer(joined):
+        if m.group(1).upper() not in applied:
+            applied.append(m.group(1).upper())
+    return {"next": nxt, "unlocked": unlocked, "applied": applied}
 
 
 # ---- the menu: an item to put in the described cart ------------------------------------------------------------------------------
@@ -195,7 +200,11 @@ def ladder(headers: dict, t: dict, show=print) -> list[dict]:
         total = item["price"] * count
         texts = ask(headers, t, item, count, zone)
         got = read_nudge(texts)
-        show(f"  cart ₹{total:g}: unlocked {got['unlocked'] or '-'}; next {got['next'] or 'none'}")
+        show(f"  cart ₹{total:g}: qualifies for {got['applied'] or '-'}; unlocked {got['unlocked'] or '-'}; next {got['next'] or 'none'}")
+        for code in got["applied"]:  # e.g. FLAT150, never named as "next" because a bigger step was nearer
+            if code not in seen:
+                seen.add(code)
+                found.append({"code": code, "title": "", "min_order": None, "qualifies_at": round(total)})
         if os.getenv("SHOW_RAW") == "1":
             show("    texts: " + " | ".join(_readable(texts)))
         nxt = got["next"]
@@ -233,5 +242,5 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             continue
         print(f"  coupons found in the cart: {len(found)}")
         for f in found:
-            print(f"    {f['code'] or '(no code)':16} {f['title']}  · from ₹{f['min_order']}")
+            print(f"    {f['code'] or '(no code)':16} {f['title']}  · " + (f"from ₹{f['min_order']}" if f["min_order"] else f"applies at ₹{f['qualifies_at']}"))
     return True

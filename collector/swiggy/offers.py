@@ -7,7 +7,7 @@ import base64
 import json
 import os
 
-from core import alerts, db
+from core import alerts, config as cfg, db
 from core.common import ConfigError, log, require_env
 from core import offers as core_offers
 
@@ -104,7 +104,10 @@ def show_raw(headers: dict, find) -> bool:
     """--show-raw: read the outlets picked with --res-id and print what the offers part of the reply is made of. Saves and alerts on nothing."""
     import re
 
-    for t in core_offers.targets("swiggy", find):
+    found = core_offers.targets("swiggy", find)
+    for reason in core_offers.why_not_read("swiggy", cfg.only_res_ids() - {t["res_id"] for t in found}):
+        print("not read ->", reason)
+    for t in found:
         resp = fetch(headers, t)
         cards = (resp.get("success") or {}).get("cards") or (resp.get("data") or {}).get("cards") or []
         print(f"\n===== {t['name']} · {t['res_id']}: {len(cards)} cards =====")

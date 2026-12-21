@@ -154,6 +154,33 @@ def targets(platform: str, find_spot=None) -> list[dict]:
     return out
 
 
+def why_not_read(platform: str, wanted: set) -> list[str]:
+    """For --res-id ids that targets() did not return: the reason, in words (used by --show-raw so an empty run is not silent)."""
+    column = {"zomato": "zomato_res_id", "swiggy": "swiggy_id"}[platform]
+    out = []
+    with db.transaction() as cur:
+        cur.execute("SELECT EXISTS (SELECT 1 FROM menu_watches) AS picked")
+        picked = cur.fetchone()["picked"]
+        for rid in sorted(wanted):
+            cur.execute(f"""SELECT bo.id, bo.is_active, bo.outlet_name,
+                                   EXISTS (SELECT 1 FROM menu_watches w WHERE w.outlet_id = bo.id) AS watched,
+                                   EXISTS (SELECT 1 FROM competition_marketspot s WHERE s.outlet_id = bo.id AND s.platform = %s) AS has_spot
+                            FROM brand_outlets bo WHERE bo.{column} = %s""", (platform, rid))
+            rows = cur.fetchall()
+            if not rows:
+                out.append(f"{rid}: no outlet of ours is mapped to this {platform} id")
+            for r in rows:
+                if not r["is_active"]:
+                    out.append(f"{rid}: outlet {r['id']} ({r['outlet_name']}) is not active")
+                elif picked and not r["watched"]:
+                    out.append(f"{rid}: outlet {r['id']} ({r['outlet_name']}) is not among the restaurants chosen on the Menu & Discounts page (Choose restaurants)")
+                elif not r["has_spot"]:
+                    out.append(f"{rid}: outlet {r['id']} ({r['outlet_name']}) has no saved location on {platform} yet")
+                else:
+                    out.append(f"{rid}: outlet {r['id']} ({r['outlet_name']}) looks readable; the location lookup may have failed (see the log)")
+    return out
+
+
 def save(platform: str, target: dict, offers: list[dict], now: datetime) -> tuple[list[dict], list[dict], bool]:
     """Store one reading. Returns (added, removed, first): first is True when this outlet had never been read, so
     there is nothing to compare with and nothing is reported."""

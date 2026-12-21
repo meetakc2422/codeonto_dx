@@ -8,7 +8,7 @@ import re
 import uuid
 
 import menu_proxy
-from core import alerts, db
+from core import alerts, config as cfg, db
 from core.common import ConfigError, log, require_env
 from core import offers as core_offers
 
@@ -98,7 +98,10 @@ def parse(resp: dict) -> list[dict]:
 def show_raw(token: str, find) -> bool:
     """--show-raw: read the outlets picked with --res-id and print what the reply holds about offers, and what parse() makes of it.
     Saves and alerts on nothing."""
-    for t in core_offers.targets("zomato", find):
+    found = core_offers.targets("zomato", find)
+    for reason in core_offers.why_not_read("zomato", cfg.only_res_ids() - {t["res_id"] for t in found}):
+        print("not read ->", reason)
+    for t in found:
         status, data = menu_proxy.fetch_menu(int(t["res_id"]), t["lat"], t["lng"], str(t["city_id"] or "1"), token)
         print(f"\n===== {t['name']} · {t['res_id']}: HTTP {status} =====")
         if not isinstance(data, dict):
