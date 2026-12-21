@@ -80,12 +80,41 @@ class ReviewReportTests(TestCase):
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
         self.assertIn("3 complaints still open", review_report.render(d)[2])
 
+    def test_each_app_has_its_own_line_in_the_email_and_the_pdf(self):
+        self.review(5, "Great")
+        self.review(2, "Cold")
+        swiggy = Review.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="swiggy"), external_review_id="sw1", rating=4,
+                                       reviewed_at=datetime.combine(self.day, datetime.min.time(), tzinfo=review_report.IST) + timedelta(hours=15))
+        self.complaint()
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual(d["apps"], [{"name": "Zomato", "count": 2, "avg": 3.5, "low": 1, "complaints": 1},
+                                     {"name": "Swiggy", "count": 1, "avg": 4.0, "low": 0, "complaints": 0}])
+        html = review_report.render({**d, "link": "https://x.test/r/abc"})[2]
+        for part in ("By app", "Zomato", "Swiggy", "3.5★"):
+            self.assertIn(part, html)
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+        swiggy.delete()
+
+    def test_a_big_client_gets_a_short_scorecard(self):
+        platforms = [Platform.objects.get(pk="zomato"), Platform.objects.get(pk="swiggy")]
+        when = datetime.combine(self.day, datetime.min.time(), tzinfo=review_report.IST) + timedelta(hours=13)
+        for i in range(60):
+            o = BrandOutlet.objects.create(brand=self.brand, outlet_name=f"Outlet {i}", area=f"Area {i}", city="Delhi")
+            Review.objects.create(outlet=o, platform=platforms[i % 2], external_review_id=f"big{i}", rating=1 if i < 15 else 5, body="x", reviewed_at=when)
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual(len(d["scorecard"]), review_report.MAX_SCORE)
+        self.assertEqual(d["scorecard_more"], 3)  # 15 outlets with a 1-star review, 12 shown
+        self.assertEqual(d["scorecard_good"], {"outlets": 45, "reviews": 45, "avg": 5.0})
+        self.assertTrue(all(o["status"] != "Good" for o in d["scorecard"]))
+        self.assertIn(d["scorecard"][0]["apps"], ("Zomato 1", "Swiggy 1"))
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+
     def test_the_email_is_short_and_links_to_the_full_report(self):
         self.review(1, "Cold food")
         self.complaint()
         d = review_report.build(self.brand, self.day)
         self.assertEqual((d["complaints"], d["refunds"], d["low_unreplied"]), (1, 120, 1))
-        self.assertEqual(d["scorecard"][0], {"name": "Dwarka", "reviews": 1, "avg": 1.0, "low": 1, "complaints": 1})
+        self.assertEqual(d["scorecard"][0], {"name": "Dwarka", "reviews": 1, "avg": 1.0, "low": 1, "complaints": 1, "status": "Act today", "apps": "Zomato 1 + 1 complaint"})
         subject, _text, html = review_report.render({**d, "link": "https://x.test/r/abc"})
         self.assertIn("1 complaint)", subject)
         for part in ("Needs you today", "COMPLAINTS", "View full report", "https://x.test/r/abc"):

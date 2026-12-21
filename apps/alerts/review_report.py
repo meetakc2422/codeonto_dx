@@ -32,6 +32,8 @@ KIND = "review_report"
 SEND_FROM, SEND_UNTIL = time(10), time(20)
 TOP_TOPICS = 6
 MAX_ACTION = 10  # low-rated reviews listed in full (written ones first); the rest are counted
+MAX_SCORE = 12   # outlets in the scorecard once there are more than SCORE_ALL: only those needing a look, the worst first
+SCORE_ALL = 10   # up to this many outlets, the scorecard lists them all
 MAX_OUTLETS = 8  # outlets listed: the ones with most 1-2 star reviews, then most reviews
 APP = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 ISSUE = {"missing_items": "Missing items", "wrong_items": "Wrong items", "quality": "Food quality", "quantity": "Quantity",
@@ -65,6 +67,12 @@ def _trend(brand, day: date, with_complaints: bool) -> list[dict]:
         out.append({"day": d, "reviews": len(ratings[d]), "low": sum(v < 3 for v in rated),
                     "avg": round(sum(rated) / len(rated), 2) if rated else None, "complaints": complaints[d]})
     return out
+
+
+def status(o: dict) -> str:
+    """Act today: two or more 1-2 star reviews or complaints. Watch: one, or an average under 4. Good: the rest."""
+    bad = o["low"] + o["complaints"]
+    return "Act today" if bad >= 2 else "Watch" if bad or (o["avg"] is not None and o["avg"] < 4) else "Good"
 
 
 def _case(c, now: datetime) -> dict:
@@ -152,11 +160,26 @@ def build(brand, day: date) -> dict | None:
     low = sorted((r for r in rows if band(r) == "low"), key=lambda r: (not (r.body or "").strip(), r.rating, -r.reviewed_at.timestamp()))
     outlets = sorted(by_outlet.items(), key=lambda kv: (-sum(band(x) == "low" for x in kv[1]), -len(kv[1])))
     case_outlets = Counter(_outlet(c.outlet) for c in cases)
-    scorecard = []  # every outlet with a review or a complaint that day, the worst first
+    case_apps = Counter(c.platform_id for c in cases)
+    case_by_app = Counter((_outlet(c.outlet), c.platform_id) for c in cases)
+    scorecard, good = [], []  # every outlet with a review or a complaint that day, the worst first
     for n in set(by_outlet) | set(case_outlets):
         rs = by_outlet.get(n, [])
-        scorecard.append({"name": n, "reviews": len(rs), "avg": avg(rs), "low": sum(band(x) == "low" for x in rs), "complaints": case_outlets[n]})
+        row = {"name": n, "reviews": len(rs), "avg": avg(rs), "low": sum(band(x) == "low" for x in rs), "complaints": case_outlets[n]}
+        row["status"] = status(row)
+        row["apps"] = " · ".join(f"{APP.get(p, p.title())} {sum(x.platform_id == p for x in rs)}" + (f" + {case_by_app[(n, p)]} complaint{'s' if case_by_app[(n, p)] > 1 else ''}" if case_by_app[(n, p)] else "")
+                                 for p in sorted({x.platform_id for x in rs} | {p for (o, p) in case_by_app if o == n}))
+        scorecard.append(row)
     scorecard.sort(key=lambda o: (-(o["low"] + o["complaints"]), o["avg"] if o["avg"] is not None else 9, -o["reviews"], o["name"]))
+    score_good, score_more = None, 0
+    if len(scorecard) > SCORE_ALL:  # a big client: list the outlets that need a look, and sum up the good ones in one line
+        attention = [o for o in scorecard if o["status"] != "Good"]
+        good = [o for o in scorecard if o["status"] == "Good"]
+        score_more = max(0, len(attention) - MAX_SCORE)
+        scorecard = attention[:MAX_SCORE]
+        if good:
+            reviewed = [x for o in good for x in by_outlet.get(o["name"], [])]
+            score_good = {"outlets": len(good), "reviews": len(reviewed), "avg": avg(reviewed)}
     stars = Counter(min(5, max(1, int(float(r.rating) + 0.5))) for r in rows if r.rating is not None)
     trend = _trend(brand, day, with_complaints)
     money = lambda cs: round(sum(float(c.refund_amount or 0) for c in cs))
@@ -166,7 +189,7 @@ def build(brand, day: date) -> dict | None:
     unlisted = [x for x in still_open if x["id"] not in shown]
     return {
         "replies": replies,
-        "low_unreplied": sum(r.reply_status != "replied" for r in low), "has_complaints": with_complaints, "complaints": len(cases), "refunds": money(cases), "trend": trend, "scorecard": scorecard,
+        "low_unreplied": sum(r.reply_status != "replied" for r in low), "has_complaints": with_complaints, "complaints": len(cases), "refunds": money(cases), "trend": trend, "scorecard": scorecard, "scorecard_good": score_good, "scorecard_more": score_more,
         "stars": {n: stars[n] for n in (5, 4, 3, 2, 1)},
         "complaint_types": [{"name": ISSUE.get(t, t.replace("_", " ").title()), "count": n} for t, n in Counter(c.issue_type for c in cases).most_common()],
         "cases": [_case(c, now) for c in cases[:MAX_ACTION]],
@@ -175,7 +198,8 @@ def build(brand, day: date) -> dict | None:
         "cases_more": max(0, len(cases) - MAX_ACTION),
         "brand": brand.name, "day": day, "count": len(rows), "avg": round(sum(rated) / len(rated), 2) if rated else None,
         "low": bands["low"], "mid": bands["mid"], "high": bands["high"], "no_text": no_text,
-        "apps": [{"name": APP.get(p, p.title()), "count": len(rs), "avg": avg(rs)} for p, rs in sorted(by_app.items(), key=lambda kv: -len(kv[1]))],
+        "apps": [{"name": APP.get(p, p.title()), "count": len(by_app.get(p, [])), "avg": avg(by_app.get(p, [])), "low": sum(band(x) == "low" for x in by_app.get(p, [])),
+                  "complaints": case_apps[p]} for p in sorted(set(by_app) | set(case_apps), key=lambda p: (-len(by_app.get(p, [])), p))],
         "outlets": [{"name": n, "count": len(rs), "avg": avg(rs), "low": sum(band(x) == "low" for x in rs)} for n, rs in outlets[:MAX_OUTLETS]],
         "outlets_more": max(0, len(outlets) - MAX_OUTLETS),
         "topics": [{"name": TOPIC_LABELS.get(t, "No specific topic" if t == "other" else t), "count": n, "low": topic_low[t]}

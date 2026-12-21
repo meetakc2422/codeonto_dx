@@ -177,20 +177,41 @@ def _table(rows, widths, extra=()):
 
 
 def _scorecard(data):
-    """Red: two or more 1–2★ reviews or complaints. Amber: one, or an average under 4. Green: the rest."""
+    """Red: two or more 1–2★ reviews or complaints. Amber: one, or an average under 4. Green: the rest. A big client's good outlets are
+    summed up in one row, and each outlet's reviews are split by app in small print under its name."""
     both = data["has_complaints"]
     head = ["Outlet", "Reviews", "Rating", "1–2★"] + (["Complaints"] if both else []) + ["Status"]
     rows, extra = [[Paragraph(h, HEAD) for h in head]], []
+    colors = {"Act today": RED_BG, "Watch": AMBER_BG, "Good": GREEN_BG}
     for i, o in enumerate(data["scorecard"], 1):
-        bad = o["low"] + o["complaints"]
-        word, bg = ("Act today", RED_BG) if bad >= 2 else ("Watch", AMBER_BG) if bad or (o["avg"] is not None and o["avg"] < 4) else ("Good", GREEN_BG)
-        rows.append([Paragraph(escape(o["name"]), BODY), str(o["reviews"]), f"{o['avg']:.1f} ★" if o["avg"] is not None else "–", str(o["low"])]
-                    + ([str(o["complaints"])] if both else []) + [word])
-        extra.append(("BACKGROUND", (-1, i), (-1, i), bg))
+        small = f'<br/><font color="#6B7585" size="7">{escape(o["apps"])}</font>' if o.get("apps") else ""
+        rows.append([Paragraph(escape(o["name"]) + small, BODY), str(o["reviews"]), f"{o['avg']:.1f} ★" if o["avg"] is not None else "–", str(o["low"])]
+                    + ([str(o["complaints"])] if both else []) + [o["status"]])
+        extra.append(("BACKGROUND", (-1, i), (-1, i), colors[o["status"]]))
+    g = data.get("scorecard_good")
+    if g:
+        rows.append([Paragraph(f'{g["outlets"]} more outlets, all good', BODY), str(g["reviews"]), f"{g['avg']:.1f} ★" if g["avg"] is not None else "–", "0"]
+                    + (["0"] if both else []) + ["Good"])
+        extra.append(("BACKGROUND", (-1, len(rows) - 1), (-1, len(rows) - 1), GREEN_BG))
     n = len(head)
     widths = [W * 0.34] + [W * 0.66 / (n - 1)] * (n - 1)
-    return _table(rows, widths, [("FONTNAME", (1, 1), (-1, -1), F), ("FONTSIZE", (1, 1), (-1, -1), 8.5), ("FONTNAME", (-1, 1), (-1, -1), FS),
-                                 ("ALIGN", (1, 0), (-1, -1), "CENTER"), *extra])
+    table = _table(rows, widths, [("FONTNAME", (1, 1), (-1, -1), F), ("FONTSIZE", (1, 1), (-1, -1), 8.5), ("FONTNAME", (-1, 1), (-1, -1), FS),
+                                  ("ALIGN", (1, 0), (-1, -1), "CENTER"), *extra])
+    if data.get("scorecard_more"):
+        return [table, Paragraph(f"…and {data['scorecard_more']} more outlets that need a look are on the Reviews page.", SMALL)]
+    return [table]
+
+
+def _by_app(data):
+    """One row per app: reviews, rating, 1–2★ reviews and complaints."""
+    both = data["has_complaints"]
+    head = ["App", "Reviews", "Rating", "1–2★"] + (["Complaints"] if both else [])
+    rows = [[Paragraph(h, HEAD) for h in head]]
+    for a in data["apps"]:
+        rows.append([Paragraph(escape(a["name"]), BODY), str(a["count"]), f"{a['avg']:.1f} ★" if a["avg"] is not None else "–", str(a["low"])]
+                    + ([str(a["complaints"])] if both else []))
+    widths = [W * 0.34] + [W * 0.66 / (len(head) - 1)] * (len(head) - 1)
+    return _table(rows, widths, [("FONTNAME", (1, 1), (-1, -1), F), ("FONTSIZE", (1, 1), (-1, -1), 8.5), ("ALIGN", (1, 0), (-1, -1), "CENTER")])
 
 
 def _review_cards(data):
@@ -279,8 +300,10 @@ def _header(data):
 
 def build_review_pdf(data: dict) -> bytes:
     half = (W - GAP) / 2
-    story = [_header(data), Spacer(1, GAP), _kpis(data), Spacer(1, GAP),
-             _row([_donut(half, 140, data["stars"]), _trend_chart(half, 140, data)]), Spacer(1, GAP)]
+    story = [_header(data), Spacer(1, GAP), _kpis(data), Spacer(1, GAP)]
+    if data.get("apps"):
+        story += [Paragraph("By app", H), _by_app(data), Spacer(1, GAP)]
+    story += [_row([_donut(half, 140, data["stars"]), _trend_chart(half, 140, data)]), Spacer(1, GAP)]
     topics = [(t["name"], t["count"], f"{t['low']} at 1–2★" if t["low"] else "") for t in data["topics"]]
     if data["has_complaints"]:
         types = [(t["name"], t["count"], "") for t in data["complaint_types"]]
@@ -288,7 +311,7 @@ def build_review_pdf(data: dict) -> bytes:
                            _bars(half, 126, "What complaints are about", types, RED, "No complaints.")]))
     else:
         story.append(_bars(W, 126, "What reviews talk about", topics, BLUE, "No written reviews."))
-    story += [*_replies(data), Paragraph("Outlet scorecard", H), _scorecard(data), Paragraph("Reviews that need a reply or a fix (1–2★)", H), *_review_cards(data)]
+    story += [*_replies(data), Paragraph("Outlet scorecard", H), *_scorecard(data), Paragraph("Reviews that need a reply or a fix (1–2★)", H), *_review_cards(data)]
     if data["has_complaints"]:
         story += [Paragraph("Complaints", H), _case_table(data["cases"])]
         if data["cases_more"]:

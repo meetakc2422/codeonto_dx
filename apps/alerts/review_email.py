@@ -47,6 +47,23 @@ def _kpis(d: dict) -> str:
     return f'<table {TABLE} width="100%" style="margin:0 -5px"><tr>{cards[0]}{cards[1]}</tr><tr>{cards[2]}{cards[3]}</tr></table>'
 
 
+def _apps(d: dict) -> str:
+    """Reviews, rating, low ratings and complaints for each app (Zomato, Swiggy, ...), as a small table."""
+    if not d.get("apps"):
+        return ""
+    both = d["has_complaints"]
+    cell = 'style="padding:6px 4px;border-top:1px solid %s;font-size:13px;text-align:center"' % LINE
+    head = "".join(f'<td style="padding:4px;font-size:11px;font-weight:700;letter-spacing:.4px;color:{GREY};text-align:center">{h}</td>'
+                   for h in ["REVIEWS", "RATING", "1–2★"] + (["COMPLAINTS"] if both else []))
+    rows = ""
+    for a in d["apps"]:
+        rating = "%.1f★" % a["avg"] if a["avg"] is not None else "–"
+        cells = [a["count"], rating, a["low"]] + ([a["complaints"]] if both else [])
+        rows += ('<tr><td style="padding:6px 4px;border-top:1px solid %s;font-size:13px;font-weight:700">%s</td>' % (LINE, e(a["name"]))
+                 + "".join("<td %s>%s</td>" % (cell, c) for c in cells) + "</tr>")
+    return _card(f'<table {TABLE} width="100%"><tr><td></td>{head}</tr>{rows}</table>', "By app")
+
+
 def _verdict(d: dict) -> str:
     unanswered = d.get("low_unreplied", 0)
     parts = []
@@ -83,4 +100,4 @@ def html_body(d: dict, when: str, link: str) -> str:
               f'padding:15px 34px;border-radius:10px;font-size:16px;font-weight:700">View full report →</a>'
               f'<div style="font-size:12px;color:{GREY};margin-top:12px;line-height:18px">Inside: {", ".join(inside)}.</div></div>')
     return (f'<div style="font-family:Arial,Helvetica,sans-serif;background:#eef1f7;padding:14px 8px;color:{NAVY}">'
-            f'<div style="max-width:600px;margin:0 auto">{header}{_verdict(d)}{_kpis(d)}{_card(button)}</div></div>')
+            f'<div style="max-width:600px;margin:0 auto">{header}{_verdict(d)}{_kpis(d)}{_apps(d)}{_card(button)}</div></div>')
