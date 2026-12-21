@@ -5,6 +5,7 @@ placed at the outlet's own spot. Shapes mirror apps/competition/swiggy.py."""
 
 import base64
 import json
+import os
 
 from core import alerts, db
 from core.common import ConfigError, log, require_env
@@ -99,6 +100,36 @@ def fetch(headers: dict, t: dict) -> dict:
         raise RuntimeError("Swiggy sent something that isn't JSON (it may be blocking this machine)")
 
 
+def show_raw(headers: dict, find) -> bool:
+    """--show-raw: read the outlets picked with --res-id and print what the offers part of the reply is made of. Saves and alerts on nothing."""
+    import re
+
+    for t in core_offers.targets("swiggy", find):
+        resp = fetch(headers, t)
+        cards = (resp.get("success") or {}).get("cards") or (resp.get("data") or {}).get("cards") or []
+        print(f"\n===== {t['name']} · {t['res_id']}: {len(cards)} cards =====")
+        for c in cards:
+            card = (c.get("card") or {}).get("card") or {}
+            if not card.get("@type", "").endswith("CompactMenuHeader"):
+                continue
+            offers = card.get("offers")
+            print("header fields:", sorted(card))
+            print("offers is a", type(offers).__name__, "with fields:", sorted(offers) if isinstance(offers, dict) else "-")
+            for k, v in (offers or {}).items() if isinstance(offers, dict) else []:
+                if k != "offers":
+                    print(f"  {k} = {json.dumps(v, ensure_ascii=False)[:300]}")
+            lst = (offers or {}).get("offers") or [] if isinstance(offers, dict) else []
+            print("offers in the list:", len(lst))
+            for o in lst:
+                info = o.get("info") or {}
+                print("  -", info.get("couponCode") or "(no code)", "|", info.get("header"), "|", info.get("description"))
+            if lst:
+                print("one offer's fields:", sorted(lst[0]), "| info fields:", sorted(lst[0].get("info") or {}))
+        names = sorted(set(re.findall(r'"([A-Za-z_]*(?:[Oo]ffer|[Cc]oupon|[Ss]eeAll|[Vv]iewAll|[Tt]otal)[A-Za-z_]*)"\s*:', json.dumps(resp))))
+        print("fields anywhere in the reply with offer/coupon/total/see-all in the name:", names)
+    return True
+
+
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     session = db.load_platform_session("swiggy", "customer_app")
     headers = (session or {}).get("headers")
@@ -106,6 +137,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         raise ConfigError("No Swiggy customer-app login saved: add it on the site's Sessions page (Swiggy · customer app)")
     try:
         find = lambda row: core_offers.locate("swiggy", row, lambda *a: spot_from_pin(headers, *a), lambda q: spot_from_text(headers, q))
+        if os.getenv("SHOW_RAW") == "1":
+            return show_raw(headers, find)
         return core_offers.run("swiggy", lambda t: parse(fetch(headers, t)), find)
     except PermissionError as e:
         log.error("swiggy offers: %s", e)
