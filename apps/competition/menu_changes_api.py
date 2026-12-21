@@ -46,6 +46,15 @@ def _overview() -> dict:
         out[o.id] = {"id": o.id, "brand_id": o.brand_id, "brand": o.brand.name, "name": o.display_name,
                      "checked_at": None, "no_photo": 0, "no_desc": 0, "changes": 0, "apps": {}}
     menus = list(OutletMenu.objects.filter(outlet_id__in=out))
+    # per app: when it was last read, and how many watched outlets that have a listing there have never given a menu (closed, not live, or not placed)
+    checked = {}
+    for m in menus:
+        checked[m.platform] = max(filter(None, [checked.get(m.platform), m.checked_at]))
+    have = {(m.outlet_id, m.platform) for m in menus}
+    unread = {"zomato": 0, "swiggy": 0}
+    for o in BrandOutlet.objects.filter(id__in=out).values("id", "zomato_id", "swiggy_id"):
+        for platform, listing in (("zomato", o["zomato_id"]), ("swiggy", o["swiggy_id"])):
+            unread[platform] += bool(listing) and (o["id"], platform) not in have
     for m in menus:
         row, missing = out[m.outlet_id], gaps(m.items)
         app = row["apps"][m.platform] = {"no_photo": sum(d["photo"] for d in missing), "no_desc": sum(d["desc"] for d in missing), "changes": 0}
@@ -57,7 +66,8 @@ def _overview() -> dict:
             row = out[c["outlet_id"]]
             row["changes"] += c["n"]
             row["apps"].setdefault(c["platform"], {"no_photo": 0, "no_desc": 0, "changes": 0})["changes"] = c["n"]
-    return {"outlets": list(out.values()), "last_check": max((m.checked_at for m in menus), default=None)}
+    return {"outlets": list(out.values()), "last_check": max((m.checked_at for m in menus), default=None),
+            "by_app": {p: {"checked_at": checked.get(p), "unread": unread[p]} for p in ("zomato", "swiggy")}}
 
 
 @api_view(["GET"])

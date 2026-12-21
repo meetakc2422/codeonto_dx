@@ -52,3 +52,18 @@ class MenuReportShare(TestCase):
         self.assertEqual(c.post("/api/staff/menu-report/share").status_code, 403)
         MenuWatch.objects.all().delete()
         self.assertEqual(self.api.post("/api/staff/menu-report/share").status_code, 400)
+
+
+class MenuOverviewPerApp(MenuReportShare):
+    def test_overview_says_when_each_app_was_read_and_how_many_were_not(self):
+        self.ok.swiggy = None
+        # a Swiggy listing that was never read
+        from apps.outlets.models import SwiggyOutlet
+
+        s = SwiggyOutlet.objects.create(swiggy_id="9001", name="S")
+        BrandOutlet.objects.filter(pk=self.bad.pk).update(swiggy=s)
+        d = self.api.get("/api/staff/menu-changes").json()
+        self.assertIsNotNone(d["by_app"]["zomato"]["checked_at"])
+        self.assertIsNone(d["by_app"]["swiggy"]["checked_at"])
+        self.assertEqual(d["by_app"]["swiggy"]["unread"], 1)
+        self.assertEqual(d["by_app"]["zomato"]["unread"], 0)

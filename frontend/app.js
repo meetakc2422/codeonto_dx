@@ -4043,6 +4043,16 @@ async function renderTeamNumbers(body) {
   };
 }
 
+// when each app was last read, and how many outlets still have no menu from it (closed, not live, or no spot found)
+function menuChecked(d) {
+  const at = (t) => new Date(t).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
+  return ["zomato", "swiggy"].map((p) => {
+    const a = (d.by_app || {})[p] || {}, name = p === "zomato" ? "Zomato" : "Swiggy";
+    return a.checked_at ? `<b>${name}</b> checked ${timeAgo(a.checked_at)} (${at(a.checked_at)})${a.unread ? `, <span title="Closed, not live on the app, or no spot found. Run the check again when the outlet is open.">${a.unread} outlet${a.unread === 1 ? "" : "s"} not read yet</span>` : ""}`
+      : `<b>${name}</b> not read yet`;
+  }).join(" · ") + ".";
+}
+
 async function renderMenuPage(page) {
   page.innerHTML = `<div class="card"><div class="act-pick act-bar"><span id="menuPick"></span></div><div id="menuBody"><p class="muted">Loading…</p></div></div>`;
   if (menuPage.choosing) return menuChoose();
@@ -4059,7 +4069,7 @@ async function renderMenuPage(page) {
     <button class="btn light ex-btn" data-share="copy">Copy link</button></span>` : "");
   $("#menuPick").querySelectorAll("[data-share]").forEach((b) => b.addEventListener("click", () => shareMenuReport(b.dataset.share, b)));
   if ($("#menuBack")) $("#menuBack").onclick = () => { if (outlet) menuPage.outlet = 0; else menuPage.brand = 0; render(); };
-  const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? `Last checked ${timeAgo(d.last_check)}.` : "No menu has been read yet. They turn red or green after the next menu check, at 8 am or 8 pm.";
+  const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? menuChecked(d) : "No menu has been read yet. They turn red or green after the next menu check, at 8 am or 8 pm.";
   if (outlet) return menuOutlet(outlet);
   let cards;
   if (!brandId) {
