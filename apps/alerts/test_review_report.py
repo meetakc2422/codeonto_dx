@@ -1,6 +1,5 @@
 import tempfile
 from datetime import datetime, timedelta
-from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
@@ -73,18 +72,29 @@ class ReviewReportTests(TestCase):
                              ("", [])):
             self.assertEqual(review_dishes.complaint_dishes(items), names, items)
 
-    def test_dishes_are_counted_over_seven_days(self):
-        self.order(1, "Cold", ["Momos"])
-        self.order(2, "Stale", ["Momos"], day=self.day - timedelta(days=5))
-        self.order(1, "Bad", ["Momos"], day=self.day - timedelta(days=9))  # too old
-        self.order(1, "Bad", ["Momos", "Coke"])  # which one: not said
-        c = self.complaint()
-        c.items = "1 x Momos"
-        c.save(update_fields=["items"])
+    def test_an_action_names_the_outlet_the_fault_the_dish_and_the_customers_words(self):
+        self.order(1, "The momos were completely cold", ["Momos"])
+        self.order(2, "Cold food again today", ["Momos"], day=self.day - timedelta(days=5))
+        self.order(1, "Cold and old, very bad", ["Momos"], day=self.day - timedelta(days=9))  # before this week: not counted
         d = review_report.build(self.brand, self.day)
-        self.assertEqual(d["dishes"], [{"name": "Momos", "count": 3, "problem": "missing or wrong: 1"}])
-        self.assertEqual([(x["name"], x["count"]) for x in d["outlets"]], [("Dwarka", 4)])
-        self.assertIn("Momos", review_report.render(d)[2])
+        self.assertEqual(d["actions"], [{"outlet": "Dwarka", "title": "Momos: food arriving cold", "fact": "2 this week",  # too little history to say "usually"
+                                         "quote": "The momos were completely cold", "do": "Check how long packed orders wait for the rider."}])
+        self.assertEqual([(o["name"], o["count"], o["change"]) for o in d["outlets"]], [("Dwarka", 2, None)])
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+
+    def test_usual_figures_need_history_and_say_what_got_worse_and_better(self):
+        for days in range(1, 29):  # three weeks of packing trouble, then none; a bad review a day
+            self.review(1, "The box was leaking everywhere" if days >= 7 else "Very bad", day=self.day - timedelta(days=days))
+        for _ in range(5):
+            self.review(1, "My food was stone cold")
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual((d["figures"][0]["value"], d["figures"][0]["usual"], d["figures"][0]["change"]), ("5", "1", 1))
+        self.assertEqual(d["headline"], "A worse day than usual, with 1 thing to fix.")
+        self.assertEqual(d["actions"][0]["fact"], "5 this week · usually 0")
+        self.assertEqual(d["better"], "Packaging failing at Dwarka fell from 7 a week to 0.")
+        html = review_report.render(d)[2]
+        for part in ("usual 1", "Needs action today", "Getting better"):
+            self.assertIn(part, html)
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
     def complaint(self, n=1):
@@ -92,19 +102,13 @@ class ReviewReportTests(TestCase):
         return Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id=f"o{n}:1", order_id=f"o{n}",
                                         issue_type="missing_items", issue_detail="Naan <missing>", refund_amount=120, raised_at=when)
 
-    def test_unsafe_food_is_flagged(self):
+    def test_unsafe_food_is_flagged_and_comes_first(self):
         self.review(1, "your food made the person sick and made the person vomit", day=self.day - timedelta(days=6))
-        self.review(1, "I am sick of waiting, always late")
-        self.review(2, "Found a hair in the burger", day=self.day - timedelta(days=1))
+        self.review(2, "Found a hair in the burger")
         d = review_report.build(self.brand, self.day)
-        self.assertEqual((d["unsafe"], d["unsafe_at"]), (2, "Dwarka"))
+        self.assertEqual((d["unsafe"], d["unsafe_at"], d["actions"][0]["title"]), (2, "Dwarka", "Food reported unsafe"))
         self.assertIn("Unsafe food reported 2 times in 7 days", review_report.render(d)[2])
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
-
-    def test_a_problem_is_called_mostly_only_when_half_say_so(self):
-        for body in ("Food was cold", "Cold again", "Bad"):
-            self.order(1, body, ["Momos"])
-        self.assertEqual(review_report.build(self.brand, self.day)["dishes"], [{"name": "Momos", "count": 3, "problem": "mostly served cold"}])
 
     def test_the_email_is_short_and_links_to_the_full_report(self):
         self.review(1, "Awful meal")
@@ -113,9 +117,9 @@ class ReviewReportTests(TestCase):
         self.assertEqual((d["complaints"], d["refunds"]), (1, 120))
         subject, _text, html = review_report.render({**d, "link": "https://x.test/r/abc"})
         self.assertIn("1 bad review and 1 complaint", subject)
-        for part in ("complaints", "Open the report", "https://x.test/r/abc"):
+        for part in ("Complaints", "Open the report", "https://x.test/r/abc"):
             self.assertIn(part, html)
-        for part in ("Naan", "Awful meal"):  # those are in the report, not the mail
+        for part in ("Naan",):  # the complaint's text stays in the dashboard
             self.assertNotIn(part, html)
 
     def test_each_person_gets_their_own_link_to_the_pdf_and_is_sent_once(self):

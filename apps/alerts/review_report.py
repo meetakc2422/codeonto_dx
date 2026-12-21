@@ -1,17 +1,20 @@
 """Yesterday's bad news, emailed at 10:00 to each client that switched it on (Client.review_report) at its report emails.
 
 One email per brand per day, from 10:00 India time (`manage.py send_daily_reports` runs every half hour and calls run()).
-It says three things and no more: how many 1-2 star reviews and complaints yesterday, the three dishes and the three outlets
-with the most of them over the last 7 days (with the usual problem), and unsafe food when someone reported it. A brand with no
-low review and no complaint yesterday gets no email. The email and the page behind its button (review_pdf.py) say the same.
+It is an action list: a one-line verdict on yesterday, the three figures against a usual day, up to three things to fix
+(outlet, fault, how often, a customer's words, a suggestion), what got better, and the worst outlets over 7 days. "Usual" is
+left out until there is enough history to say it. A brand with no low review and no complaint yesterday gets no email. The
+page behind the email's button (review_pdf.py) is the same, with small charts.
 Not sent when the client cannot open Reviews.
 Every send is logged in alert_deliveries, so nothing is sent twice; a failed send is retried, up to MAX_TRIES."""
 
 import logging
 import re
+from collections import Counter
 from datetime import date, datetime, time, timedelta
 
 from django.core.mail import EmailMultiAlternatives
+from django.db.models import Min
 from django.utils import timezone as djtz
 
 from apps.billing.access import unlocked
@@ -23,7 +26,7 @@ from apps.reviews.topics import topics_of
 
 from . import opens
 from .models import AlertDelivery
-from .review_dishes import VOCAB_DAYS, complaint_dishes, key, review_dishes, vocabulary
+from .review_dishes import VOCAB_DAYS, complaint_dishes, review_dishes, vocabulary
 from .review_email import html_body
 from .review_pdf import build_review_pdf
 from .notify import IST, MAX_TRIES, _cfg
@@ -31,7 +34,10 @@ from .notify import IST, MAX_TRIES, _cfg
 log = logging.getLogger(__name__)
 KIND = "review_report"
 SEND_FROM, SEND_UNTIL = time(10), time(20)
-TOP = 3          # dishes and outlets shown, the worst first
+QUOTE_CHARS = 140
+MAX_ACTIONS = 3
+MAX_OUTLETS = 5
+USUAL_WEEKS = 3  # "usually" for an outlet's fault is the average of this many weeks before the last one
 # The kinds of problem, as the report words them, and which complaint types and review topics fall under each
 PROBLEMS = (("missing", "missing or wrong", {"missing_items", "wrong_items", "items"}),
             ("taste", "taste or quality", {"quality", "taste", "freshness", "cooking"}),
@@ -42,7 +48,12 @@ PROBLEMS = (("missing", "missing or wrong", {"missing_items", "wrong_items", "it
 APP = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 ISSUE = {"missing_items": "Missing items", "wrong_items": "Wrong items", "quality": "Food quality", "quantity": "Quantity",
          "packaging": "Packaging", "other": "Other", "": "Other"}
-DISH_DAYS = 7   # dishes and outlets are counted over the report day and the six before it: one day is too few to show a pattern
+FAULT = {"safety": ("Food reported unsafe", "Check ingredients and storage today, and reply to the customer."),
+         "missing": ("Items missing or wrong", "Check every bag against the bill before sealing it."),
+         "cold": ("Food arriving cold", "Check how long packed orders wait for the rider."),
+         "packaging": ("Packaging failing", "Check lids and seals, and pack sauces separately."),
+         "quantity": ("Portions too small", "Weigh a few portions against your standard."),
+         "taste": ("Taste or quality complaints", "Taste a fresh batch against your standard recipe.")}
 LINK_DAYS = 30  # how long the report link in the email works
 # Illness or something unsafe in the food. Stricter than the Food safety topic: "sick of waiting" or "hairstyle" do not count.
 SAFETY = re.compile(r"(^|[^a-z])(vomit|puk(e|ed|ing)|food.?poison|stomach|diarrh|nause|gagg|sick(?! (of|and tired))|ill(ness)?($|[^a-z])|hospital|infection|allerg|insect|cockroach|worm|fung|mou?ld"
@@ -60,72 +71,129 @@ def _low_reviews(brand, start: datetime, end: datetime) -> list:
 
 
 def _problems(found: set, text: str) -> list[str]:
-    """The grid columns one review or complaint belongs in."""
+    """The kinds of problem one review or complaint is about."""
     out = [k for k, _, of in PROBLEMS if found & of]
     if SAFETY.search(text):
         out.append("safety")
     return out
 
 
-def _grids(reviews: list, cases: list, names: list[str]) -> tuple[list[dict], list[dict], dict]:
-    """(dishes, outlets, how many low reviews and complaints named no dish). Each row counts its complaints and low reviews and,
-    of those, how many had each problem; the worst row first."""
-    dishes, outlets, unnamed = {}, {}, {"reviews": 0, "complaints": 0}
-
-    def add(rows, k, name, kind, problems):
-        row = rows.setdefault(k, {"name": name, "complaints": 0, "reviews": 0, "problems": dict.fromkeys((p[0] for p in PROBLEMS), 0)})
-        row[kind] += 1
-        for p in problems:
-            row["problems"][p] += 1
-
-    def of_review(r):
-        return review_dishes(r, names)[0], _problems(set(topics_of(r.body)), r.body or "")
-
-    def of_case(c):
-        found = {c.issue_type} | (set(topics_of(f"{c.issue_detail} {c.items}")) & {"cold"})
-        return complaint_dishes(c.items), _problems(found, f"{c.issue_detail} {c.items}")
-
-    for kind, rows, of in (("reviews", reviews, of_review), ("complaints", cases, of_case)):
-        for x in rows:
-            named, problems = of(x)
-            unnamed[kind] += not named
-            for d in named:
-                add(dishes, key(d), d, kind, problems)
-            add(outlets, key(_outlet(x.outlet)), _outlet(x.outlet), kind, problems)
-    worst = lambda rows: sorted(rows.values(), key=lambda r: (-(r["complaints"] + r["reviews"]), -r["complaints"], r["name"]))
-    return worst(dishes), worst(outlets), unnamed
+def _items(brand, start: datetime, end: datetime, with_complaints: bool, names: list[str]) -> list[dict]:
+    """Every low review and complaint between two times, in one shape: day, outlet, faults, dishes, refund, the customer's words."""
+    out = []
+    for r in _low_reviews(brand, start, end):
+        body = " ".join((r.body or "").split())
+        out.append({"kind": "review", "at": r.reviewed_at, "day": r.reviewed_at.astimezone(IST).date(), "outlet": _outlet(r.outlet), "text": body,
+                    "dishes": review_dishes(r, names)[0], "faults": _problems(set(topics_of(body)), body), "refund": 0.0})
+    if with_complaints:
+        for c in Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).select_related("outlet"):
+            said = f"{c.issue_detail} {c.items}"
+            out.append({"kind": "complaint", "at": c.raised_at, "day": c.raised_at.astimezone(IST).date(), "outlet": _outlet(c.outlet), "text": "",
+                        "dishes": complaint_dishes(c.items), "faults": _problems({c.issue_type} | (set(topics_of(said)) & {"cold"}), said),
+                        "refund": float(c.refund_amount or 0)})
+    return out
 
 
-def _usual(row: dict) -> dict:
-    """One dish or outlet as the report shows it. "mostly" only when at least half of its reviews and complaints say so."""
-    total = row["complaints"] + row["reviews"]
-    worst, n = max(row["problems"].items(), key=lambda kv: kv[1])
-    label = next(label for k, label, _ in PROBLEMS if k == worst)
-    return {"name": row["name"], "count": total, "problem": "" if not n else f"mostly {label}" if n * 2 >= total else f"{label}: {n}"}
+def _history(brand, day: date, with_complaints: bool) -> int:
+    """How many days up to `day` we hold this brand's reviews (and complaints): nothing is called usual without them."""
+    firsts = [Review.objects.filter(outlet__brand=brand).aggregate(x=Min("reviewed_at"))["x"]]
+    if with_complaints:
+        firsts.append(Complaint.objects.filter(outlet__brand=brand).aggregate(x=Min("raised_at"))["x"])
+    firsts = [x.astimezone(IST).date() for x in firsts if x]  # the later of the two starts
+    return (day - max(firsts)).days + 1 if firsts else 0
+
+
+def _actions(week: list[dict], before: list[dict], known: bool) -> list[dict]:
+    """The outlet faults to fix first: the latest unsafe food, then the ones furthest above their usual week, then the most frequent."""
+    groups, usual = {}, Counter((x["outlet"], f) for x in before for f in x["faults"])
+    for x in week:
+        for f in x["faults"]:
+            groups.setdefault((x["outlet"], f), []).append(x)
+    def weight(kv):
+        (outlet, fault), rows = kv
+        return (fault != "safety", -(len(rows) - (usual[(outlet, fault)] / USUAL_WEEKS if known else 0)), -len(rows), -max(x["at"] for x in rows).timestamp(), outlet, fault)
+    out, outlets = [], set()
+    for (outlet, fault), rows in sorted(groups.items(), key=weight):
+        if fault == "safety" and any(x["title"].endswith(FAULT["safety"][0].lower()) or x["title"] == FAULT["safety"][0] for x in out):
+            continue  # one is enough: the red line above already counts them all
+        if outlet in outlets or (len(rows) < 2 and fault != "safety"):
+            continue
+        dish, n = (Counter(d for x in rows for d in x["dishes"]).most_common(1) or [("", 0)])[0]
+        title, do = FAULT[fault]
+        fact = f"{len(rows)} this week" + (f" · usually {round(usual[(outlet, fault)] / USUAL_WEEKS)}" if known else "")
+        said = sorted((x for x in rows if len(x["text"]) >= 15), key=lambda x: (len(x["faults"]), -x["at"].timestamp()))  # words about this fault alone read best
+        quote = said[0]["text"] if said else ""
+        out.append({"outlet": outlet, "title": f"{dish}: {title[0].lower()}{title[1:]}" if n >= 2 and n * 2 >= len(rows) else title,
+                    "fact": fact, "quote": quote[:QUOTE_CHARS] + ("…" if len(quote) > QUOTE_CHARS else ""), "do": do})
+        outlets.add(outlet)
+        if len(out) == MAX_ACTIONS:
+            break
+    return out
+
+
+def _better(week: list[dict], before: list[dict]) -> str:
+    """The outlet fault that fell the most: at most half of a usual week of four or more."""
+    now = Counter((x["outlet"], f) for x in week for f in x["faults"])
+    usual = {k: n / USUAL_WEEKS for k, n in Counter((x["outlet"], f) for x in before for f in x["faults"]).items()}
+    fell = [(u - now[k], k, u) for k, u in usual.items() if u >= 4 and now[k] <= u / 2]
+    if not fell:
+        return ""
+    _, (outlet, fault), u = max(fell)
+    return f"{FAULT[fault][0]} at {outlet} fell from {round(u)} a week to {now[(outlet, fault)]}."
 
 
 def build(brand, day: date) -> dict | None:
-    """What went wrong up to `day` (India time), or None when that day had no low review and no complaint. Complaints are
-    left out (has_complaints False) for a client whose plan or sidebar does not include them."""
-    start = datetime.combine(day, time(0), tzinfo=IST)
-    end = start + timedelta(days=1)
-    week = end - timedelta(days=DISH_DAYS)
+    """The report for `day` (India time), or None when that day had no low review and no complaint. Complaints are left out
+    (has_complaints False) for a client whose plan or sidebar does not include them."""
+    end = datetime.combine(day, time(0), tzinfo=IST) + timedelta(days=1)
     with_complaints = unlocked(brand.client, "tickets")
-    complaints = list(Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=week, raised_at__lt=end)
-                      .select_related("outlet")) if with_complaints else []
-    low_week = _low_reviews(brand, week, end)
-    low = sum(r.reviewed_at >= start for r in low_week)
-    cases = [c for c in complaints if c.raised_at >= start]
-    if not low and not cases:
+    names = vocabulary(brand, end - timedelta(days=VOCAB_DAYS), end)
+    items = _items(brand, end - timedelta(days=7 * (USUAL_WEEKS + 1)), end, with_complaints, names)
+    yesterday = [x for x in items if x["day"] == day]
+    if not yesterday:
         return None
-    dishes, outlets, _ = _grids(low_week, complaints, vocabulary(brand, end - timedelta(days=VOCAB_DAYS), end))
-    unsafe = [r for r in low_week if SAFETY.search(r.body or "")]
-    latest = max(unsafe, key=lambda r: r.reviewed_at, default=None)
+    history = _history(brand, day, with_complaints)
+    back = lambda x: (day - x["day"]).days
+    week = [x for x in items if back(x) < 7]
+    before = [x for x in items if back(x) >= 7]
+    last7 = [day - timedelta(days=i) for i in range(6, -1, -1)]
+
+    def figure(label, of, money=False):
+        value = of(yesterday)
+        usual = round(of([x for x in items if 1 <= back(x) <= 7]) / 7) if history >= 8 else None
+        show = (lambda v: f"₹{round(v):,}") if money else (lambda v: str(round(v)))
+        return {"label": label, "value": show(value), "usual": None if usual is None else show(usual),
+                "change": 0 if usual is None else (round(value) > usual) - (round(value) < usual), "series": [of([x for x in week if x["day"] == d]) for d in last7]}
+
+    count = lambda kind: lambda xs: sum(x["kind"] == kind for x in xs)
+    figures = [figure("Bad reviews", count("review"))]
+    if with_complaints:
+        figures += [figure("Complaints", count("complaint")), figure("Refunded", lambda xs: sum(x["refund"] for x in xs), money=True)]
+
+    actions = _actions(week, before, history >= 7 * (USUAL_WEEKS + 1))
+    mood = "Yesterday"
+    if history >= 8:
+        usual = sum(1 <= back(x) <= 7 for x in items) / 7
+        mood = "A worse day than usual" if len(yesterday) > max(usual * 1.2, usual + 1) else "A better day than usual" if len(yesterday) < min(usual * 0.8, usual - 1) else "A normal day"
+    todo = f"{len(actions)} thing{'' if len(actions) == 1 else 's'} to fix" if actions else "nothing repeating to fix"
+    faults = Counter(f for x in week for f in x["faults"])
+    common = faults.most_common(1)
+    summary = f"Most common problem this week: {FAULT[common[0][0]][0].lower()}." if common else ""
+
+    outlets = {}
+    for x in week:
+        outlets.setdefault(x["outlet"], []).append(x)
+    table = [{"name": name, "days": [sum(x["day"] == d for x in rows) for d in last7], "count": len(rows),
+              "change": len(rows) - sum(x["outlet"] == name and 7 <= back(x) < 14 for x in items) if history >= 14 else None}
+             for name, rows in sorted(outlets.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:MAX_OUTLETS]]
+
+    unsafe = [x for x in week if "safety" in x["faults"]]
     return {
-        "brand": brand.name, "day": day, "has_complaints": with_complaints, "low": low, "complaints": len(cases),
-        "refunds": round(sum(float(c.refund_amount or 0) for c in cases)),
-        "dishes": [_usual(x) for x in dishes[:TOP]], "outlets": [_usual(x) for x in outlets[:TOP]],
-        "unsafe": len(unsafe), "unsafe_at": _outlet(latest.outlet) if latest else "",
+        "brand": brand.name, "day": day, "has_complaints": with_complaints,
+        "low": count("review")(yesterday), "complaints": count("complaint")(yesterday), "refunds": round(sum(x["refund"] for x in yesterday)),
+        "headline": f"{mood}, with {todo}." if mood != "Yesterday" else f"Yesterday: {todo}.", "summary": summary,
+        "figures": figures, "actions": actions, "better": _better(week, before) if history >= 7 * (USUAL_WEEKS + 1) else "",
+        "outlets": table, "unsafe": len(unsafe), "unsafe_at": max(unsafe, key=lambda x: x["at"])["outlet"] if unsafe else "",
     }
 
 
@@ -143,10 +211,9 @@ def render(d: dict) -> tuple[str, str, str]:
     when = f"{d['day'].day} {d['day']:%b %Y}"
     subject = f"{d['brand']}: {_headline(d)}, {when}"
     link = d.get("link") or f"{_cfg('SITE_URL', 'https://compass.codeonto.com').rstrip('/')}/#/reviews"  # their own tracked link when sending
-    text = [f"{d['brand']}: {when}", "", _headline(d)]
-    for title, rows in (("Fix this food (7 days)", d["dishes"]), ("Check these outlets (7 days)", d["outlets"])):
-        if rows:
-            text += ["", title] + [f"- {x['name']}: {x['count']}{', ' + x['problem'] if x['problem'] else ''}" for x in rows]
+    text = [f"{d['brand']}: {when}", "", d["headline"], _headline(d)]
+    if d["actions"]:
+        text += ["", "Needs action today"] + [f"{i}. {a['outlet']}: {a['title']} ({a['fact']})" for i, a in enumerate(d["actions"], 1)]
     text += ["", f"Open the report: {link}"]
     return subject, "\n".join(text), html_body(d, when, link)
 

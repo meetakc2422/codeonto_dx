@@ -1,45 +1,68 @@
-"""The daily email's body: the same three things as the page behind its button, built from tables and inline styles only (no
-images, SVG or CSS classes), so it shows in every mail app without anything to download or allow."""
+"""The daily email's body: the same action list as the page behind its button, built from tables and inline styles only (no
+images, SVG or CSS classes), so it shows in every mail app. The small charts are only on the page."""
 
 from html import escape as e
 
-NAVY, BLUE, GREEN, RED, GREY, CARD = "#0f1a36", "#2f7fd6", "#16a34a", "#dc2626", "#64748b", "#f5f7fb"
+INK, SOFT, RULE, PANEL = "#111827", "#6b7280", "#eceef2", "#f6f7f9"
+BAD, GOOD = "#d92d20", "#067647"
+SHADES = ("#f2f4f7", "#fecdca", "#f97066", "#b42318")
 TABLE = 'role="presentation" cellspacing="0" cellpadding="0" border="0"'
 
 
-def _number(value: int, label: str) -> str:
-    color, tint = (RED, "#fdeeee") if value else (GREEN, "#ecf8f0")
-    return (f'<td width="50%" align="center" style="padding:0 5px"><div style="background:{tint};border-radius:14px;padding:14px 4px">'
-            f'<div style="font-size:46px;line-height:52px;font-weight:800;color:{color}">{value}</div>'
-            f'<div style="font-size:13px;font-weight:700">{label}</div></div></td>')
+def _figures(d: dict) -> str:
+    cells = ""
+    for f in d["figures"]:
+        color = BAD if f["change"] > 0 else GOOD if f["change"] < 0 else SOFT
+        arrow = "▲ " if f["change"] > 0 else "▼ " if f["change"] < 0 else ""
+        note = f"{arrow}usual {f['usual']}" if f["usual"] is not None else "yesterday"
+        cells += (f'<td width="{round(100 / len(d["figures"]))}%" valign="top"><div style="font-size:12px;color:{SOFT}">{f["label"]}</div>'
+                  f'<div style="font-size:28px;font-weight:700">{f["value"]}</div><div style="font-size:12px;color:{color}">{note}</div></td>')
+    return f'<table {TABLE} width="100%" style="margin:18px 0"><tr>{cells}</tr></table>'
 
 
-def _list(title: str, rows: list) -> str:
-    if not rows:
+def _actions(d: dict) -> str:
+    if not d["actions"]:
         return ""
-    out = (f'<div style="font-size:17px;font-weight:800;margin:20px 0 8px">{title} '
-           f'<span style="font-size:11px;font-weight:400;color:{GREY}">last 7 days</span></div>')
-    for r in rows:
-        said = f'<div style="font-size:12px;color:{GREY}">{e(r["problem"])}</div>' if r["problem"] else ""
-        out += (f'<table {TABLE} width="100%" style="background:{CARD};border-left:4px solid {RED};border-radius:8px;margin:0 0 6px"><tr>'
-                f'<td style="padding:9px 12px;font-size:14px;font-weight:700">{e(r["name"])}{said}</td>'
-                f'<td align="right" style="padding:9px 12px;font-size:22px;font-weight:800;color:{RED}">{r["count"]}</td></tr></table>')
+    out = '<div style="font-size:15px;font-weight:700;margin:6px 0 8px">Needs action today</div>'
+    for i, a in enumerate(d["actions"], 1):
+        quote = f'<div style="font-size:13px;color:{SOFT};font-style:italic;margin:7px 0 0">“{e(a["quote"])}”</div>' if a["quote"] else ""
+        out += (f'<table {TABLE} width="100%" style="border-top:1px solid {RULE}"><tr><td width="32" valign="top" style="padding:14px 0">'
+                f'<div style="width:22px;height:22px;border-radius:11px;background:{INK};color:#ffffff;font-size:12px;font-weight:700;text-align:center;line-height:22px">{i}</div></td>'
+                f'<td style="padding:14px 0"><div style="font-size:11px;font-weight:700;letter-spacing:.8px;color:{SOFT}">{e(a["outlet"].upper())}</div>'
+                f'<div style="font-size:17px;font-weight:700;margin:2px 0 3px">{e(a["title"])}</div><div style="font-size:13px;color:{BAD};font-weight:700">{e(a["fact"])}</div>{quote}'
+                f'<div style="font-size:13px;background:{PANEL};border-radius:8px;padding:8px 11px;margin-top:8px"><b>Suggested:</b> {e(a["do"])}</div></td></tr></table>')
     return out
 
 
+def _outlets(d: dict) -> str:
+    if not d["outlets"]:
+        return ""
+    top = max(max(o["days"]) for o in d["outlets"]) or 1
+    rows = ""
+    for o in d["outlets"]:
+        squares = "".join(f'<span style="display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:2px;font-size:1px;'
+                          f'background:{SHADES[0 if not n else min(3, 1 + int(2.999 * (n - 1) / top))]}">&nbsp;</span>' for n in o["days"])
+        c = o["change"]
+        change = "" if not c else f"{'▲' if c > 0 else '▼'} {abs(c)}"
+        cell = f"padding:8px 0;border-top:1px solid {RULE}"
+        rows += (f'<tr><td style="{cell};font-size:13px;font-weight:700">{e(o["name"])}</td><td style="{cell};white-space:nowrap">{squares}</td>'
+                 f'<td align="right" style="{cell};font-size:14px;font-weight:700;padding-left:8px">{o["count"]}</td>'
+                 f'<td align="right" width="48" style="{cell};font-size:12px;color:{BAD if (c or 0) > 0 else GOOD}">{change}</td></tr>')
+    return (f'<div style="font-size:15px;font-weight:700;margin:20px 0 8px">Outlets <span style="font-size:12px;font-weight:400;color:{SOFT}">last 7 days, darker = more problems</span></div>'
+            f'<table {TABLE} width="100%">{rows}</table>')
+
+
 def html_body(d: dict, when: str, link: str) -> str:
-    numbers = _number(d["low"], "bad reviews") + (_number(d["complaints"], "complaints") if d["has_complaints"] else "")
-    money = (f'<div style="text-align:center;font-size:13px;color:{GREY};margin-top:8px">₹{d["refunds"]:,} refunded</div>'
-             if d["has_complaints"] and d["refunds"] else "")
     unsafe = ""
     if d["unsafe"]:
         times = "once" if d["unsafe"] == 1 else f"{d['unsafe']} times"
-        unsafe = (f'<div style="background:{RED};color:#ffffff;border-radius:8px;padding:10px 12px;margin-top:12px;font-size:14px;font-weight:700">'
-                  f'Unsafe food reported {times} in 7 days<div style="font-size:12px;font-weight:400">Latest: {e(d["unsafe_at"])}</div></div>')
-    return (f'<div style="font-family:Arial,Helvetica,sans-serif;background:#ffffff;color:{NAVY};max-width:420px;margin:0 auto;padding:8px">'
-            f'<div style="background:{NAVY};border-radius:14px;padding:14px 16px;margin:0 0 12px">'
-            f'<div style="font-size:21px;font-weight:800;color:#ffffff">{e(d["brand"])}</div><div style="font-size:13px;color:#c7d2e5">{when}</div></div>'
-            f'<table {TABLE} width="100%"><tr>{numbers}</tr></table>{money}{unsafe}'
-            f'{_list("Fix this food", d["dishes"])}{_list("Check these outlets", d["outlets"])}'
-            f'<div style="text-align:center;margin-top:18px"><a href="{e(link)}" style="display:inline-block;background:{BLUE};color:#ffffff;'
-            f'text-decoration:none;padding:13px 28px;border-radius:10px;font-size:15px;font-weight:700">Open the report →</a></div></div>')
+        unsafe = (f'<div style="background:#fdecec;color:{BAD};border-radius:8px;padding:10px 12px;margin-top:12px;font-size:13px">'
+                  f'<b>Unsafe food reported {times} in 7 days.</b> Latest: {e(d["unsafe_at"])}</div>')
+    better = (f'<div style="background:#ecfdf3;color:{GOOD};border-radius:8px;padding:10px 12px;font-size:13px"><b>Getting better:</b> {e(d["better"])}</div>'
+              if d["better"] else "")
+    return (f'<div style="font-family:Arial,Helvetica,sans-serif;background:#ffffff;color:{INK};max-width:520px;margin:0 auto;padding:16px">'
+            f'<div style="font-size:12px;color:{SOFT};border-bottom:1px solid {RULE};padding-bottom:10px"><b style="color:{INK}">SocialSpork</b> · {e(d["brand"])} · {when}</div>'
+            f'<div style="font-size:23px;line-height:29px;font-weight:700;margin:16px 0 5px">{e(d["headline"])}</div>'
+            f'<div style="font-size:14px;color:{SOFT}">{e(d["summary"])}</div>{unsafe}{_figures(d)}{_actions(d)}{better}{_outlets(d)}'
+            f'<div style="text-align:center;margin-top:22px"><a href="{e(link)}" style="display:inline-block;background:{INK};color:#ffffff;text-decoration:none;'
+            f'padding:13px 26px;border-radius:8px;font-size:14px;font-weight:700">Open the report</a></div></div>')
