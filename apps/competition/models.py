@@ -195,7 +195,7 @@ class PartnerOffer(models.Model):
     status = models.CharField(max_length=20, blank=True)
     start_date = models.DateField(null=True, blank=True)
     end_date = models.DateField(null=True, blank=True)
-    discount_pct = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    discount_pct = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True, help_text="As Swiggy sends it: a percentage, or (above 100) a flat amount in paise")
     discount_cap = models.IntegerField(null=True, blank=True)
     min_order = models.IntegerField(null=True, blank=True)
     slots = models.JSONField(default=list, blank=True, help_text="[{day, from, to}]: when it runs; empty means always")

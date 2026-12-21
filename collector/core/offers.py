@@ -236,8 +236,8 @@ def partner_missing(platform: str, target: dict, offers: list[dict], now: dateti
                        FROM partner_offers WHERE outlet_id = %s AND platform = %s AND is_active""", (target["outlet_id"], platform))
         for p in cur.fetchall():
             pct = float(p["discount_pct"]) if p["discount_pct"] is not None else None
-            live = (p["status"] or "ACTIVE").upper() == "ACTIVE" and (p["user_segment"] or "ALL").upper() in ("ALL", "ALL_USERS") \
-                and pct is not None and pct == int(pct) and not p["for_items"] \
+            live = (p["status"] or "ACTIVE").upper() == "ACTIVE" and (p["user_segment"] or "ALL").upper().replace("_", " ") in ("ALL", "ALL USERS") \
+                and pct is not None and 0 < pct <= 100 and pct == int(pct) and not p["for_items"] \
                 and not (p["start_date"] and local.date() < p["start_date"]) and not (p["end_date"] and local.date() > p["end_date"]) \
                 and _on_now(p["slots"] or [], local) is True
             if not live:

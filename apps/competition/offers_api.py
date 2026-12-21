@@ -75,7 +75,9 @@ def discounts(request):
         expected.setdefault((e.outlet_id, e.platform), []).append(e)
     partner: dict = {}
     for p in PartnerOffer.objects.filter(is_active=True):
-        label = f"{p.discount_pct.normalize():f}% OFF" + (f" up to ₹{p.discount_cap}" if p.discount_cap else "") + (f" above ₹{p.min_order}" if p.min_order else "") if p.discount_pct is not None else p.tag
+        pct = p.discount_pct
+        what = (f"{pct.normalize():f}% OFF" if pct <= 100 else f"Flat ₹{(pct / 100).normalize():f} off") if pct is not None else p.tag
+        label = what + (f" up to ₹{p.discount_cap}" if p.discount_cap else "") + (f" above ₹{p.min_order}" if p.min_order else "")
         partner.setdefault((p.outlet_id, p.platform), []).append({"text": label, "tag": p.tag, "start": p.start_date, "end": p.end_date,
                                                                   "for_items": p.for_items, "slots": p.slots, "read_at": p.seen_at})
     rows, missing_total = [], 0

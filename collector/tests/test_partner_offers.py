@@ -25,6 +25,14 @@ class Parse(unittest.TestCase):
         self.assertEqual(r["slots"], [{"day": "MONDAY", "from": 660, "to": 1380}])
         self.assertFalse(r["for_items"])
 
+    def test_the_segment_arrives_as_a_list_and_a_flat_amount_as_a_big_number(self):
+        real = {"data": {"ssdSubscriptionDetails": {"ssdSubscriptionDetails": [{
+            "startDate": "2026-12-07", "endDate": "2026-12-24", "tag": "XENOFUSIONQRT", "restaurantIds": [506322], "userSegment": ["All Users"],
+            "status": "ACTIVE", "itemGroupIds": [], "templateInfo": [], "timeSlots": [],
+            "ssdDiscountConfiguration": {"mov": 399, "discountCap": 0, "discountPercentage": 15000.0}}]}}}
+        (r,) = parse(real)
+        self.assertEqual((r["user_segment"], r["discount_pct"], r["slots"]), ("All Users", 15000.0, []))
+
     def test_an_empty_or_odd_answer_gives_nothing(self):
         self.assertEqual(parse({}), [])
         self.assertEqual(parse({"data": {"ssdSubscriptionDetails": None}}), [])

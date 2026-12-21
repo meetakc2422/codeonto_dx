@@ -55,6 +55,11 @@ def _num(v):
         return None
 
 
+def _segment(v) -> str:
+    """Swiggy sends who it is for as a list, e.g. ['All Users']."""
+    return (", ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else str(v or ""))[:40]
+
+
 def _clock(t) -> int | None:
     """{hours, minutes} -> minutes since midnight."""
     try:
@@ -75,7 +80,7 @@ def parse(payload: dict) -> list[dict]:
             sub = ids.get(str(rid)) or ids.get(None)
             out.append({
                 "rid": str(rid), "subscription_id": str(sub or f"{s.get('tag')}:{s.get('startDate')}:{cfg_.get('discountPercentage')}:{cfg_.get('mov')}")[:80],
-                "tag": (s.get("tag") or "")[:80], "user_segment": str(s.get("userSegment") or "")[:40], "status": str(s.get("status") or "")[:20],
+                "tag": (s.get("tag") or "")[:80], "user_segment": _segment(s.get("userSegment")), "status": str(s.get("status") or "")[:20],
                 "start_date": _date(s.get("startDate")), "end_date": _date(s.get("endDate")),
                 "discount_pct": _num(cfg_.get("discountPercentage")), "discount_cap": _num(cfg_.get("discountCap")), "min_order": _num(cfg_.get("mov")),
                 "slots": slots, "for_items": bool(s.get("itemGroupIds"))})

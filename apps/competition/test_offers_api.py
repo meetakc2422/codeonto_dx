@@ -67,8 +67,9 @@ class DiscountsApi(TestCase):
     def test_discounts_set_on_the_partner_dashboard_are_listed_with_the_outlet(self):
         PartnerOffer.objects.create(outlet=self.outlet, platform="zomato", subscription_id="s1", tag="FEAST", discount_pct=70, discount_cap=130, min_order=179)
         PartnerOffer.objects.create(outlet=self.outlet, platform="zomato", subscription_id="s2", discount_pct=10, is_active=False)  # ended: not shown
+        PartnerOffer.objects.create(outlet=self.outlet, platform="zomato", subscription_id="s3", discount_pct=15000, discount_cap=0, min_order=399)
         row = next(r for r in self.api(self.staff).get("/api/staff/discounts").json()["rows"] if r["platform"] == "zomato")
-        self.assertEqual([p["text"] for p in row["partner"]], ["70% OFF up to ₹130 above ₹179"])
+        self.assertEqual([p["text"] for p in row["partner"]], ["70% OFF up to ₹130 above ₹179", "Flat ₹150 off above ₹399"])
 
     def test_switching_off_stops_it_counting_as_missing(self):
         e = ExpectedOffer.objects.create(outlet=self.outlet, platform="zomato", key="WELCOME50", code="WELCOME50")
