@@ -6370,7 +6370,7 @@ async function renderClient(page, clientId) {
         <label style="flex:1 1 320px">Report emails<input name="report_emails" value="${esc(c.report_emails)}" placeholder="${esc(c.contact_email || "owner@…, manager@…")}" title="Who gets the daily review email, separated by commas. Leave empty to use the email above."></label>
         <label class="check"><input type="checkbox" name="is_active" ${c.is_active ? "checked" : ""}> Active</label>
         <label class="check" title="Yesterday's sales report to the phone above, each morning once Zomato and Swiggy figures are in"><input type="checkbox" name="daily_report" ${c.daily_report ? "checked" : ""}> Daily sales report on WhatsApp</label>
-        <label class="check" title="Yesterday's reviews (ratings, what customers talked about, 1–2★ reviews) to the email above, each day at 10:00"><input type="checkbox" name="review_report" ${c.review_report ? "checked" : ""}> Daily review report by email</label>
+        <label class="check" title="Yesterday's 1–2★ reviews and complaints, and the dishes they name, to the email above, each day at 10:00"><input type="checkbox" name="review_report" ${c.review_report ? "checked" : ""}> Daily review report by email</label>
         <button class="btn blue" type="submit">Save</button>
         <button class="btn light" type="button" id="reportTest">Send test report</button>
       </form>
