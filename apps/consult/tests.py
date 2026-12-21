@@ -639,6 +639,11 @@ class FunnelTests(Base):
         self.assertLess(c.email_text.index("WHERE CUSTOMERS ARE LOST"), c.email_text.index("SUGGESTED PLAN"))
         self.assertIn("   - Offline at lunch or dinner on 3 of the last 14 days.", c.email_text)
 
+    def test_missing_photos_are_a_possible_reason_at_both_steps(self):
+        self.flow(self.weak, orders=1)
+        self.put(self.weak, "menu_images_pct", DAY, 60)
+        self.assertEqual(self.compute()["leaks"][0]["evidence"], ["Only 60 of every 100 menu items have a photo."])
+
     def test_ads_that_earn_little_are_shown_as_a_possible_reason(self):
         self.flow(self.weak, orders=1, ad_spend=200, ad_sales=300)
         leak = self.compute()["leaks"][0]

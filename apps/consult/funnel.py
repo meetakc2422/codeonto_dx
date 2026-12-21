@@ -63,7 +63,7 @@ def _evidence(data, o, p, stage, day, ratings) -> list[str]:
         for (oid, item), days in sorted(plans._out_days([o.id], p, start, day).items(), key=lambda x: -len(x[1])):
             if item in top and len(days) >= 3 and len(out) < 3:
                 out.append(f"{names.get(item, item)} was out of stock for an hour or more on {len(days)} of the last {EVIDENCE_DAYS} days.")
-    if stage == "open":
+    if stage in ("open", "order"):
         v = rules.latest_photos([o.id], p, day).get(o.id)
         if v is not None and v < rules.PHOTOS_DONE:
             out.append(f"Only {v:.0f} of every 100 menu items have a photo.")

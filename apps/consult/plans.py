@@ -219,9 +219,9 @@ class Photos(Kind):
         return f"add the missing menu photos ({app})"
 
     def proposed(self, plan):
-        have = ", ".join(x["name"] for x in plan.compare)
+        have = "; ".join(x["name"] for x in plan.compare)
         lines = [f"{x['name']}: only {x['photos']} of every 100 menu items have a photo." for x in plan.outlets]
-        lines.append(f"Change, within 2 weeks: add the missing photos. {have} already have nearly all, so copy theirs across.")
+        lines.append(f"Change, within 2 weeks: add the missing photos. {have} already have nearly all: copy their photos across.")
         lines.append(f"Done when each has photos on at least {rules.PHOTOS_DONE} of every 100 items.")
         return lines
 
