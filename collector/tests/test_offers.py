@@ -1,6 +1,7 @@
 """Live offers: telling one offer from another, and what counts as added or removed."""
 
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -67,6 +68,28 @@ class Alert(unittest.TestCase):
         self.assertEqual(body.count("SAVE100"), 1)
         self.assertIn("Not running", body)
         self.assertIn("1 missing or removed", body)
+
+
+class Pacing(unittest.TestCase):
+    def test_every_call_waits_at_least_the_pause_after_the_previous_one_even_when_seeding(self):
+        import os
+        from unittest import mock
+
+        from core import offers
+
+        stamps = []
+        targets = [{"outlet_id": i, "name": f"o{i}", "res_id": str(i)} for i in range(3)]
+
+        def read(t):
+            stamps.append(time.monotonic())
+            return [o("A", "X1")]
+
+        with mock.patch.dict(os.environ, {"OFFERS_SEED": "1"}), mock.patch.object(offers, "PAUSE_SEC", 0.2), \
+                mock.patch.object(offers, "targets", return_value=targets), mock.patch.object(offers, "save", return_value=([], [], True)), \
+                mock.patch.object(offers, "seed", return_value=0):
+            offers.run("zomato", read)
+        self.assertEqual(len(stamps), 3)
+        self.assertTrue(all(b - a >= 0.19 for a, b in zip(stamps, stamps[1:])), stamps)
 
 
 @unittest.skipIf(zomato_parse is None, "collector venv not active")

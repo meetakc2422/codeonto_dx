@@ -21,7 +21,7 @@ from .common import log
 
 RECHECK_WAIT_SEC = cfg.integer("OFFERS_RECHECK_WAIT_SEC", 20)
 REMIND_HOURS = cfg.integer("OFFERS_REMIND_HOURS", 6)  # a missing coupon is mailed again this often until it is back
-PAUSE_SEC = cfg.integer("OFFERS_PAUSE_SEC", 2)  # between two outlets, so the app is never hit in a burst
+PAUSE_SEC = cfg.integer("OFFERS_PAUSE_SEC", 1)  # at least this long between any two calls to the app, so it is never hit in a burst
 
 
 def key(offer: dict) -> str:
@@ -60,6 +60,9 @@ def targets(platform: str) -> list[dict]:
         rows = cur.fetchall()
     out = []
     for r in rows:
+        if not str(r["res_id"]).isdigit():  # demo or still-being-set-up ids are not real listings
+            log.info("%s offers: %s %s has no numeric listing id (%s); skipped", platform, r["brand"], r["outlet_name"], r["res_id"])
+            continue
         if r["lat"] is None:
             log.warning("%s offers: %s %s has no spot yet (open its Competition page once); skipped", platform, r["brand"], r["outlet_name"])
             continue
@@ -165,13 +168,25 @@ def run(platform: str, read) -> bool:
         log.info("%s offers: no outlets with a listing and a spot", platform)
         return True
     ok, changes, read_count = True, [], 0
+    last_call = [0.0]
+
+    def paced(t: dict) -> list[dict]:
+        """read(t), but never sooner than PAUSE_SEC after the previous call: every call goes through here, seeding and re-reads included."""
+        wait = last_call[0] + PAUSE_SEC - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            return read(t)
+        finally:
+            last_call[0] = time.monotonic()
+
     for t in todo:
         try:
-            offers = clean(read(t))
+            offers = clean(paced(t))
             was = previous(platform, t["outlet_id"])
             if was and diff(was, offers)[1]:  # something looks gone: read again, and call it gone only if both reads lack it
                 time.sleep(RECHECK_WAIT_SEC)
-                offers = clean(offers + clean(read(t)))
+                offers = clean(offers + clean(paced(t)))
             now = datetime.now(timezone.utc)
             added, removed, _ = save(platform, t, offers, now)
             read_count += 1
@@ -187,7 +202,6 @@ def run(platform: str, read) -> bool:
         except Exception as e:  # one outlet failing must not stop the rest
             log.error("%s offers %s (%s): %s", platform, t["name"], t["res_id"], e)
             ok = False
-        time.sleep(PAUSE_SEC)
     if not os.getenv("OFFERS_SEED"):
         alert(platform, changes)
     log.info("%s offers: %s of %s outlets read, %s changed", platform, read_count, len(todo), len(changes))
