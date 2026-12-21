@@ -3975,7 +3975,7 @@ async function renderDiscounts(page) {
 }
 
 // ---------- staff: menu damage found by the collector ----------
-const menuPage = { all: true, brand: 0, outlet: 0 };  // brand, outlet: what has been opened
+const menuPage = { all: true, brand: 0, outlet: 0, choosing: false };  // brand, outlet: what has been opened
 const LOST = { photo: "Photo removed", desc: "Description removed", addon: "Add-ons removed", gone: "Dish not showing", price: "Price changed" };
 
 // red: something is missing or changed. green: all good. grey: no menu of it has been read yet
@@ -3991,6 +3991,7 @@ function menuCard(attr, title, rows, sub) {
 async function renderMenuPage(page) {
   page.innerHTML = `<div class="page-head"><h2>Menu</h2><p class="muted">Our outlets' menus on Zomato and Swiggy, checked every 2 hours. Red needs a look, green is fine. For the SocialSpork team only.</p></div>
     <div class="card"><div class="act-pick act-bar"><span id="menuPick"></span></div><div id="menuBody"><p class="muted">Loading…</p></div></div>`;
+  if (menuPage.choosing) return menuChoose();
   const d = await api("/staff/menu-changes");
   if (!$("#menuBody")) return;
   const picked = state.brands.find((x) => x.id === state.brandId);
@@ -3999,10 +4000,11 @@ async function renderMenuPage(page) {
   const outlet = outlets.find((o) => o.id === menuPage.outlet);
   const red = (r) => r.no_photo || r.no_desc || r.changes;
   const back = outlet ? `<button class="btn light" id="menuBack">← ${esc(outlet.brand)} outlets</button>` : menuPage.all && brandId ? '<button class="btn light" id="menuBack">← All brands</button>' : "";
-  $("#menuPick").innerHTML = (picked ? `<select id="menuWho"><option value="all" ${menuPage.all ? "selected" : ""}>All brands</option><option value="one" ${menuPage.all ? "" : "selected"}>${esc(state.config?.brand?.name || "This brand")}</option></select>` : "") + back;
+  $("#menuPick").innerHTML = (picked ? `<select id="menuWho"><option value="all" ${menuPage.all ? "selected" : ""}>All brands</option><option value="one" ${menuPage.all ? "" : "selected"}>${esc(state.config?.brand?.name || "This brand")}</option></select>` : "") + back + '<button class="btn light" id="menuChoose">Choose restaurants</button>';
+  $("#menuChoose").onclick = () => { menuPage.choosing = true; render(); };
   if ($("#menuWho")) $("#menuWho").onchange = (e) => { Object.assign(menuPage, { all: e.target.value === "all", brand: 0, outlet: 0 }); render(); };
   if ($("#menuBack")) $("#menuBack").onclick = () => { if (outlet) menuPage.outlet = 0; else menuPage.brand = 0; render(); };
-  const checked = d.last_check ? `Last checked ${timeAgo(d.last_check)}.` : "No menu has been read yet. They turn red or green once the Windows collector has checked them.";
+  const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? `Last checked ${timeAgo(d.last_check)}.` : "No menu has been read yet. They turn red or green once the Windows collector has checked them.";
   if (outlet) return menuOutlet(outlet);
   let cards;
   if (!brandId) {
@@ -4012,12 +4014,43 @@ async function renderMenuPage(page) {
   } else {
     cards = [...outlets].sort((a, b) => !!red(b) - !!red(a) || a.name.localeCompare(b.name)).map((o) => menuCard(`data-outlet="${o.id}"`, o.name, [o]));
   }
-  $("#menuBody").innerHTML = `<p class="muted">${checked}</p>${cards.length ? `<div class="mn-grid">${cards.join("")}</div>` : '<p class="muted">No outlet of this brand is listed on Zomato or Swiggy.</p>'}`;
+  $("#menuBody").innerHTML = `<p class="muted">${checked}</p>${cards.length ? `<div class="mn-grid">${cards.join("")}</div>` : d.outlets.length ? '<p class="muted">No outlet of this brand is being watched.</p>' : ""}`;
   $("#menuBody").onclick = (e) => {
     const b = e.target.closest("[data-brand], [data-outlet]");
     if (!b) return;
     if (b.dataset.brand) menuPage.brand = Number(b.dataset.brand); else menuPage.outlet = Number(b.dataset.outlet);
     render();
+  };
+}
+
+// which restaurants the collector watches: tick a brand for all its outlets, or outlets one by one
+async function menuChoose() {
+  const d = await api("/staff/menu-watch");
+  if (!$("#menuBody")) return;
+  const brands = [...new Set(d.outlets.map((o) => o.brand_id))].map((id) => d.outlets.filter((o) => o.brand_id === id));
+  $("#menuPick").innerHTML = '<button class="btn blue" id="menuSave">Save</button><button class="btn light" id="menuCancel">Cancel</button><input type="search" id="menuFind" placeholder="Find a restaurant">';
+  $("#menuBody").onclick = null;
+  $("#menuBody").innerHTML = `<p class="muted">Only the ticked restaurants are watched for menu changes.</p>${brands.map((rows) => `<details class="mn-pick" data-name="${esc(rows.map((o) => `${o.brand} ${o.name}`).join(" ").toLowerCase())}">
+    <summary><input type="checkbox" data-all> <b>${esc(rows[0].brand)}</b> <span class="muted"></span></summary>
+    <div class="mn-outs">${rows.map((o) => `<label><input type="checkbox" value="${o.id}" ${o.watched ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div></details>`).join("")}`;
+  const sync = (box) => {
+    const each = [...box.querySelectorAll("input[value]")], on = each.filter((i) => i.checked).length, all = box.querySelector("[data-all]");
+    all.checked = on === each.length;
+    all.indeterminate = on > 0 && on < each.length;
+    box.querySelector("summary .muted").textContent = `${on} of ${each.length} outlets`;
+  };
+  $("#menuBody").querySelectorAll(".mn-pick").forEach((box) => {
+    sync(box);
+    box.addEventListener("change", (e) => {
+      if (e.target.matches("[data-all]")) box.querySelectorAll("input[value]").forEach((i) => { i.checked = e.target.checked; });
+      sync(box);
+    });
+  });
+  $("#menuFind").oninput = (e) => $("#menuBody").querySelectorAll(".mn-pick").forEach((box) => { box.hidden = !box.dataset.name.includes(e.target.value.trim().toLowerCase()); });
+  $("#menuCancel").onclick = () => { menuPage.choosing = false; render(); };
+  $("#menuSave").onclick = async () => {
+    const ids = [...$("#menuBody").querySelectorAll("input[value]:checked")].map((i) => Number(i.value));
+    try { await apiJSON("/staff/menu-watch", "POST", { outlet_ids: ids }); menuPage.choosing = false; render(); } catch (err) { toast(userMessage(err)); }
   };
 }
 

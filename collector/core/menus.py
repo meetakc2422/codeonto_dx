@@ -1,4 +1,4 @@
-"""Menu damage on our own outlets: a dish that loses its photo, description or add-ons, stops showing, or changes price.
+"""Menu damage on the outlets picked on the site's Menu page: a dish that loses its photo, description or add-ons, stops showing, or changes price.
 
 The offers pass (core/offers.py) already loads each outlet's menu on Zomato and Swiggy every 2 hours, so this makes no extra call
 to the apps: it compares that menu with the last one seen and emails ops what was lost. Who made a change (the app, or the owner)
@@ -199,11 +199,25 @@ def alert(platform: str, found: list[tuple[str, dict]]) -> None:
     alerts.send_email(to, f"[SocialSpork] {platform.title()} menus: {len(found)} thing(s) lost", page)
 
 
+def _watched() -> set[int]:
+    """The outlets picked on the site's Menu page."""
+    with db.transaction() as cur:
+        cur.execute("SELECT outlet_id FROM menu_watches")
+        return {r["outlet_id"] for r in cur.fetchall()}
+
+
 def finish(platform: str) -> None:
     """After a pass: compare every menu read in it. A failure here is logged and never stops the offers check."""
     found = []
+    try:
+        watched = _watched()
+    except Exception as e:  # noqa: BLE001
+        log.warning("%s menus: the list of watched outlets can't be read: %s", platform, e)
+        watched = set()
     for key in [k for k in _read if k[0] == platform]:
         target, items = _read.pop(key)
+        if target["outlet_id"] not in watched:
+            continue
         try:
             found += [(target["name"], c) for c in save(platform, target["outlet_id"], items, datetime.now(timezone.utc))]
         except Exception as e:  # noqa: BLE001

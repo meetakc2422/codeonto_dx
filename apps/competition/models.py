@@ -215,3 +215,12 @@ class MenuChange(models.Model):
         db_table = "menu_changes"
         ordering = ["-seen_at"]
         indexes = [models.Index(fields=["fixed_at", "outlet"])]
+
+
+class MenuWatch(models.Model):
+    """An outlet staff picked on the Menu page. The collector keeps and compares the menus of these only."""
+
+    outlet = models.OneToOneField("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        db_table = "menu_watches"

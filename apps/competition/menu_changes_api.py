@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from django.db import transaction
 from django.db.models import Count
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
@@ -12,7 +13,7 @@ from rest_framework.response import Response
 from apps.outlets.models import BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
-from .models import MenuChange, OutletMenu
+from .models import MenuChange, MenuWatch, OutletMenu
 
 SHOWN = 500
 RECENT = timedelta(days=7)  # closed changes still listed this long
@@ -38,16 +39,15 @@ def _row(c: MenuChange) -> dict:
 
 
 def _overview() -> dict:
-    """Every outlet listed on an app, with what is wrong on it: the page colours brands and outlets from this."""
+    """Every watched outlet with what is wrong on it: the page colours brands and outlets from this."""
     out = {}
-    for o in BrandOutlet.objects.filter(is_active=True).select_related("brand").order_by("brand__name", "outlet_name"):
-        if o.zomato_id or o.swiggy_id:
-            out[o.id] = {"id": o.id, "brand_id": o.brand_id, "brand": o.brand.name, "name": o.display_name,
-                         "checked_at": None, "no_photo": 0, "no_desc": 0, "changes": 0}
-    menus = list(OutletMenu.objects.filter(outlet__is_active=True).select_related("outlet__brand"))
-    for m in menus:  # a menu read for an outlet without a saved listing id still counts
-        row = out.setdefault(m.outlet_id, {"id": m.outlet_id, "brand_id": m.outlet.brand_id, "brand": m.outlet.brand.name,
-                                           "name": m.outlet.display_name, "checked_at": None, "no_photo": 0, "no_desc": 0, "changes": 0})
+    watched = MenuWatch.objects.values("outlet_id")
+    for o in BrandOutlet.objects.filter(is_active=True, id__in=watched).select_related("brand").order_by("brand__name", "outlet_name"):
+        out[o.id] = {"id": o.id, "brand_id": o.brand_id, "brand": o.brand.name, "name": o.display_name,
+                     "checked_at": None, "no_photo": 0, "no_desc": 0, "changes": 0}
+    menus = list(OutletMenu.objects.filter(outlet_id__in=out))
+    for m in menus:
+        row = out[m.outlet_id]
         missing = gaps(m.items)
         row["no_photo"] += sum(d["photo"] for d in missing)
         row["no_desc"] += sum(d["desc"] for d in missing)
@@ -92,3 +92,24 @@ def menu_change_photo(request, change_id):
     name = "".join(ch if ch.isalnum() else "-" for ch in c.dish)[:60].strip("-") or "photo"
     res["Content-Disposition"] = f'attachment; filename="{name}.{c.photo_type.split("/")[1]}"'
     return res
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsStaff])
+def menu_watch(request):
+    """GET: every active outlet and whether it is watched. POST {outlet_ids}: watch exactly these."""
+    outlets = BrandOutlet.objects.filter(is_active=True).select_related("brand").order_by("brand__name", "outlet_name")
+    if request.method == "POST":
+        ids = request.data.get("outlet_ids")
+        if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+            return Response({"detail": "outlet_ids must be a list of outlet numbers"}, status=400)
+        keep = set(outlets.filter(id__in=ids).values_list("id", flat=True))
+        with transaction.atomic():
+            dropped = MenuWatch.objects.exclude(outlet_id__in=keep)
+            # the remembered menu goes too: watched again later, it starts from that day's menu, not an old one
+            OutletMenu.objects.filter(outlet_id__in=list(dropped.values_list("outlet_id", flat=True))).delete()
+            dropped.delete()
+            MenuWatch.objects.bulk_create([MenuWatch(outlet_id=i) for i in keep], ignore_conflicts=True)
+    watched = set(MenuWatch.objects.values_list("outlet_id", flat=True))
+    return Response({"outlets": [{"id": o.id, "brand_id": o.brand_id, "brand": o.brand.name, "name": o.display_name,
+                                  "watched": o.id in watched} for o in outlets]})

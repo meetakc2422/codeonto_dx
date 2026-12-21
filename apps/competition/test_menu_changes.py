@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 from apps.masters.models import Industry
 from apps.outlets.models import Brand, BrandOutlet, Client
 
-from .models import MenuChange, OutletMenu
+from .models import MenuChange, MenuWatch, OutletMenu
 
 URL = "/api/staff/menu-changes"
 
@@ -17,6 +17,7 @@ class MenuChangesApi(TestCase):
         self.outlet = BrandOutlet.objects.create(brand=Brand.objects.create(client=client, name="Kendo", industry=Industry.objects.first()), outlet_name="Sector 29")
         self.change = MenuChange.objects.create(outlet=self.outlet, platform="zomato", item_id="1", dish="Dal Makhani", kind="photo",
                                                 old="https://x/a.jpg", photo=b"jpegbytes", photo_type="image/jpeg", seen_at=timezone.now())
+        MenuWatch.objects.create(outlet=self.outlet)
         self.api = APIClient()
         self.api.force_authenticate(get_user_model().objects.create_user("s", password="x", is_staff=True))
 
@@ -37,6 +38,14 @@ class MenuChangesApi(TestCase):
         self.assertEqual((row["id"], row["no_photo"], row["no_desc"], row["changes"]), (self.outlet.id, 1, 2, 1))
         app = self.api.get(URL, {"outlet": self.outlet.id}).data["apps"][0]
         self.assertEqual([d["name"] for d in app["dishes"]], ["Bare", "Just lost"])
+
+    def test_only_picked_outlets_are_watched(self):
+        watch = "/api/staff/menu-watch"
+        OutletMenu.objects.create(outlet=self.outlet, platform="zomato", checked_at=timezone.now(), items={})
+        self.assertEqual(self.api.post(watch, {"outlet_ids": []}, format="json").data["outlets"][0]["watched"], False)
+        self.assertEqual((self.api.get(URL).data["outlets"], OutletMenu.objects.count()), ([], 0))
+        self.assertTrue(self.api.post(watch, {"outlet_ids": [self.outlet.id]}, format="json").data["outlets"][0]["watched"])
+        self.assertEqual(len(self.api.get(URL).data["outlets"]), 1)
 
     def test_only_staff_see_anything(self):
         self.api.force_authenticate(get_user_model().objects.create_user("o", password="x"))
