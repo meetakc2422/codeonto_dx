@@ -76,6 +76,8 @@ class Day:
     orders: float
     spend: float
     discount: float = 0.0     # share of order value given away, 0 to 1
+    lag: float = 0.0          # spend the day before (the lag check only)
+    lead: float = 0.0         # spend the day after
 
 
 @dataclass
@@ -230,8 +232,8 @@ def _prep(series: dict, last=None) -> list[Series]:
     return out
 
 
-def _cols(d: Day, s: Series, first: date, date_fe: bool, ndates: int) -> list[float]:
-    row = [s.g(d.spend), d.discount]
+def _cols(d: Day, s: Series, first: date, date_fe: bool, ndates: int, lags: bool = False) -> list[float]:
+    row = [s.g(d.spend)] + ([s.g(d.lag), s.g(d.lead)] if lags else []) + [d.discount]
     if date_fe:
         k = (d.day - first).days
         row += [1.0 if k == j else 0.0 for j in range(1, ndates)]
@@ -240,14 +242,14 @@ def _cols(d: Day, s: Series, first: date, date_fe: bool, ndates: int) -> list[fl
     return row
 
 
-def _panel(series: list[Series], date_fe: bool):
+def _panel(series: list[Series], date_fe: bool, lags: bool = False):
     """Outlet fixed effects by demeaning within each outlet-app; orders as a share of the outlet's own average, so a big and a small
     outlet count the same. Standard errors are clustered by outlet-app. Returns (beta, cluster se, rows, means) or None."""
     first = min(d.day for s in series for d in s.days)
     ndates = (max(d.day for s in series for d in s.days) - first).days + 1
     x, y, cl, means = [], [], [], []
     for ci, s in enumerate(series):
-        rows = [_cols(d, s, first, date_fe, ndates) for d in s.days]
+        rows = [_cols(d, s, first, date_fe, ndates, lags) for d in s.days]
         ys = [d.orders / s.ybar for d in s.days]
         mx = [statistics.fmean(r[j] for r in rows) for j in range(len(rows[0]))]
         my = statistics.fmean(ys)
@@ -297,6 +299,7 @@ class Pooled:
     n_series: int = 0
     n_rows: int = 0
     backtest: dict | None = None
+    lag_check: dict | None = None
 
     def gain(self, s: Series, extra: float, z: float = 0.0) -> float:
         """Share of the outlet's orders gained by spending `extra` more a day than its average."""
@@ -327,7 +330,43 @@ def fit_pooled(series: dict, backtest: bool = True) -> Pooled:
         p.verdict = "no clear effect: the change in orders could be chance"
     if backtest:
         p.backtest = _pooled_backtest(series)
+    p.lag_check = lag_check(series)
     return p
+
+
+def _neighbours(series: dict) -> dict:
+    """Each day with the spend of the day before and the day after; days without both neighbours are dropped."""
+    out = {}
+    for key, days in series.items():
+        by = {d.day: d for d in days}
+        rows = [Day(d.day, d.orders, d.spend, d.discount, by[d.day - timedelta(days=1)].spend, by[d.day + timedelta(days=1)].spend)
+                for d in days if d.day - timedelta(days=1) in by and d.day + timedelta(days=1) in by]
+        if rows:
+            out[key] = rows
+    return out
+
+
+def lag_check(series: dict) -> dict | None:
+    """Does yesterday's spend explain today's orders, and does tomorrow's? Tomorrow's cannot cause today's orders. If it explains them as
+    well as yesterday's does, the link between spend and orders is not ads working: spend and demand are moving together."""
+    ser = _prep(_neighbours(series))
+    if len(ser) < POOL_MIN_SERIES:
+        return None
+    fitted = _panel(ser, date_fe=True, lags=True)
+    if fitted is None:
+        return None
+    b, se = fitted[0], fitted[1]
+    t = [b[i] / se[i] if se[i] else 0.0 for i in range(3)]
+    same, lag, lead = t
+    if lead >= T_NEEDED:
+        verdict = "mechanical: tomorrow's spend explains today's orders too, so spend and orders move together and the same-day link is not ads working"
+    elif lag >= T_NEEDED:
+        verdict = "a delayed effect is plausible: yesterday's spend explains today's orders and tomorrow's does not"
+    elif same >= T_NEEDED:
+        verdict = "only same-day spend lines up with orders, which points to spend following orders; not evidence that ads work"
+    else:
+        verdict = "no clear link at any timing"
+    return {"series": len(ser), "same": b[0], "same_t": same, "lag": b[1], "lag_t": lag, "lead": b[2], "lead_t": lead, "verdict": verdict}
 
 
 def _pooled_backtest(series: dict) -> dict | None:

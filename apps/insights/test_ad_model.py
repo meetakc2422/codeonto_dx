@@ -134,6 +134,44 @@ class PooledTests(SimpleTestCase):
         self.assertEqual(ad_model.fit_pooled(data).n_series, 20)
 
 
+def panel_timing(kind, n_series=30, n_days=60, seed=4):
+    """kind 'demand': one demand level that drifts day to day drives both orders and spend (spend follows orders).
+    kind 'delay': spend is random and only yesterday's spend lifts orders."""
+    rnd = random.Random(seed)
+    out = {}
+    for i in range(n_series):
+        size, m = rnd.uniform(20, 80), 400.0
+        level, spend_prev, days = 0.0, 0.0, []
+        for k in range(n_days):
+            level = 0.7 * level + rnd.gauss(0, 0.1)
+            if kind == "demand":
+                spend = max(0.0, 400 * (1 + 4 * level) + rnd.uniform(-60, 60))
+                orders = size * (1 + level + rnd.gauss(0, 0.04))
+            else:
+                spend = rnd.choice([0, 200, 400, 600, 800]) + rnd.uniform(-40, 40)
+                orders = size * (1 + 0.2 * math.log1p(spend_prev / m) + rnd.gauss(0, 0.04))
+            days.append(Day(START + timedelta(days=k), orders, spend, 0.1))
+            spend_prev = spend
+        out[("o", i)] = days
+    return out
+
+
+class TimingTests(SimpleTestCase):
+    def test_spend_that_follows_demand_is_called_mechanical(self):
+        lc = ad_model.lag_check(panel_timing("demand"))
+        self.assertGreater(lc["lead_t"], 2)
+        self.assertTrue(lc["verdict"].startswith("mechanical"))
+
+    def test_a_real_delayed_effect_is_found_and_tomorrow_does_not_explain_it(self):
+        lc = ad_model.lag_check(panel_timing("delay"))
+        self.assertGreater(lc["lag_t"], 4)
+        self.assertLess(abs(lc["lead_t"]), 2)
+        self.assertTrue(lc["verdict"].startswith("a delayed effect"))
+
+    def test_it_is_part_of_the_pooled_fit(self):
+        self.assertIsNotNone(ad_model.fit_pooled(panel_timing("delay")).lag_check)
+
+
 class CommandTests(TestCase):
     def test_runs_end_to_end_on_a_client_and_changes_nothing(self):
         from apps.masters.models import Industry, Kpi

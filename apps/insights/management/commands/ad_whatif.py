@@ -84,4 +84,8 @@ class Command(BaseCommand):
             w(f"  Backtest on the last {bt['days']} days ({bt['series']} outlet-apps): predicted {bt['predicted']:.0f} orders, actual {bt['actual']:.0f} ({bt['total_error']:+.1%}).")
             w(f"    typical miss per outlet-day: model {m['model']:.2f} orders, same without spend {m['no_spend']:.2f}, plain average {m['naive']:.2f}")
             w(f"    spend {'adds' if bt['spend_helps'] else 'does not add'} predictive power (it {'cuts' if bt['spend_gain'] >= 0 else 'raises'} the typical miss by {abs(bt['spend_gain']):.1%}); model {'beats' if bt['beats_naive'] else 'does not beat'} the plain average")
+        lc = p.lag_check
+        if lc:
+            w(f"  Timing check ({lc['series']} outlet-apps): effect on today's orders of spend today t = {lc['same_t']:.1f}, spend yesterday t = {lc['lag_t']:.1f}, spend tomorrow t = {lc['lead_t']:.1f}")
+            w(f"    {lc['verdict']}")
         w("  Short history: the answer firms up as days accumulate. Treat it as a hypothesis for a live test.")
