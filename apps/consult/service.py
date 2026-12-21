@@ -181,7 +181,7 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
     for f in found:
         d = _as_dict(f, data, _is_repeat(f, told, day))
         everything.append(d)
-        if f.rule in OWNER_RULES and not d["repeat"]:
+        if f.rule in OWNER_RULES and not d["repeat"] and (f.rule not in ("O1", "O7") or f.facts.get("meal_minutes", 0) >= rules.O1_MIN_MINUTES):
             owner.append((f, d))
     # worst first within a kind: longest offline, fewest photos
     owner.sort(key=lambda x: (OWNER_RULES[x[0].rule], -x[0].facts.get("minutes", 0), x[0].facts.get("photos", 0)))

@@ -193,6 +193,30 @@ class BuildTests(Base):
         c = service.build(self.client_row, DAY)
         self.assertTrue(c.whatsapp_params[1].endswith("and 1 more outlet"), c.whatsapp_params[1])
 
+    def test_overnight_outage_is_kept_for_staff_not_told_to_the_owner(self):
+        self.steady(self.o1)
+        self.today(self.o1)
+        self.outage(self.o1, hour=23, minutes=330)  # 11 pm to 4:30 am: closed for dinner by then
+        c = service.build(self.client_row, DAY)
+        self.assertEqual([f["rule"] for f in c.findings if f["rule"] == "O1"], ["O1"])
+        self.assertEqual(c.whatsapp_params, [c.header])
+        self.outage(self.o2, hour=11, minutes=120)  # 11 am to 1 pm: an hour of it is lunch
+        self.steady(self.o2)
+        self.today(self.o2)
+        self.assertEqual(len(service.build(self.client_row, DAY).whatsapp_params), 2)
+
+    def test_a_dish_out_all_day_says_restock(self):
+        self.steady(self.o1)
+        self.today(self.o1)
+        for i in range(1, 8):
+            ItemSalesDaily.objects.create(outlet=self.o1, platform_id="zomato", item_name="Paneer Roll", day=DAY - timedelta(days=i), quantity=5)
+        at = datetime(2026, 11, 16, 6, 0, tzinfo=IST)
+        StockOut.objects.create(outlet=self.o1, platform_id="zomato", item_name="Paneer Roll", is_active=False, log_date=DAY, first_detected_at=at,
+                                last_detected_at=at, restored_at=at + timedelta(hours=14), downtime_minutes=840, mealtime="Breakfast")
+        f = [x for x in rules.findings([self.o1], DAY)[0] if x.rule == "O2"][0]
+        self.assertIn("was out of stock for 14 hours (most of the day).", f.problem)
+        self.assertEqual(f.action, "restock Paneer Roll today, or switch it off on the app until it is back.")
+
     def test_owner_is_told_hard_facts_only(self):
         self.steady(self.o1)
         self.today(self.o1, orders=36, sales=18000, conv=6.0)

@@ -12,7 +12,7 @@ import re
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from apps.alerts.notify import IST
 from apps.insights.models import ItemSalesDaily
@@ -41,6 +41,8 @@ WORSE = 1.25
 F1_DROP, F1_MIN_ORDERS = 0.85, 10
 STAGE_DROP = 0.85
 O1_MIN_MINUTES = 30
+MEALTIMES = ((time(12), time(16)), (time(19), time(23)))  # lunch and dinner, India time
+O2_ALL_DAY = 480  # a dish out this many minutes was gone for most of the day
 O2_TOP, O2_MIN_MINUTES = 10, 60
 D1_UP, D1_MIN_RS, D1_FLAT = 1.2, 10, 0.05
 D2_SHARE = 0.20
@@ -188,6 +190,18 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
 
 
+def meal_minutes(a, b) -> float:
+    """Minutes between datetimes `a` and `b` that fall inside lunch or dinner (India time)."""
+    a, b = a.astimezone(IST), b.astimezone(IST)
+    total, day = 0.0, a.date()
+    while day <= b.date():
+        for h1, h2 in MEALTIMES:
+            lo, hi = datetime.combine(day, h1, tzinfo=IST), datetime.combine(day, h2, tzinfo=IST)
+            total += max(0.0, (min(b, hi) - max(a, lo)).total_seconds() / 60)
+        day += timedelta(days=1)
+    return total
+
+
 # ---------- daily rules ----------
 
 def orders_fell(data: Data) -> list[Finding]:
@@ -242,31 +256,31 @@ def offline(data: Data) -> list[Finding]:
     for e in eps:
         end = e.restored_at or e.last_detected_at
         mins = e.downtime_minutes or max(0, (end - e.first_detected_at).total_seconds() / 60)
-        by_pair[(e.outlet_id, e.platform_id)].append((e, mins))
+        by_pair[(e.outlet_id, e.platform_id)].append((e, mins, meal_minutes(e.first_detected_at, end)))
     outlets = {o.id: o for o in data.outlets}
     found = []
     for (oid, p), eps in by_pair.items():
-        total = sum(m for _, m in eps)
+        total = sum(m for _, m, _ in eps)
         if total < O1_MIN_MINUTES:
             continue
         o = outlets[oid]
         base_sales = data.same_weekdays(o, p, SALES_KPI[p]) or 0
-        times = ", ".join(f"{e.first_detected_at.astimezone(IST):%-I:%M %p}" for e, _ in eps[:3])
-        found.append((o, p, total, base_sales * total / OPEN_MINUTES, times))
+        times = ", ".join(f"{e.first_detected_at.astimezone(IST):%-I:%M %p}" for e, _, _ in eps[:3])
+        found.append((o, p, total, base_sales * total / OPEN_MINUTES, times, sum(x for _, _, x in eps)))
     groups = defaultdict(list)
     for f in found:
         addr = _norm(f[0].address)
         groups[(addr or f"outlet{f[0].id}", f[1], round(f[2] / 15))].append(f)  # same address, app and about the same downtime
     out = []
     for items in groups.values():
-        o, p, total, _, times = items[0]
+        o, p, total, _, times, meals = items[0]
         brands = sorted({i[0].brand.name for i in items})
         shared = len(brands) > 1
         problem = f"{PLATFORM_NAME[p]} was off for {minutes(total)} (from {times})" + (f" for {len(brands)} brands: {', '.join(brands)}." if shared else ".")
         hi = f"{PLATFORM_NAME[p]} {hi_minutes(total)} तक बंद रहा ({times} से)" + (f", {len(brands)} ब्रांड के लिए: {', '.join(brands)}।" if shared else "।")
         out.append(Finding("O7" if shared else "O1", o, p, problem, "keep the tablet on and charged, and check the internet.",
                            title="Store offline", hi_problem=hi, hi_action="टैबलेट चालू और चार्ज रखें, और इंटरनेट चेक करें।",
-                           rupees=sum(i[3] for i in items), facts={"minutes": total, "outlets": [i[0].id for i in items]}, brands=brands,
+                           rupees=sum(i[3] for i in items), facts={"minutes": total, "meal_minutes": meals, "outlets": [i[0].id for i in items]}, brands=brands,
                            followup={"type": "offline", "outlets": [i[0].id for i in items], "platform": p, "days": 7}))
     return out
 
@@ -302,13 +316,15 @@ def top_seller_out(data: Data) -> list[Finding]:
             worst[k] = (mins, s, ranked.index(name) + 1)
     out = []
     for (oid, p, name), (mins, s, pos) in worst.items():
-        when = f" at {s.mealtime.lower()}" if s.mealtime else ""
+        all_day = mins >= O2_ALL_DAY
+        when = f" at {s.mealtime.lower()}" if s.mealtime and not all_day else ""
         meal = s.mealtime.lower() if s.mealtime else "service"
         hi_meal = HI_MEAL.get(meal, meal)
-        out.append(Finding("O2", outlets[oid], p, f"{s.item_name}, one of your top {O2_TOP} dishes, was out of stock for {minutes(mins)}{when}.",
-                           f"check {s.item_name} stock before {meal}.", key=f"O2:{oid}:{p}:{name}", title=f"{s.item_name} ran out",
-                           hi_problem=f"{s.item_name}, आपकी टॉप {O2_TOP} डिश में से एक, " + (f"{hi_meal} में " if s.mealtime else "") + f"{hi_minutes(mins)} तक स्टॉक में नहीं थी।",
-                           hi_action=f"{hi_meal} से पहले {s.item_name} का स्टॉक चेक करें।",
+        out.append(Finding("O2", outlets[oid], p, f"{s.item_name}, one of your top {O2_TOP} dishes, was out of stock for {minutes(mins)}{' (most of the day)' if all_day else when}.",
+                           f"restock {s.item_name} today, or switch it off on the app until it is back." if all_day else f"check {s.item_name} stock before {meal}.",
+                           key=f"O2:{oid}:{p}:{name}", title=f"{s.item_name} ran out",
+                           hi_problem=f"{s.item_name}, आपकी टॉप {O2_TOP} डिश में से एक, " + (f"{hi_meal} में " if s.mealtime and not all_day else "") + f"{hi_minutes(mins)} तक स्टॉक में नहीं थी।",
+                           hi_action=f"आज {s.item_name} का स्टॉक भरें, या वापस आने तक ऐप पर बंद रखें।" if all_day else f"{hi_meal} से पहले {s.item_name} का स्टॉक चेक करें।",
                            facts={"item": s.item_name, "minutes": mins, "position": pos},
                            followup={"type": "stockout", "outlet": oid, "platform": p, "item": name, "days": 7}))
     return out

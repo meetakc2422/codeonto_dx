@@ -24,7 +24,7 @@ RESULT_SHOWN = 7        # days a finished plan's result stays in the message
 COOL = 28               # outlets just worked on aren't picked for the same kind again for this long
 
 # offline / stock: bad days in the last 7
-MEALTIMES = ((time(12), time(16)), (time(19), time(23)))  # lunch and dinner
+MEALTIMES = rules.MEALTIMES  # lunch and dinner
 OFF_MINUTES, OFF_DAYS = 30, 2
 OUT_MINUTES, OUT_DAYS = 60, 3
 FIXED = 0.25            # a problem is fixed when it happens at most this share as often as before
