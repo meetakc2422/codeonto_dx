@@ -88,7 +88,6 @@ api = [
     path("staff/menu-changes/<int:change_id>", menu_changes_api.menu_change_ok),
     path("staff/menu-changes/<int:change_id>/photo", menu_changes_api.menu_change_photo),
     path("staff/discounts", offers_api.discounts),
-    path("staff/discounts/bulk", offers_api.bulk_expected),
     path("staff/discounts/expected/<int:offer_id>", offers_api.expected_offer),
     path("staff/sessions", sessions_api.platform_sessions),
     path("staff/sessions/alerts", sessions_api.session_alerts),

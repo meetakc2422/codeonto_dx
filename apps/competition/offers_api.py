@@ -64,11 +64,9 @@ def _brands(picked: list) -> list[dict]:
     return list(brands.values())
 
 
-@api_view(["GET", "POST"])
+@api_view(["GET"])
 def discounts(request):
     _staff(request)
-    if request.method == "POST":
-        return _add_expected(request)
     live = {(r.outlet_id, r.platform): r for r in OutletOffers.objects.all()}
     expected: dict = {}
     for e in ExpectedOffer.objects.all():
@@ -114,84 +112,6 @@ def discounts(request):
     return Response({"rows": rows, "changes": changes, "brands": _brands(picked),
                      "summary": {"outlets_checked": len(checked), "outlets_listed": len(rows), "missing": missing_total,
                                  "last_check": max(checked) if checked else None}})
-
-
-@api_view(["POST"])
-def bulk_expected(request):
-    """The coupons meant to run, set for many listings at once: {brand_id} (all its outlets) or {outlet_id}, platforms [..],
-    coupons [code or offer text, ..], mode "add" | "replace" (the list becomes exactly these) | "remove". Only the list we
-    check against changes; nothing is changed on Zomato or Swiggy."""
-    _staff(request)
-    data = request.data
-    mode = data.get("mode")
-    platforms = [p for p, _ in PLATFORMS if p in (data.get("platforms") or [])]
-    wanted = {}
-    for line in data.get("coupons") or []:
-        line = " ".join(str(line).split())
-        if line:  # "50%" or "50% off" is any offer of that size; one other word is a code; a sentence is an offer with no code
-            if PERCENT.fullmatch(line):
-                code, text = offer_key("", line), ""
-            else:
-                code, text = ("", line[:300]) if " " in line else (line.upper()[:60], "")
-            wanted[offer_key(code, text)[:300]] = (code, text)
-    if mode not in ("add", "replace", "remove") or not platforms or not wanted:
-        return Response({"detail": "Choose a platform and enter at least one coupon."}, status=400)
-    one, brand = str(data.get("outlet_id") or ""), str(data.get("brand_id") or "")
-    if one.isdigit():
-        outlets = BrandOutlet.objects.filter(pk=one)
-    elif brand.isdigit():
-        outlets = BrandOutlet.objects.filter(brand_id=brand, is_active=True)
-        picked = list(MenuWatch.objects.values_list("outlet_id", flat=True))
-        if picked:  # the same outlets the page shows
-            outlets = outlets.filter(id__in=picked)
-    else:
-        return Response({"detail": "Pick a brand or an outlet."}, status=400)
-    read = set(OutletOffers.objects.filter(outlet__in=outlets).values_list("outlet_id", "platform"))
-    listings = added = removed = 0
-    for o in outlets:
-        for platform in platforms:
-            if not getattr(o, f"{platform}_id", None) and (o.id, platform) not in read:
-                continue  # the outlet isn't on this app
-            listings += 1
-            mine = ExpectedOffer.objects.filter(outlet=o, platform=platform)
-            if mode == "remove":
-                removed += mine.filter(key__in=wanted).delete()[0]
-                continue
-            if mode == "replace":
-                removed += mine.exclude(key__in=wanted).delete()[0]
-            for key, (code, text) in wanted.items():
-                _, made = ExpectedOffer.objects.update_or_create(outlet=o, platform=platform, key=key,
-                                                                 defaults={"is_active": True}, create_defaults={"code": code, "text": text})
-                added += made
-    return Response({"listings": listings, "added": added, "removed": removed})
-
-
-def _add_expected(request):
-    """Add one expected coupon by hand ({outlet_id, platform, code, text}), or {outlet_id, platform, from_running: true} to take
-    everything running now."""
-    outlet = BrandOutlet.objects.filter(pk=request.data.get("outlet_id")).first()
-    platform = request.data.get("platform")
-    if not outlet or platform not in dict(PLATFORMS):
-        return Response({"detail": "Pick an outlet and a platform"}, status=400)
-    if request.data.get("from_running"):
-        live = OutletOffers.objects.filter(outlet=outlet, platform=platform).first()
-        if not live or not live.offers:
-            return Response({"detail": "Nothing has been read for this outlet yet"}, status=400)
-        pairs = [(o.get("code", ""), o.get("text", "")) for o in live.offers]
-    else:
-        code, text = (request.data.get("code") or "").strip(), (request.data.get("text") or "").strip()
-        if not (code or text):
-            return Response({"detail": "Enter a coupon code or the offer's text"}, status=400)
-        pairs = [(code, text)]
-    added = 0
-    for code, text in pairs:
-        k = offer_key(code, text)
-        if not k:
-            continue
-        _, made = ExpectedOffer.objects.get_or_create(outlet=outlet, platform=platform, key=k[:300],
-                                                      defaults={"code": code[:60], "text": text[:300]})
-        added += made
-    return Response({"added": added}, status=201)
 
 
 @api_view(["POST", "DELETE"])

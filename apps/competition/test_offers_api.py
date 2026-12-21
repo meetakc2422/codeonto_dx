@@ -35,8 +35,6 @@ class DiscountsApi(TestCase):
         self.assertEqual(listed(), {other.id})
         d = self.api(self.staff).get("/api/staff/discounts").json()
         self.assertEqual([[o["id"] for o in b["outlets"]] for b in d["brands"]], [[other.id]])
-        self.api(self.staff).post("/api/staff/discounts/bulk", {"brand_id": self.outlet.brand_id, "platforms": ["zomato"], "coupons": ["SAVE1"], "mode": "add"}, format="json")
-        self.assertEqual(set(ExpectedOffer.objects.values_list("outlet_id", flat=True)), {other.id})
 
     def test_staff_only(self):
         self.assertEqual(self.api(self.other).get("/api/staff/discounts").status_code, 403)
@@ -44,8 +42,8 @@ class DiscountsApi(TestCase):
 
     def test_missing_expected_is_flagged_and_running_one_is_not(self):
         a = self.api(self.staff)
-        self.assertEqual(a.post("/api/staff/discounts", {"outlet_id": self.outlet.id, "platform": "zomato", "from_running": True}, format="json").json()["added"], 1)
-        a.post("/api/staff/discounts", {"outlet_id": self.outlet.id, "platform": "zomato", "code": "welcome50"}, format="json")
+        ExpectedOffer.objects.create(outlet=self.outlet, platform="zomato", key="SAVE100", code="SAVE100", text="Flat ₹100 OFF")
+        ExpectedOffer.objects.create(outlet=self.outlet, platform="zomato", key="WELCOME50", code="welcome50")
         d = a.get("/api/staff/discounts").json()
         row = next(r for r in d["rows"] if r["platform"] == "zomato")
         self.assertEqual(row["missing"], 1)
@@ -100,22 +98,17 @@ class DiscountsApi(TestCase):
         self.assertEqual(({r["outlet_id"] for r in d["rows"]}, [c["code"] for c in d["changes"]]), ({self.outlet.id}, [f"C{self.outlet.id}"]))
         self.assertEqual(len(self.api(self.staff).get("/api/staff/discounts").json()["changes"]), 2)
 
-    def test_coupons_are_set_for_every_outlet_of_a_brand_at_once(self):
-        second = BrandOutlet.objects.create(brand=self.outlet.brand, outlet_name="Second")
-        OutletOffers.objects.create(outlet=second, platform="swiggy", res_id="3", checked_at=timezone.now(), offers=[])
-        send = lambda mode, coupons, **kw: self.api(self.staff).post("/api/staff/discounts/bulk", {
-            "brand_id": self.outlet.brand_id, "platforms": ["zomato", "swiggy"], "coupons": coupons, "mode": mode, **kw}, format="json").json()
-        codes = lambda: sorted(ExpectedOffer.objects.values_list("key", flat=True))
-        got = send("add", ["welcome50", "Items starting at 99", "welcome50"])
-        self.assertEqual((got["listings"], got["added"]), (2, 4))  # each outlet only on the app it is on
-        self.assertEqual(send("replace", ["NEW10"]), {"listings": 2, "added": 2, "removed": 4})
-        self.assertEqual(send("remove", ["new10"], outlet_id=second.id)["removed"], 1)
-        self.assertEqual(codes(), ["NEW10"])
-        self.assertEqual(self.api(self.other).post("/api/staff/discounts/bulk", {}, format="json").status_code, 403)
+    def test_nothing_can_be_added_by_hand(self):
+        for url in ("/api/staff/discounts", "/api/staff/discounts/bulk"):
+            self.assertIn(self.api(self.staff).post(url, {"outlet_id": self.outlet.id, "platform": "zomato", "code": "X"}, format="json").status_code, (404, 405))
+        self.assertFalse(ExpectedOffer.objects.exists())
 
     def test_a_percentage_means_any_offer_of_that_size(self):
         OutletOffers.objects.update(offers=[{"text": "50% OFF up to ₹100", "code": "ABC"}, {"text": "150% OFF", "code": ""}])
-        self.api(self.staff).post("/api/staff/discounts/bulk", {"outlet_id": self.outlet.id, "platforms": ["zomato"], "coupons": ["50% off", "70%", "50% OFF up to ₹100", "50% OFF up to ₹200"], "mode": "add"}, format="json")
+        from .offers_api import offer_key
+        for text in ("50%", "70%", "50% OFF up to ₹100", "50% OFF up to ₹200"):
+            code, shown = (offer_key("", text), "") if text.endswith("%") else ("", text)
+            ExpectedOffer.objects.create(outlet=self.outlet, platform="zomato", key=offer_key(code, shown)[:300], code=code, text=shown)
         row = self.api(self.staff).get("/api/staff/discounts").json()["rows"][0]
         self.assertEqual({e["code"] or e["text"]: e["missing"] for e in row["expected"]},
                          {"50%": False, "70%": True, "50% OFF up to ₹100": False, "50% OFF up to ₹200": True})  # a full line also pins the cap

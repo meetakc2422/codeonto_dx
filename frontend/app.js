@@ -3879,33 +3879,18 @@ async function consultSettings(page) {
 // ---------- staff: coupons running on Zomato / Swiggy for our outlets, what should be running, and what changed ----------
 const discountsView = { platform: "", problems: false };
 
-// Set the coupons meant to run on many listings at once: every outlet of the brand, or one of them.
-// brands: [{id, name, outlets: [{id, name}]}], the restaurants being checked; brandId: the brand picked at the top of the page
-function bulkCouponsHtml(brands, brandId) {
-  const brand = brands.find((x) => x.id === brandId);
-  if (!brand) return `<div class="card" style="margin-top:14px"><p class="muted">To change the coupons meant to run for many outlets at once, pick a brand above.</p></div>`;
-  return `<div class="card" style="margin-top:14px"><div class="card-head"><h3>Update coupons for many outlets</h3></div>
-    <p class="muted">Changes the list of coupons meant to run, which ops are alerted about. It doesn't change anything on Zomato or Swiggy.</p>
-    <form id="dscBulk"><div class="act-pick"><select id="dscScope" aria-label="Outlet">${scopeOptions(brand)}</select>
-      <label><input type="checkbox" name="dscOn" value="zomato" checked> Zomato</label><label><input type="checkbox" name="dscOn" value="swiggy" checked> Swiggy</label></div>
-      <textarea id="dscCodes" rows="4" style="width:100%;max-width:520px" placeholder="One per line: 50% (any 50% off offer), a code such as WELCOME50, or an offer's text such as Items starting at ₹99" aria-label="Coupons"></textarea>
-      <div class="act-pick"><button class="btn blue" name="mode" value="add">Add these</button><button class="btn light" name="mode" value="replace">Replace the list</button><button class="btn light" name="mode" value="remove">Remove these</button></div></form></div>`;
-}
-const scopeOptions = (brand) => `<option value="">All outlets of ${esc(brand.name)} (${brand.outlets.length})</option>${brand.outlets.map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}`;
 async function renderDiscounts(page) {
   const d = await api("/staff/discounts", menuPage.brand ? { brand: menuPage.brand } : {});
   brandPicker(d.brands);
   const brand = d.brands.find((x) => x.id === menuPage.brand);
-  const kept = { codes: $("#dscCodes")?.value || "", scope: $("#dscScope")?.value || "" };  // typing survives a redraw
   const PN = { zomato: "Zomato", swiggy: "Swiggy" };
   const offerLine = (o) => `<div>${o.code ? `<b>${esc(o.code)}</b> ` : ""}<span class="muted">${esc(o.text)}</span></div>`;
   const rows = d.rows.filter((r) => (!discountsView.platform || r.platform === discountsView.platform) && (!discountsView.problems || r.missing));
   const s = d.summary;
-  page.innerHTML = `<p class="muted">List the coupons that are meant to run, and ops are emailed when one is missing.</p>
+  page.innerHTML = `<p class="muted">Coupons are read from the apps and the partner dashboard. Ops are alerted when a coupon that was running goes missing or is removed.</p>
     <div class="act-tiles"><div class="act-tile"><span class="muted">Outlets read</span><b>${s.outlets_checked} / ${s.outlets_listed}</b></div>
       <div class="act-tile"><span class="muted">Coupons missing</span><b style="${s.missing ? "color:var(--red)" : ""}">${s.missing}</b></div>
       <div class="act-tile"><span class="muted">Last check</span><b>${s.last_check ? timeAgo(s.last_check) : "never"}</b></div></div>
-    ${bulkCouponsHtml(d.brands, menuPage.brand)}
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Outlets</h3>
       <div><select id="dscPlatform"><option value="">Both platforms</option><option value="zomato">Zomato</option><option value="swiggy">Swiggy</option></select>
       <label style="margin-left:10px"><input type="checkbox" id="dscProblems"> Only outlets with a missing coupon</label></div></div>
@@ -3916,8 +3901,8 @@ async function renderDiscounts(page) {
           ${r.expected.map((e) => `<div style="${e.missing ? "color:var(--red);font-weight:600" : e.is_active ? "" : "opacity:.5"}">
             ${e.missing ? "⚠ " : ""}${e.code ? `<b>${esc(e.code)}</b> ` : ""}${esc(e.text)}${e.missing ? " — not running" : e.is_active ? "" : " (ended)"}
             <button class="btn light" data-toggle="${e.id}|${e.is_active ? 0 : 1}" style="padding:0 6px">${e.is_active ? "Ended" : "Resume"}</button>
-            <button class="btn light" data-del="${e.id}" style="padding:0 6px" title="Remove from the list">✕</button></div>`).join("") || '<span class="muted">nothing listed: no alerts</span>'}
-          <div style="margin-top:6px">${r.offers.length ? `<button class="btn light" data-running="${r.outlet_id}|${r.platform}">Add all running</button> ` : ""}<button class="btn light" data-add="${r.outlet_id}|${r.platform}">Add a coupon</button></div></td>
+            <button class="btn light" data-del="${e.id}" style="padding:0 6px" title="Remove from the list">✕</button></div>`).join("") || '<span class="muted">nothing listed yet</span>'}
+</td>
         <td class="nowrap">${r.checked_at ? timeAgo(r.checked_at) : "—"}${r.changed_at ? `<div class="muted">changed ${timeAgo(r.changed_at)}</div>` : ""}</td></tr>`).join("")}
       </tbody></table></div>` : `<p class="muted" style="margin:12px 0">${brand || d.brands.length ? "Nothing to show for this brand." : "No restaurant is being watched. Press Choose restaurants to pick them."}</p>`}</div>
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Recent changes</h3></div>
@@ -3927,26 +3912,6 @@ async function renderDiscounts(page) {
         <td>${c.code ? `<b>${esc(c.code)}</b> ` : ""}<span class="muted">${esc(c.text)}</span></td></tr>`).join("")}</tbody></table></div>` : '<p class="muted" style="margin:12px 0">No changes seen yet.</p>'}</div>`;
   const again = () => renderDiscounts(page);
   const fail = (err) => toast(`Couldn't save: ${userMessage(err)}`);
-  if (brand) {
-    page.querySelector("#dscCodes").value = kept.codes;
-    page.querySelector("#dscScope").value = kept.scope;
-    if (page.querySelector("#dscScope").selectedIndex < 0) page.querySelector("#dscScope").value = "";
-    page.querySelector("#dscBulk").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const mode = e.submitter?.value || "add", scope = page.querySelector("#dscScope");
-      const platforms = [...page.querySelectorAll('[name="dscOn"]:checked')].map((x) => x.value);
-      const coupons = page.querySelector("#dscCodes").value.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
-      if (!platforms.length || !coupons.length) return toast("Choose a platform and enter at least one coupon.");
-      const where = scope.options[scope.selectedIndex].text;
-      if (mode !== "add" && !confirm(`${mode === "replace" ? "Replace the whole list with" : "Remove"} ${coupons.length} coupon(s) for ${where}, on ${platforms.join(" and ")}?`)) return;
-      try {
-        const r = await apiJSON("/staff/discounts/bulk", "POST", { ...(scope.value ? { outlet_id: Number(scope.value) } : { brand_id: brand.id }), platforms, coupons, mode });
-        toast(`${r.listings} listing(s): ${r.added} coupon(s) added, ${r.removed} removed`);
-        page.querySelector("#dscCodes").value = "";
-        again();
-      } catch (err) { fail(err); }
-    });
-  }
   page.querySelector("#dscPlatform").value = discountsView.platform;
   page.querySelector("#dscProblems").checked = discountsView.problems;
   page.querySelector("#dscPlatform").addEventListener("change", (e) => { discountsView.platform = e.target.value; again(); });
@@ -3957,17 +3922,6 @@ async function renderDiscounts(page) {
   }));
   page.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
     try { await api(`/staff/discounts/expected/${b.dataset.del}`, {}, { method: "DELETE" }); again(); } catch (err) { fail(err); }
-  }));
-  page.querySelectorAll("[data-running]").forEach((b) => b.addEventListener("click", async () => {
-    const [outlet_id, platform] = b.dataset.running.split("|");
-    try { await apiJSON("/staff/discounts", "POST", { outlet_id: Number(outlet_id), platform, from_running: true }); again(); } catch (err) { fail(err); }
-  }));
-  page.querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", async () => {
-    const [outlet_id, platform] = b.dataset.add.split("|");
-    const code = (prompt("Coupon code that should be running (leave empty for an offer with no code):") ?? null);
-    if (code === null) return;
-    const text = code.trim() ? "" : (prompt("The offer's text as the app shows it, e.g. Items starting at ₹99:") || "");
-    try { await apiJSON("/staff/discounts", "POST", { outlet_id: Number(outlet_id), platform, code, text }); again(); } catch (err) { fail(err); }
   }));
 }
 
