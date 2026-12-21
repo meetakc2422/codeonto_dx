@@ -11,6 +11,7 @@ Zomato and Swiggy run in parallel (different logins); inside a platform chunks g
     python run_backfill.py --new-since 2026-11-01 --from 2026-05-01        # every outlet first seen since that day
     python run_backfill.py --clients-since 2026-12-18 --months 3           # every client created since that day, ONE CLIENT AT A TIME
     python run_backfill.py --client "Phuktaan" --client "Bakington" --months 3   # named clients, one at a time
+    python run_backfill.py --clients-since 2026-12-18 --months 3 --together      # same clients, all their outlets in shared runs (50 per run)
     python run_backfill.py --zomato-file new_zomato.txt --days 180         # ids one per line (or comma separated)
     python run_backfill.py ... --jobs business,item_sales --parallel 2 --chunk-days 30
     python run_backfill.py ... --dry-run                                   # show the plan only
@@ -182,6 +183,7 @@ def main():
     ap.add_argument("--new-since", metavar="YYYY-MM-DD", help="every mapped outlet first seen on/after this day")
     ap.add_argument("--client", action="append", help="a client's name (repeatable): its mapped outlets, one client at a time")
     ap.add_argument("--clients-since", metavar="YYYY-MM-DD", help="every client created on/after this day, one client at a time")
+    ap.add_argument("--together", action="store_true", help="with --client / --clients-since: put every matched client's outlets into the same runs (--batch per run) instead of one client at a time")
     ap.add_argument("--months", type=int, help="when --from isn't given: this many months back (30 days each); instead of --days")
     ap.add_argument("--from", dest="start", metavar="YYYY-MM-DD")
     ap.add_argument("--to", dest="end", metavar="YYYY-MM-DD", help="default: yesterday")
@@ -212,6 +214,13 @@ def main():
         groups = client_ids(args.client or [], date.fromisoformat(args.clients_since) if args.clients_since else None)
         if not groups:
             ap.error("no matching clients")
+        if args.together:
+            merged = {"zomato": [], "swiggy": []}
+            for _name, g in groups:
+                for p_ in merged:
+                    merged[p_] += g[p_]
+            say(f"Together: {len(groups)} clients, {len(merged['zomato'])} Zomato and {len(merged['swiggy'])} Swiggy outlets")
+            groups = [("", {k: list(dict.fromkeys(v)) for k, v in merged.items()})]
     elif not any(ids.values()):
         ap.error("no outlets: pass --zomato / --swiggy / --zomato-file / --swiggy-file / --new-since / --client / --clients-since")
     else:
