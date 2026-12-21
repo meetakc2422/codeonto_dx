@@ -10,14 +10,15 @@ from apps.billing.access import require_module
 from apps.outlets.access import get_brand, in_scope, require_outlet_edit, outlet_ids
 
 from . import insights, zomato_actions
+from .links import reviews_for_complaints
 from .models import Complaint
 
 # the platform's response window ends within this many hours: shown as "expiring soon"
 EXPIRING_HOURS = 6
 
 
-def _json(c: Complaint) -> dict:
-    return {"id": c.id, "platform": c.platform_id, "outlet_id": c.outlet_id, "outlet_name": c.outlet.display_name,
+def _json(c: Complaint, reviews=None) -> dict:
+    return {"review": (reviews or {}).get(c.id), "id": c.id, "platform": c.platform_id, "outlet_id": c.outlet_id, "outlet_name": c.outlet.display_name,
             "order_id": c.order_id, "issue_type": c.issue_type, "issue_detail": c.issue_detail, "items": c.items,
             "customer_name": c.customer_name, "customer_context": c.customer_context, "platform_status": c.platform_status,
             "resolution": c.resolution, "refund_amount": float(c.refund_amount) if c.refund_amount is not None else None,
@@ -54,7 +55,9 @@ def brand_complaints(request, brand_id):
         q = qp["q"]
         qs = qs.filter(Q(issue_detail__icontains=q) | Q(items__icontains=q) | Q(order_id__icontains=q) | Q(customer_name__icontains=q))
     offset, limit = int(qp.get("offset", 0)), min(int(qp.get("limit", 25)), 200)
-    return Response([_json(c) for c in qs.select_related("outlet__brand", "assigned_to")[offset:offset + limit]])
+    page = list(qs.select_related("outlet__brand", "assigned_to")[offset:offset + limit])
+    reviews = reviews_for_complaints(request.user, get_brand(request.user, brand_id), page)  # the review of the same order, if the client has that page
+    return Response([_json(c, reviews) for c in page])
 
 
 @api_view(["GET"])

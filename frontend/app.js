@@ -256,13 +256,15 @@ function renderSidebar() {
   if (state.config) {
     const mods = state.config.modules;
     const link = (m) => {
+      if (merged && m.code === "reviews") return `<a class="nav-item ${FEEDBACK_CODES.includes(route) ? "active" : ""}" href="#/reviews" title="Reviews &amp; complaints">${icon("reviews")}<span>Reviews &amp; complaints</span></a>`;
       const hasData = m.code === "overview" || m.code === "reviews" || m.code === "stock_outs" || m.code === "tickets" || m.code === "items" || m.code === "store_uptime" || m.code === "reconciliation" || m.code === "alerts" || m.code === "listings" || m.code === "competitors" || state.config.kpis.some((k) => k.module === m.code);
       if (m.hidden) return state.me?.is_staff ? navLink(m.code, m.name, HIDDEN_BADGE) : "";
       if (m.locked) return "";  // not in the client's plan: not listed
       return navLink(m.code, m.name, hasData ? "" : '<em class="soon">soon</em>');
     };
     const HIDDEN_NAV = ["ai_replies", "reports", "alerts"];  // taken off the sidebar for now
-    const common = mods.filter((m) => m.scope === "common" && !HIDDEN_NAV.includes(m.code));
+    const merged = feedbackTabs().length === 2;  // Reviews and Complaints share one menu entry (the page has a tab for each)
+    const common = mods.filter((m) => m.scope === "common" && !HIDDEN_NAV.includes(m.code) && !(merged && m.code === "tickets"));
     const industry = mods.filter((m) => m.scope === "industry");
     // Reconciliation first (the most important), then one Performance entry for the five marketplace pages, then the rest
     const perf = industry.filter((m) => PERF_CODES.includes(m.code) && !m.locked && (state.me?.is_staff || !m.hidden));
@@ -590,6 +592,7 @@ async function render() {
     else if (state.config.kpis.some((k) => k.module === route)) await renderModule(page, route);
     else renderComingSoon(page, route);
     if (PERF_CODES.includes(route)) addPerfTabs(page, route);
+    if (FEEDBACK_CODES.includes(route)) addFeedbackTabs(page, route);
     if (!isSetup) animateOverview(page);
   } catch (e) {
     page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`;
@@ -597,6 +600,18 @@ async function render() {
 }
 
 // Tabs across the top of the Performance pages: one per marketplace page the brand has.
+// Reviews and Complaints are two tabs of one place: what customers say. A client sees a tab only if that page is open to them.
+const FEEDBACK_TABS = [["reviews", "Reviews"], ["tickets", "Complaints"]];
+const FEEDBACK_CODES = FEEDBACK_TABS.map(([c]) => c);
+const feedbackTabs = () => FEEDBACK_TABS.filter(([code]) => state.config?.modules.some((m) => m.code === code && !m.locked && (state.me?.is_staff || !m.hidden)));
+function addFeedbackTabs(page, route) {
+  const tabs = feedbackTabs();
+  if (tabs.length < 2) return;
+  page.insertAdjacentHTML("afterbegin", `<div class="segmented feedback-tabs" style="margin-bottom:16px">${tabs.map(([code, label]) =>
+    `<button data-go="${code}" class="${code === route ? "active" : ""}">${label}</button>`).join("")}</div>`);
+  page.querySelectorAll(".feedback-tabs [data-go]").forEach((b) => { b.onclick = () => { location.hash = `#/${b.dataset.go}`; }; });
+}
+
 function addPerfTabs(page, route) {
   const have = new Set(state.config.modules.filter((m) => !m.locked).map((m) => m.code));
   const tabs = PERF_TABS.filter(([code]) => have.has(code));
@@ -1776,7 +1791,8 @@ async function loadReviews(reset) {
 }
 
 // a Zomato review left after a visit (no order behind it), so a 1-star about "service" is read as table service, not delivery
-const DINE_TAG = (r) => (r.dine_in ? ` <span class="dine-tag" title="Left after a dine-in visit, not a delivery order">Dine-in</span>` : "");
+const DINE_TAG = (r) => (r.dine_in ? ` <span class="dine-tag" title="Left after a dine-in visit, not a delivery order">Dine-in</span>` : "")
+  + ((r.complaints || []).length ? ` <span class="complaint-tag" title="This order also has a complaint">Complaint</span>` : "");
 function reviewTableRow(r) {
   const outlet = r.outlet_name.split(" · ").slice(1).join(" · ") || r.outlet_name;
   const tone = r.rating == null ? "" : r.rating <= 2 ? "neg" : r.rating < 4 ? "mid" : "pos";
@@ -1823,12 +1839,32 @@ function suggestReply(r) {
   return `${hi}, we are sorry your order did not meet your expectations. We would like to understand what went wrong and make it right, so please reach out to us. We would love another chance to serve you better.${sign}`;
 }
 
+// a review and a complaint about the same order point at each other (the server sends them only when the client has both pages)
+const COMPLAINT_STATUS = { open: "open", in_progress: "in progress", resolved: "resolved" };
+function orderComplaintsHtml(r) {
+  return (r.complaints || []).map((c) => `<div class="order-link"><span>⚠ This order also has a complaint:</span>
+    <b>${esc(ISSUE_LABELS[c.issue_type] || c.issue_type || "Complaint")}</b> · ${esc(COMPLAINT_STATUS[c.status] || c.status)}${c.refund_amount ? ` · ${rupees(c.refund_amount)} refund` : ""}
+    <a href="#/tickets" data-order-complaint="${esc(c.order_id)}">See complaint</a></div>`).join("");
+}
+function orderReviewHtml(c) {
+  const v = c.review;
+  if (!v) return "";
+  return `<div class="order-link"><span>This order's review:</span> ${stars(v.rating)} <span class="status ${esc(v.reply_status)}">${esc(v.reply_status)}</span>
+    ${v.body ? `<em>“${esc(v.body)}${v.body.length >= 160 ? "…" : ""}”</em>` : ""} <a href="#/reviews">Open reviews</a></div>`;
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-order-complaint]");
+  if (!a) return;
+  complaintFilters.q = a.dataset.orderComplaint; complaintFilters.offset = 0; complaintUi.listOpen = true;  // the Complaints tab, searched for this order
+});
+
 function reviewDetail(r) {
   const canReply = r.reply_status !== "replied" && state.me?.can_edit !== false;
   return `<tr class="cp-detail" data-detail="${r.id}"><td colspan="7">
     <div class="review-body ${r.body ? "" : "empty"}">${r.body ? esc(r.body) : "Rating only, no text"}</div>
     ${r.latest_reply ? `<div class="latest-reply" style="margin-top:8px">${esc(r.latest_reply)}</div>` : ""}
     ${r.contact ? contactBox(r) : ""}
+    ${orderComplaintsHtml(r)}
     ${r.queued ? '<div class="sess-note ok" style="margin-top:8px">✓ Queued: it goes to Zomato within a few hours, when the collector next runs.</div>' : ""}
     ${canReply && !r.queued && r.send_mode === "ai" ? '<div class="sess-note ok" style="margin-top:8px">Automatic replies are on for this outlet: if nobody sends one from here, a reply is written and posted within a few hours. Send the one below instead if you prefer.</div>' : ""}
     ${canReply && !r.queued ? '<div class="muted" style="margin:8px 0 2px;font-size:12px">Suggested reply: edit it before you send.</div>' : ""}
@@ -2182,13 +2218,16 @@ function complaintRow(c) {
 
 function complaintDetail(c) {
   const canEdit = Boolean(state.me?.can_edit);
+// The Give refund and Dismiss buttons on a Zomato complaint are switched off for now (the backend can still do both). Set to true to bring them back.
+const ZOMATO_ACTIONS_ON = false;
+
   const kv = (k, v) => (v ? `<div><span>${k}</span>${esc(v)}</div>` : "");
   return `<tr class="cp-detail" data-detail="${c.id}"><td colspan="10"><div class="cp-kv">
-      ${kv("Order", c.order_id)}${kv("Complaint", c.issue_detail)}${kv("Items", c.items)}
+      ${kv("Order", c.order_id)}${kv("Complaint", c.issue_detail)}${kv("Items", c.items)}${c.review ? `<div class="cp-wide">${orderReviewHtml(c)}</div>` : ""}
       ${kv("Customer", [c.customer_name, c.customer_context].filter(Boolean).join(" · "))}
       ${kv("Platform", [c.platform_status, c.resolution].filter(Boolean).join(" · "))}${kv("Assigned to", c.assigned_to)}
       ${kv("Note", c.note)}</div>
-    ${canEdit && c.platform === "zomato" && ["OPENED", "FEEDBACK_SUBMITTED"].includes(c.platform_status) ? `<div class="btn-row cp-zomato">
+    ${ZOMATO_ACTIONS_ON && canEdit && c.platform === "zomato" && ["OPENED", "FEEDBACK_SUBMITTED"].includes(c.platform_status) ? `<div class="btn-row cp-zomato">
       <button class="btn blue" data-zact="refund">Give refund</button>
       ${c.platform_status === "OPENED" ? '<button class="btn light" data-zact="dismiss">Dismiss</button>' : '<span class="muted">Dismissed on Zomato</span>'}</div>` : ""}
     ${canEdit ? `<div class="reply-box"><textarea rows="1" placeholder="Note: what was done about it…"></textarea>

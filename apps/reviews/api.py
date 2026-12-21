@@ -34,9 +34,9 @@ def is_dine_in(r: Review) -> bool:
     return r.platform_id == "zomato" and bool(raw) and "review_info" in raw and not raw.get("order_id")
 
 
-def _review_json(r: Review, allowed: bool = False, modes=None) -> dict:
+def _review_json(r: Review, allowed: bool = False, modes=None, complaints=None) -> dict:
     latest = r.replies.all()[0].body if r.replies.all() else None
-    return {"contact": _contact_hint(r, allowed), "dine_in": is_dine_in(r), "order_id": (r.raw or {}).get("order_id") if allowed and isinstance(r.raw, dict) else None,
+    return {"complaints": (complaints or {}).get(r.id, []), "contact": _contact_hint(r, allowed), "dine_in": is_dine_in(r), "order_id": (r.raw or {}).get("order_id") if allowed and isinstance(r.raw, dict) else None,
             "id": r.id, "rating": float(r.rating) if r.rating is not None else None, "title": r.title,
             "body": r.body, "author_name": r.author_name, "reviewed_at": r.reviewed_at, "sentiment": r.sentiment,
             "reply_status": r.reply_status, "platform": r.platform_id, "outlet_id": r.outlet_id,
@@ -71,7 +71,10 @@ def brand_reviews(request, brand_id):
     allowed = can_contact(request.user)
     page = list(qs[offset:offset + limit])
     modes = modes_for({r.outlet.zomato_id for r in page if r.platform_id == "zomato"})
-    return Response([_review_json(r, allowed, modes) for r in page])
+    from apps.complaints.links import complaints_for_reviews
+
+    complaints = complaints_for_reviews(request.user, get_brand(request.user, brand_id), page)  # a complaint on the same order, if the client has that page
+    return Response([_review_json(r, allowed, modes, complaints) for r in page])
 
 
 def _by_topic(qs) -> dict:
