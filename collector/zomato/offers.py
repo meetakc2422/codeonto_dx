@@ -84,11 +84,16 @@ def _texts(o):
             yield from _texts(v)
 
 
+# Other offer lines the page shows, seen in a real reply: "Items at 50% off", "Items @ 50% OFF", "Free delivery above ₹99". Not kept:
+# the bare "Free Delivery" and "50% OFF" labels, "Gold exclusive" lines and "Special Price", which are headings and badges.
+MORE = re.compile(r"(Items\s*(?:at|@)\s*\d+%\s*off|Free delivery above ₹[\d,]+|Flat\s*\d+%\s*off|\d+%\s*off\s+above\s*₹)", re.I)
+
+
 def parse(resp: dict) -> list[dict]:
     """[{text, code}]: each offer line on the page, with the 'Use code X' line that follows it."""
     out = []
     for t in dict.fromkeys(_texts(resp.get("promo"))):
-        if re.match(r"(Flat ₹[\d,]+ OFF above|\d+% OFF up to|Items starting (?:at|@))", t):
+        if re.match(r"(Flat ₹[\d,]+ OFF above|\d+% OFF up to|Items starting (?:at|@))", t) or MORE.match(t):
             out.append({"text": t, "code": ""})
         elif (m := re.match(r"Use code (\w+)", t)) and out and not out[-1]["code"]:
             out[-1]["code"] = m.group(1)

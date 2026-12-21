@@ -138,3 +138,12 @@ class ZomatoParse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ZomatoPageOffers(unittest.TestCase):
+    def test_lines_seen_on_a_real_page_are_kept_and_badges_are_not(self):
+        from zomato import offers as z
+        texts = ["Free Delivery", "Offers at Cake 'O' Clocks", "Restaurant coupons", "Items at 50% off", "Offer will be applied automatically. No promo code required.",
+                 "Gold exclusive offer", "Free delivery above ₹99", "renew Gold to unlock", "50% OFF", "Special Price"]
+        resp = {"promo": {"offers": [{"text": t} for t in texts]}}
+        self.assertEqual([o["text"] for o in z.parse(resp)], ["Items at 50% off", "Free delivery above ₹99"])
