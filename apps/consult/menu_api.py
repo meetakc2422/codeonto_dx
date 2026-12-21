@@ -140,3 +140,43 @@ def menu_report(request):
     except m.Error as e:
         return upstream_error(e, staff=True)
     return Response(report(outlet, m.code, restaurant))
+
+
+@api_view(["GET"])
+@permission_classes([IsStaff])
+def menu_scores_xlsx(request):
+    """Every mapped Zomato outlet's latest saved menu score (what the collector last fetched), as Excel. Outlets with no score yet still get a row."""
+    import io
+
+    from django.http import HttpResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    latest = {}
+    for m in ZomatoMenuScore.objects.order_by("-day"):
+        latest.setdefault(m.outlet_id, m)
+    outlets = (BrandOutlet.objects.filter(is_active=True, zomato__isnull=False).select_related("brand__client", "zomato")
+               .order_by("brand__client__name", "brand__name", "outlet_name"))
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Zomato menu scores"
+    ws.append(["Client", "Brand", "Outlet", "Area", "Zomato ID", "Score (0-100)", "Top restaurants nearby", "Gap to top", "Collected on",
+               "Zomato says updated", "What Zomato suggests"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for o in outlets:
+        m = latest.get(o.id)
+        gap = m.area_top - m.score if m and m.area_top is not None else None
+        ws.append([o.brand.client.name, o.brand.name, o.outlet_name, o.area, str(o.zomato_id), m.score if m else None, m.area_top if m else None, gap,
+                   m.day if m else None, m.updated_text if m else "", "; ".join(x.get("title", "") for x in (m.opportunities or [])) if m else ""])
+    for col, w in zip("ABCDEFGHIJK", (24, 24, 30, 20, 12, 12, 14, 10, 12, 24, 80)):
+        ws.column_dimensions[col].width = w
+    for row in ws.iter_rows(min_row=2):
+        row[8].number_format = "dd mmm yyyy"
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = 'attachment; filename="zomato-menu-scores.xlsx"'
+    return resp

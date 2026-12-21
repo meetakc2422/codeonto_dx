@@ -39,6 +39,7 @@ from apps.assistant import api as assistant
 from apps.competition import api as competition
 from apps.competition import head_to_head, market_api, market_export, offers_api, photos
 from apps.competition import menu_changes_api
+from apps.competition import menu_report
 from apps.activity import api as activity
 from apps.consult import api as consult
 from apps.consult import menu_api as consult_menu
@@ -76,6 +77,7 @@ api = [
     path("staff/consultations/build", consult.build),
     path("staff/consultations/plan", consult.plan_action),
     path("staff/consultations/menu", consult_menu.menu_report),
+    path("staff/menu-scores/xlsx", consult_menu.menu_scores_xlsx),
     path("staff/consultations/leads", consult_leads.leads),
     path("staff/consultations/pitch", consult_leads.pitch_report),
     path("staff/consultations/settings", consult.settings_view),
@@ -83,6 +85,7 @@ api = [
     path("staff/report-opens", report_opens.report_opens),
     path("staff/portfolio", portfolio.portfolio),
     path("staff/menu-watch", menu_changes_api.menu_watch),
+    path("staff/menu-report/share", menu_report.share),
     path("staff/menu-notes", menu_changes_api.menu_note),
     path("staff/team-numbers", menu_changes_api.team_numbers),
     path("staff/menu-changes", menu_changes_api.menu_changes),

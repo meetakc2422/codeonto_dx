@@ -80,3 +80,25 @@ class ItemScorecardExport(ExportTests):
         self.assertEqual(rows[1][3], 300)  # sales
         only = self.get("items/xlsx", start=day.isoformat(), end=day.isoformat(), q="burg")
         self.assertEqual([r[0] for r in only[1:]], ["Zinger Burger"])
+
+
+class MenuScoreExport(ExportTests):
+    def test_staff_get_every_mapped_outlet_with_its_latest_score(self):
+        from datetime import date, timedelta
+
+        from apps.consult.models import ZomatoMenuScore
+
+        ZomatoMenuScore.objects.create(outlet=self.outlet, day=date.today() - timedelta(days=7), score=60, area_top=80, fetched_at=now())
+        ZomatoMenuScore.objects.create(outlet=self.outlet, day=date.today(), score=72, area_top=85, fetched_at=now(),
+                                       opportunities=[{"slug": "a", "title": "Add photos"}, {"slug": "b", "title": "Add descriptions"}])
+        staff = get_user_model().objects.create_user("st", password="x", is_staff=True)
+        c = APIClient()
+        c.force_authenticate(staff)
+        r = c.get("/api/staff/menu-scores/xlsx")
+        self.assertEqual(r.status_code, 200)
+        rows = list(load_workbook(io.BytesIO(r.content)).active.values)
+        self.assertEqual(rows[1][2:8], ("O", "A", "1", 72, 85, 13))
+        self.assertEqual(rows[1][8].date(), date.today())
+        self.assertEqual(rows[1][10], "Add photos; Add descriptions")
+        c.force_authenticate(self.user)  # a client login is refused
+        self.assertEqual(c.get("/api/staff/menu-scores/xlsx").status_code, 403)

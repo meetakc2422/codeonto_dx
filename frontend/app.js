@@ -3997,10 +3997,12 @@ function menuCard(attr, title, rows, sub) {
 // one page for both, with one list of restaurants: what the collector checks for coupons and for menus
 async function renderInternal(page) {
   const tabs = [["menu", "Menu"], ["discounts", "Discounts"], ["team", "Team alerts"]];
-  page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy. Menus are checked at 8 am and 8 pm, coupons every 2 hours. For the SocialSpork team only.</p></div>
+  page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy. Menus are checked at 8 am and 8 pm, coupons every 2 hours. For the SocialSpork team only.</p>
+    <button class="btn light" id="dlMenuScores" title="The latest saved Zomato menu score of every mapped outlet">Download Zomato menu scores (Excel)</button></div>
     <div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${menuPage.tab === k && !menuPage.choosing ? "blue" : "light"}" data-tab="${k}">${l}</button>`).join("")}</div>
       <span id="brandPick"></span><button class="btn ${menuPage.choosing ? "blue" : "light"}" id="menuChoose">Choose restaurants</button></div><div id="internalBody"><p class="muted">Loading…</p></div>`;
   page.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { Object.assign(menuPage, { tab: b.dataset.tab, choosing: false }); render(); }));
+  $("#dlMenuScores").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/menu-scores/xlsx", {}, "zomato-menu-scores"));
   page.querySelector("#menuChoose").onclick = () => { menuPage.choosing = true; render(); };
   const body = page.querySelector("#internalBody");
   if (menuPage.choosing || menuPage.tab === "menu") await renderMenuPage(body);
@@ -4052,7 +4054,10 @@ async function renderMenuPage(page) {
   const outlet = outlets.find((o) => o.id === menuPage.outlet);
   const red = (r) => r.no_photo || r.no_desc || r.changes;
   const back = outlet ? `<button class="btn light" id="menuBack">← ${esc(outlet.brand)} outlets</button>` : brandId ? '<button class="btn light" id="menuBack">← All brands</button>' : "";
-  $("#menuPick").innerHTML = back;
+  $("#menuPick").innerHTML = back + (d.outlets.length ? `<span class="ex-group" style="margin-left:auto"><span class="ex-glabel">Share the report</span>
+    <button class="btn light ex-btn" data-share="wa">${EX_ICON.wa}WhatsApp</button><button class="btn light ex-btn" data-share="mail">${EX_ICON.mail}Email</button>
+    <button class="btn light ex-btn" data-share="copy">Copy link</button></span>` : "");
+  $("#menuPick").querySelectorAll("[data-share]").forEach((b) => b.addEventListener("click", () => shareMenuReport(b.dataset.share, b)));
   if ($("#menuBack")) $("#menuBack").onclick = () => { if (outlet) menuPage.outlet = 0; else menuPage.brand = 0; render(); };
   const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? `Last checked ${timeAgo(d.last_check)}.` : "No menu has been read yet. They turn red or green after the next menu check, at 8 am or 8 pm.";
   if (outlet) return menuOutlet(outlet);
@@ -4071,6 +4076,19 @@ async function renderMenuPage(page) {
     if (b.dataset.brand) menuPage.brand = Number(b.dataset.brand); else menuPage.outlet = Number(b.dataset.outlet);
     render();
   };
+}
+
+// the whole menu report as an Excel file behind a link that needs no login (7 days), with a short summary, for anyone: WhatsApp, mail, or copied
+async function shareMenuReport(via, btn) {
+  const label = btn.lastChild.textContent; btn.disabled = true; btn.lastChild.textContent = "Preparing…";
+  try {
+    const r = await apiJSON("/staff/menu-report/share", "POST", {});
+    const link = location.origin + r.path, msg = `${r.text}\n\nFull list (Excel, opens for ${r.expires_days} days): ${link}`;
+    if (via === "wa") window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
+    else if (via === "mail") location.href = `mailto:?subject=${encodeURIComponent("Menu check report")}&body=${encodeURIComponent(msg)}`;
+    else { await navigator.clipboard.writeText(msg); toast("Summary and link copied"); }
+  } catch (err) { toast(userMessage(err)); }
+  btn.disabled = false; btn.lastChild.textContent = label;
 }
 
 // which restaurants the collector watches: tick a brand for all its outlets, or outlets one by one

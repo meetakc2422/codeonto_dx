@@ -1,0 +1,54 @@
+"""Sharing the Menu & Discounts report: an Excel file behind a no-login link, and the short message that goes with it."""
+
+import io
+import tempfile
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils.timezone import now
+from openpyxl import load_workbook
+from rest_framework.test import APIClient
+
+from apps.masters.models import Industry
+from apps.outlets.models import Brand, BrandOutlet, Client
+
+from .models import MenuChange, MenuWatch, OutletMenu
+
+
+class MenuReportShare(TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Kendo", industry=Industry.objects.first())
+        self.ok = BrandOutlet.objects.create(brand=brand, outlet_name="Good", area="A")
+        self.bad = BrandOutlet.objects.create(brand=brand, outlet_name="Bad", area="B")
+        for o in (self.ok, self.bad):
+            MenuWatch.objects.create(outlet=o)
+        OutletMenu.objects.create(outlet=self.ok, platform="zomato", checked_at=now(), items={"1": {"name": "Ramen", "photo": True, "desc": True}})
+        OutletMenu.objects.create(outlet=self.bad, platform="zomato", checked_at=now(), items={"1": {"name": "Gyoza", "photo": False, "desc": True}})
+        MenuChange.objects.create(outlet=self.bad, platform="zomato", item_id="1", dish="Gyoza", kind="price", old="200", new="250", seen_at=now())
+        self.api = APIClient()
+        self.api.force_authenticate(get_user_model().objects.create_user("ops", password="x", is_staff=True))
+
+    def test_share_gives_a_login_free_excel_link_and_a_summary(self):
+        with override_settings(SHARED_REPORTS_DIR=self.dir):
+            r = self.api.post("/api/staff/menu-report/share")
+            self.assertEqual(r.status_code, 200)
+            self.assertRegex(r.json()["path"], r"^/r/[A-Za-z0-9_-]{22}$")
+            self.assertIn("1 of 2 watched outlets need attention", r.json()["text"])
+            self.assertIn("Kendo: 1 outlet (1 without photo, 1 changed)", r.json()["text"])
+            f = APIClient().get(r.json()["path"])  # no login
+            self.assertEqual(f.status_code, 200)
+            self.assertIn("spreadsheetml", f["Content-Type"])
+            self.assertIn("attachment", f["Content-Disposition"])
+            wb = load_workbook(io.BytesIO(b"".join(f.streaming_content)))
+        outlets = list(wb["Outlets"].values)
+        self.assertEqual([x[2].split(" · ")[1] for x in outlets[1:]], ["Bad", "Good"])  # the one needing attention first
+        self.assertEqual([x[3] for x in wb["Dishes to fix"].values][1:], ["Gyoza"])
+        self.assertEqual([x[4] for x in wb["Open changes"].values][1:], ["Price changed"])
+
+    def test_clients_cannot_share_it_and_nothing_watched_is_refused(self):
+        c = APIClient()
+        c.force_authenticate(get_user_model().objects.create_user("cl", password="x"))
+        self.assertEqual(c.post("/api/staff/menu-report/share").status_code, 403)
+        MenuWatch.objects.all().delete()
+        self.assertEqual(self.api.post("/api/staff/menu-report/share").status_code, 400)

@@ -634,12 +634,12 @@ def brand_report_pdf(request, brand_id):
 SHARE_DAYS = 7  # a shared report link works this long
 
 
-def _pdf_name(name: str | None) -> str:
+def _pdf_name(name: str | None, ext: str = "pdf") -> str:
     """A file name that is safe to send: letters, digits, spaces and - _ . ( ) &, ending in .pdf (the readable name the page chose)."""
     import re
 
     clean = re.sub(r"[^\w .()&,-]", "", (name or ""), flags=re.UNICODE).strip(" .")[:120]
-    return (clean if clean.lower().endswith(".pdf") else f"{clean}.pdf") if clean else "report.pdf"
+    return (clean if clean.lower().endswith(f".{ext}") else f"{clean}.{ext}") if clean else f"report.{ext}"
 
 
 @api_view(["POST"])
@@ -665,8 +665,8 @@ def _life(f) -> int:
         return SHARE_DAYS
 
 
-def keep_shared_pdf(pdf: bytes, name: str, days: int = SHARE_DAYS) -> dict:
-    """Keep a PDF under a long random address for `days` and return what the page needs to send it."""
+def keep_shared_pdf(pdf: bytes, name: str, days: int = SHARE_DAYS, ext: str = "pdf") -> dict:
+    """Keep a PDF (or, with ext="xlsx", an Excel file) under a long random address for `days` and return what the page needs to send it."""
     import os
     import secrets
     import time
@@ -676,7 +676,7 @@ def keep_shared_pdf(pdf: bytes, name: str, days: int = SHARE_DAYS) -> dict:
 
     root = Path(settings.SHARED_REPORTS_DIR)
     root.mkdir(parents=True, exist_ok=True)
-    for old in root.glob("*.pdf"):  # tidy up expired files whenever a new one is made
+    for old in [*root.glob("*.pdf"), *root.glob("*.xlsx")]:  # tidy up expired files whenever a new one is made
         try:
             if old.stat().st_mtime < time.time() - _life(old) * 86400:
                 os.remove(old)
@@ -685,8 +685,8 @@ def keep_shared_pdf(pdf: bytes, name: str, days: int = SHARE_DAYS) -> dict:
         except OSError:
             pass
     token = secrets.token_urlsafe(16)  # 22 characters, 128 bits: short and still not guessable
-    (root / f"{token}.pdf").write_bytes(pdf)
-    (root / f"{token}.name").write_text(_pdf_name(name), encoding="utf-8")
+    (root / f"{token}.{ext}").write_bytes(pdf)
+    (root / f"{token}.name").write_text(_pdf_name(name, ext), encoding="utf-8")
     if days != SHARE_DAYS:
         (root / f"{token}.days").write_text(str(days))
     return {"path": f"/r/{token}", "expires_days": days}
@@ -706,15 +706,18 @@ def shared_report(request, token, name=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", token):
         raise Http404
     f = Path(settings.SHARED_REPORTS_DIR) / f"{token}.pdf"
+    if not f.is_file():
+        f = f.with_suffix(".xlsx")  # a shared Excel file (the menu report)
+    ext = f.suffix[1:]
     if not f.is_file() or f.stat().st_mtime < time.time() - _life(f) * 86400:
         raise Http404
     kept = f.with_suffix(".name")
-    safe = _pdf_name(kept.read_text(encoding="utf-8") if kept.is_file() else name)
+    safe = _pdf_name(kept.read_text(encoding="utf-8") if kept.is_file() else name, ext)
     ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", safe)
     from apps.alerts import opens
     opens.note_open(request, token)
-    resp = FileResponse(open(f, "rb"), content_type="application/pdf")
-    resp["Content-Disposition"] = f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(safe)}"
+    resp = FileResponse(open(f, "rb"), content_type="application/pdf" if ext == "pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f"{'inline' if ext == 'pdf' else 'attachment'}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(safe)}"
     resp["Cache-Control"] = "private, max-age=0"
     resp["X-Robots-Tag"] = "noindex"
     return resp
