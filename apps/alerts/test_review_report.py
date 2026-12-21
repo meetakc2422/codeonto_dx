@@ -39,11 +39,10 @@ class ReviewReportTests(TestCase):
         self.review(1, "Food was cold and tasteless", replied=True)
         self.review(1, "Terrible", day=self.day - timedelta(days=1))  # the day before: not listed
         d = review_report.build(self.brand, self.day)
-        self.assertEqual((d["low"], d["low_unreplied"]), (1, 0))
-        self.assertEqual((d["trend"][-1]["low"], d["trend"][-2]["low"]), (1, 1))
+        self.assertEqual(d["low"], 1)
         subject, text, html = review_report.render(d)
-        self.assertIn("Greedy's: 1 low review,", subject)
-        self.assertIn("View the full report", text)
+        self.assertIn("Greedy's: 1 bad review,", subject)
+        self.assertIn("Open the report", text)
         self.assertIn("Greedy&#x27;s", html)  # escaped
         for part in ("Tasty food", "Praised"):
             self.assertNotIn(part, html)
@@ -83,10 +82,8 @@ class ReviewReportTests(TestCase):
         c.items = "1 x Momos"
         c.save(update_fields=["items"])
         d = review_report.build(self.brand, self.day)
-        self.assertEqual([(x["name"], x["complaints"], x["reviews"]) for x in d["dishes"]], [("Momos", 1, 2)])
-        self.assertEqual({k: n for k, n in d["dishes"][0]["problems"].items() if n}, {"missing": 1, "cold": 1, "taste": 1})
-        self.assertEqual([(x["name"], x["complaints"], x["reviews"]) for x in d["outlets"]], [("Dwarka", 1, 3)])
-        self.assertEqual((d["unnamed_reviews"], d["unnamed_complaints"]), (1, 0))
+        self.assertEqual(d["dishes"], [{"name": "Momos", "count": 3, "problem": "missing or wrong: 1"}])
+        self.assertEqual([(x["name"], x["count"]) for x in d["outlets"]], [("Dwarka", 4)])
         self.assertIn("Momos", review_report.render(d)[2])
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
@@ -95,41 +92,28 @@ class ReviewReportTests(TestCase):
         return Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id=f"o{n}:1", order_id=f"o{n}",
                                         issue_type="missing_items", issue_detail="Naan <missing>", refund_amount=120, raised_at=when)
 
-    def test_still_open_complaints_of_the_last_seven_days(self):
-        def make(key, days_before, **extra):
-            when = datetime.combine(self.day - timedelta(days=days_before), datetime.min.time(), tzinfo=review_report.IST) + timedelta(hours=14)
-            return Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id=key, order_id=key,
-                                            issue_type="missing_items", raised_at=when, **{"platform_status": "OPENED", **extra})
-        later = self.now + timedelta(days=30)
-        make("yesterday", 0, expires_at=later)
-        make("answerable", 3, expires_at=later)
-        make("late", 6, expires_at=self.now - timedelta(days=60))
-        make("too-old", 7)
-        make("closed", 1, platform_status="RESOLVED")
-        make("answered", 1, platform_status="FEEDBACK_SUBMITTED")
-        make("ours", 1, status="resolved")
-        make("swiggy-done", 1, platform_resolved_at=self.now)
-        d = review_report.build(self.brand, self.day)
-        self.assertEqual((d["open_count"], d["open_late"]), (3, 1))
-        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
-
-    def test_an_illness_is_flagged_first(self):
+    def test_unsafe_food_is_flagged(self):
         self.review(1, "your food made the person sick and made the person vomit", day=self.day - timedelta(days=6))
         self.review(1, "I am sick of waiting, always late")
         self.review(2, "Found a hair in the burger", day=self.day - timedelta(days=1))
         d = review_report.build(self.brand, self.day)
-        self.assertEqual((d["safety_count"], d["safety"]["text"], d["outlets"][0]["problems"]["safety"]), (2, "Found a hair in the burger", 2))
-        self.assertIn("Unsafe food reported: 2 in 7 days", review_report.render(d)[2])
+        self.assertEqual((d["unsafe"], d["unsafe_at"]), (2, "Dwarka"))
+        self.assertIn("Unsafe food reported 2 times in 7 days", review_report.render(d)[2])
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+
+    def test_a_problem_is_called_mostly_only_when_half_say_so(self):
+        for body in ("Food was cold", "Cold again", "Bad"):
+            self.order(1, body, ["Momos"])
+        self.assertEqual(review_report.build(self.brand, self.day)["dishes"], [{"name": "Momos", "count": 3, "problem": "mostly served cold"}])
 
     def test_the_email_is_short_and_links_to_the_full_report(self):
         self.review(1, "Awful meal")
         self.complaint()
         d = review_report.build(self.brand, self.day)
-        self.assertEqual((d["complaints"], d["refunds"], d["low_unreplied"]), (1, 120, 1))
+        self.assertEqual((d["complaints"], d["refunds"]), (1, 120))
         subject, _text, html = review_report.render({**d, "link": "https://x.test/r/abc"})
-        self.assertIn("1 low review and 1 complaint", subject)
-        for part in ("COMPLAINTS", "Open the one-page report", "https://x.test/r/abc"):
+        self.assertIn("1 bad review and 1 complaint", subject)
+        for part in ("complaints", "Open the report", "https://x.test/r/abc"):
             self.assertIn(part, html)
         for part in ("Naan", "Awful meal"):  # those are in the report, not the mail
             self.assertNotIn(part, html)
@@ -154,12 +138,10 @@ class ReviewReportTests(TestCase):
         review_report.run(now=self.now)
         self.assertEqual(len(mail.outbox), 1)
 
-    def test_a_day_with_nothing_negative_is_not_sent_but_an_open_complaint_is(self):
+    def test_a_day_with_nothing_negative_is_not_sent(self):
         self.review(5, "Great")
+        self.review(1, "Cold", day=self.day - timedelta(days=2))  # an earlier day's trouble alone sends nothing
         self.assertIsNone(review_report.build(self.brand, self.day))
-        when = datetime.combine(self.day - timedelta(days=2), datetime.min.time(), tzinfo=review_report.IST)
-        Complaint.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), external_id="old", order_id="old", raised_at=when, platform_status="OPENED")
-        self.assertIn("1 complaint still open", review_report.render(review_report.build(self.brand, self.day))[0])
 
     def test_staff_can_save_several_addresses_and_a_bad_one_is_refused(self):
         api = APIClient()

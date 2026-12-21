@@ -1,10 +1,10 @@
 """Yesterday's bad news, emailed at 10:00 to each client that switched it on (Client.review_report) at its report emails.
 
 One email per brand per day, from 10:00 India time (`manage.py send_daily_reports` runs every half hour and calls run()).
-It tells only what went wrong, as pictures with hardly any text: yesterday's 1-2 star reviews and complaints, the 7-day
-trend, and which dishes and outlets had which problem. Praise, overall figures and the reviews' own words are left out. A brand with no low review and
-no complaint yesterday, and nothing still open, gets no email. The email is short; the one-page infographic is the PDF behind its
-button (review_pdf.py). Not sent when the client cannot open Reviews.
+It says three things and no more: how many 1-2 star reviews and complaints yesterday, the three dishes and the three outlets
+with the most of them over the last 7 days (with the usual problem), and unsafe food when someone reported it. A brand with no
+low review and no complaint yesterday gets no email. The email and the page behind its button (review_pdf.py) say the same.
+Not sent when the client cannot open Reviews.
 Every send is logged in alert_deliveries, so nothing is sent twice; a failed send is retried, up to MAX_TRIES."""
 
 import logging
@@ -31,23 +31,18 @@ from .notify import IST, MAX_TRIES, _cfg
 log = logging.getLogger(__name__)
 KIND = "review_report"
 SEND_FROM, SEND_UNTIL = time(10), time(20)
-MAX_DISHES = 8   # dishes and outlets drawn, the worst first
-MAX_OUTLETS = 8
-# The columns of the two grids, and which complaint types and review topics fall under each
-PROBLEMS = (("missing", "Missing / wrong", {"missing_items", "wrong_items", "items"}),
-            ("taste", "Taste / quality", {"quality", "taste", "freshness", "cooking"}),
-            ("cold", "Cold", {"cold"}),
-            ("quantity", "Quantity", {"quantity"}),
-            ("packaging", "Packaging", {"packaging"}),
-            ("safety", "Unsafe", set()))
+TOP = 3          # dishes and outlets shown, the worst first
+# The kinds of problem, as the report words them, and which complaint types and review topics fall under each
+PROBLEMS = (("missing", "missing or wrong", {"missing_items", "wrong_items", "items"}),
+            ("taste", "taste or quality", {"quality", "taste", "freshness", "cooking"}),
+            ("cold", "served cold", {"cold"}),
+            ("quantity", "small portion", {"quantity"}),
+            ("packaging", "packaging", {"packaging"}),
+            ("safety", "unsafe to eat", set()))
 APP = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 ISSUE = {"missing_items": "Missing items", "wrong_items": "Wrong items", "quality": "Food quality", "quantity": "Quantity",
          "packaging": "Packaging", "other": "Other", "": "Other"}
-DISH_DAYS = 7   # dishes are counted over the report day and the six before it: one day is too few to show a pattern
-OPEN_DAYS = 7  # still-open complaints are listed from the report day and the six before it
-HANDLED = ("RESOLVED", "FEEDBACK_SUBMITTED")  # Zomato states that no longer wait on the restaurant (it sends no closing time)
-QUOTES = 3         # illness reviews quoted
-QUOTE_CHARS = 110
+DISH_DAYS = 7   # dishes and outlets are counted over the report day and the six before it: one day is too few to show a pattern
 LINK_DAYS = 30  # how long the report link in the email works
 # Illness or something unsafe in the food. Stricter than the Food safety topic: "sick of waiting" or "hairstyle" do not count.
 SAFETY = re.compile(r"(^|[^a-z])(vomit|puk(e|ed|ing)|food.?poison|stomach|diarrh|nause|gagg|sick(?! (of|and tired))|ill(ness)?($|[^a-z])|hospital|infection|allerg|insect|cockroach|worm|fung|mou?ld"
@@ -56,20 +51,6 @@ SAFETY = re.compile(r"(^|[^a-z])(vomit|puk(e|ed|ing)|food.?poison|stomach|diarrh
 
 def _outlet(o) -> str:
     return o.area or o.outlet_name
-
-
-def _case(c, now: datetime) -> dict:
-    """What the report needs to know of one complaint that may still be waiting."""
-    return {"open": c.platform_resolved_at is None and c.platform_status.upper() not in HANDLED and c.status != "resolved",
-            "late": bool(c.expires_at and c.expires_at <= now)}
-
-
-def _still_open(brand, day: date, now: datetime) -> list[dict]:
-    """Complaints of the last OPEN_DAYS days that still wait on the restaurant."""
-    end = datetime.combine(day, time(0), tzinfo=IST) + timedelta(days=1)
-    qs = Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=end - timedelta(days=OPEN_DAYS), raised_at__lt=end,
-                                  platform_resolved_at__isnull=True).exclude(status="resolved")
-    return [x for x in (_case(c, now) for c in qs) if x["open"]]
 
 
 def _low_reviews(brand, start: datetime, end: datetime) -> list:
@@ -115,9 +96,17 @@ def _grids(reviews: list, cases: list, names: list[str]) -> tuple[list[dict], li
     return worst(dishes), worst(outlets), unnamed
 
 
+def _usual(row: dict) -> dict:
+    """One dish or outlet as the report shows it. "mostly" only when at least half of its reviews and complaints say so."""
+    total = row["complaints"] + row["reviews"]
+    worst, n = max(row["problems"].items(), key=lambda kv: kv[1])
+    label = next(label for k, label, _ in PROBLEMS if k == worst)
+    return {"name": row["name"], "count": total, "problem": "" if not n else f"mostly {label}" if n * 2 >= total else f"{label}: {n}"}
+
+
 def build(brand, day: date) -> dict | None:
-    """What went wrong up to `day` (India time), or None when that day had no low review and no complaint and nothing is still
-    open. Complaints are left out (has_complaints False) for a client whose plan or sidebar does not include them."""
+    """What went wrong up to `day` (India time), or None when that day had no low review and no complaint. Complaints are
+    left out (has_complaints False) for a client whose plan or sidebar does not include them."""
     start = datetime.combine(day, time(0), tzinfo=IST)
     end = start + timedelta(days=1)
     week = end - timedelta(days=DISH_DAYS)
@@ -125,34 +114,18 @@ def build(brand, day: date) -> dict | None:
     complaints = list(Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=week, raised_at__lt=end)
                       .select_related("outlet")) if with_complaints else []
     low_week = _low_reviews(brand, week, end)
-    low = [r for r in low_week if r.reviewed_at >= start]
+    low = sum(r.reviewed_at >= start for r in low_week)
     cases = [c for c in complaints if c.raised_at >= start]
-    still_open = _still_open(brand, day, djtz.now()) if with_complaints else []
-    if not low and not cases and not still_open:
+    if not low and not cases:
         return None
-    dishes, outlets, unnamed = _grids(low_week, complaints, vocabulary(brand, end - timedelta(days=VOCAB_DAYS), end))
-    on = lambda at, d: at.astimezone(IST).date() == d
-    trend = [{"day": d, "low": sum(on(r.reviewed_at, d) for r in low_week), "complaints": sum(on(c.raised_at, d) for c in complaints)}
-             for d in (day - timedelta(days=i) for i in reversed(range(DISH_DAYS)))]
-    apps = [{"name": name, "low": sum(r.platform_id == p for r in low_week), "complaints": sum(c.platform_id == p for c in complaints)}
-            for p, name in APP.items()]
-    unsafe = sorted((r for r in low_week if SAFETY.search(r.body or "")), key=lambda r: -r.reviewed_at.timestamp())
-    quote = None
-    if unsafe:
-        r = unsafe[0]
-        text = " ".join(r.body.split())
-        quote = {"text": text[:QUOTE_CHARS] + ("…" if len(text) > QUOTE_CHARS else ""), "outlet": _outlet(r.outlet), "day": r.reviewed_at.astimezone(IST).strftime("%-d %b")}
+    dishes, outlets, _ = _grids(low_week, complaints, vocabulary(brand, end - timedelta(days=VOCAB_DAYS), end))
+    unsafe = [r for r in low_week if SAFETY.search(r.body or "")]
+    latest = max(unsafe, key=lambda r: r.reviewed_at, default=None)
     return {
-        "brand": brand.name, "day": day, "has_complaints": with_complaints,
-        "low": len(low), "low_unreplied": sum(r.reply_status != "replied" for r in low),
-        "complaints": len(cases), "refunds": round(sum(float(c.refund_amount or 0) for c in cases)),
-        "open_count": len(still_open), "open_late": sum(x["late"] for x in still_open),
-        "trend": trend, "apps": [a for a in apps if a["low"] or a["complaints"]],
-        "problems": [(k, label) for k, label, _ in PROBLEMS],
-        "dishes": dishes[:MAX_DISHES], "dishes_more": max(0, len(dishes) - MAX_DISHES),
-        "outlets": outlets[:MAX_OUTLETS], "outlets_more": max(0, len(outlets) - MAX_OUTLETS),
-        "unnamed_reviews": unnamed["reviews"], "unnamed_complaints": unnamed["complaints"],
-        "safety": quote, "safety_count": len(unsafe),
+        "brand": brand.name, "day": day, "has_complaints": with_complaints, "low": low, "complaints": len(cases),
+        "refunds": round(sum(float(c.refund_amount or 0) for c in cases)),
+        "dishes": [_usual(x) for x in dishes[:TOP]], "outlets": [_usual(x) for x in outlets[:TOP]],
+        "unsafe": len(unsafe), "unsafe_at": _outlet(latest.outlet) if latest else "",
     }
 
 
@@ -161,8 +134,8 @@ def _counted(n: int, word: str) -> str:
 
 
 def _headline(d: dict) -> str:
-    parts = ([_counted(d["low"], "low review")] if d["low"] else []) + ([_counted(d["complaints"], "complaint")] if d["complaints"] else [])
-    return " and ".join(parts) or f"{_counted(d['open_count'], 'complaint')} still open"
+    parts = ([_counted(d["low"], "bad review")] if d["low"] else []) + ([_counted(d["complaints"], "complaint")] if d["complaints"] else [])
+    return " and ".join(parts)
 
 
 def render(d: dict) -> tuple[str, str, str]:
@@ -170,10 +143,11 @@ def render(d: dict) -> tuple[str, str, str]:
     when = f"{d['day'].day} {d['day']:%b %Y}"
     subject = f"{d['brand']}: {_headline(d)}, {when}"
     link = d.get("link") or f"{_cfg('SITE_URL', 'https://compass.codeonto.com').rstrip('/')}/#/reviews"  # their own tracked link when sending
-    text = [f"{d['brand']}: what went wrong on {when}", "", _headline(d)]
-    if d["dishes"]:
-        text.append("Dishes, last 7 days: " + ", ".join(f"{x['name']} ({x['complaints'] + x['reviews']})" for x in d["dishes"][:5]))
-    text += ["", f"View the full report: {link}"]
+    text = [f"{d['brand']}: {when}", "", _headline(d)]
+    for title, rows in (("Fix this food (7 days)", d["dishes"]), ("Check these outlets (7 days)", d["outlets"])):
+        if rows:
+            text += ["", title] + [f"- {x['name']}: {x['count']}{', ' + x['problem'] if x['problem'] else ''}" for x in rows]
+    text += ["", f"Open the report: {link}"]
     return subject, "\n".join(text), html_body(d, when, link)
 
 
@@ -195,7 +169,7 @@ def _send_one(brand, day: date, d: dict, pdf: bytes, address: str) -> str | None
 
 
 def _summary(d: dict) -> str:
-    return f"{d['low']} at 1-2★" + (f", {d['complaints']} complaints, {d['open_count']} open" if d["has_complaints"] else "")
+    return f"{d['low']} at 1-2★" + (f", {d['complaints']} complaints" if d["has_complaints"] else "")
 
 
 def send(brand, day: date, to: list[str]) -> tuple[str | None, str]:
