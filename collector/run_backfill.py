@@ -132,8 +132,12 @@ def chunks(start: date, end: date, size: int) -> list[tuple[date, date]]:
     return out
 
 
+# gentler pauses than the daily jobs use, because a backfill asks for a lot at once; anything already set in the environment wins
+GENTLE = {"ORDERS_PACE_SEC": "5,9", "SWIGGY_ORDERS_PACE_SEC": "1.5,3", "PAYOUT_PACE_SEC": "3,6", "SWIGGY_REPORT_BATCH_PAUSE_SEC": "20"}
+
+
 def run_once(platform: str, job: str, ids: list[str], window, pages: int, timeout: int) -> tuple[int, str]:
-    env = {**os.environ, "ONLY_RES_IDS": ",".join(ids), "PYTHONIOENCODING": "utf-8"}
+    env = {**GENTLE, **os.environ, "ONLY_RES_IDS": ",".join(ids), "PYTHONIOENCODING": "utf-8"}
     if window:
         env["BACKFILL_FROM"], env["BACKFILL_TO"] = window[0].isoformat(), window[1].isoformat()
     else:
@@ -160,6 +164,8 @@ def do_task(task: dict, args, done: set[str]) -> str:
         if code == 0 and not errors:
             mark_done(done, key)
             say(f"✅ {what}")
+            if args.pause:
+                time.sleep(args.pause)  # a rest between runs, so the platform never sees them back to back
             return "ok"
         if RATE_LIMIT.search(out) and attempt <= args.max_retries:
             say(f"⏳ {what}: rate limited; waiting {args.rate_wait}s, then trying again")
@@ -192,6 +198,7 @@ def main():
     ap.add_argument("--chunk-days", type=int, default=30, help="days per run (default 30)")
     ap.add_argument("--batch", type=int, default=50, help="outlets per run (default 50)")
     ap.add_argument("--parallel", type=int, default=1, help="runs at once per platform (default 1 = one by one)")
+    ap.add_argument("--pause", type=int, default=30, help="seconds to rest after each finished run (default 30)")
     ap.add_argument("--rate-wait", type=int, default=120, help="seconds to wait after a rate limit (default 120)")
     ap.add_argument("--max-retries", type=int, default=10, help="rate-limit waits per chunk before giving up (default 10)")
     ap.add_argument("--review-pages", type=int, default=200, help="Zomato review pages per outlet (default 200)")
