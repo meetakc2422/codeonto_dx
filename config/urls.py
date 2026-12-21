@@ -14,7 +14,7 @@ def serve(request, path, document_root=None):
 
 
 from apps.metrics import api as metrics
-from apps.metrics import dining_api, freshness, ratings_xlsx, report, snapshot
+from apps.metrics import dining_api, freshness, portfolio, ratings_xlsx, report, snapshot
 from apps.outlets import api as outlets
 from apps.alerts import opens as report_opens, push_api, recipients_api
 from apps.integrations import backfill_api, sessions_api
@@ -81,6 +81,7 @@ api = [
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
     path("staff/report-opens", report_opens.report_opens),
+    path("staff/portfolio", portfolio.portfolio),
     path("staff/menu-watch", menu_changes_api.menu_watch),
     path("staff/menu-notes", menu_changes_api.menu_note),
     path("staff/team-numbers", menu_changes_api.team_numbers),

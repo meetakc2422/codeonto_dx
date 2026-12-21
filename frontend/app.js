@@ -11,6 +11,7 @@ const ICONS = {
   activity: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   discounts: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
   report_opens: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  portfolio: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>',
   internal_menu: '<path d="M7 3v8a2 2 0 0 0 4 0V3M9 3v18M17 3c-2 2-3 4.5-3 8h3v10"/>',
   reply_service: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h7M8.5 14.5h4"/>',
   listings: '<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>',
@@ -285,7 +286,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}<div class="nav-group">Internal</div>${navLink("internal_menu", "Menu & Discounts")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${navLink("internal_menu", "Menu & Discounts")}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -473,6 +474,13 @@ async function render() {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
     try { await renderConsult(page); }
+    catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
+    return;
+  }
+  if (route === "portfolio") {
+    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
+    $("#filters").style.display = "none";
+    try { await renderPortfolio(page); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
@@ -4107,6 +4115,131 @@ async function menuOutlet(outlet) {
 }
 
 // ---------- staff: which clients open the reports we send ----------
+// ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
+const portfolioPage = { month: "", ref: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null };
+// kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
+const PF_METRICS = [
+  { key: "net_sales", label: "Net sales", kind: "inr" },
+  { key: "gross_sales", label: "Gross sales", kind: "inr" },
+  { key: "orders", label: "Orders", kind: "count" },
+  { key: "ad_spend", label: "Ad spend", kind: "inr", neutral: true },
+  { key: "ad_sales", label: "Ad sales", kind: "inr" },
+  { key: "discounts", label: "Discounts", kind: "inr", neutral: true },
+  { key: "discount_pct", label: "Discount % of gross sales", kind: "pct", num: "discounts", den: "gross_sales", lower: true },
+  { key: "roas", label: "Ad return", kind: "x", num: "ad_sales", den: "ad_spend" },
+  { key: "ads_pct", label: "Ads % of net sales", kind: "pct", num: "ad_spend", den: "net_sales", lower: true },
+];
+const pfMetric = () => PF_METRICS.find((m) => m.key === portfolioPage.metric) || PF_METRICS[0];
+const pfWeekStart = (iso) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+// {value, n}: the figure over days from..to (a ratio is total over total), and how many of those days had figures
+function pfRange(series, m, from, to) {
+  const sum = (arr) => { let s = 0, n = 0; for (let i = from; i <= to; i++) if (arr[i] != null) { s += arr[i]; n++; } return { s, n }; };
+  if (m.num) {
+    const a = sum(series[m.num]), b = sum(series[m.den]);
+    return { value: b.s ? (a.s / b.s) * (m.kind === "pct" ? 100 : 1) : null, n: Math.min(a.n, b.n) };
+  }
+  const t = sum(series[m.key]);
+  return { value: t.n ? t.s : null, n: t.n };
+}
+const pfDay = (series, m, i) => pfRange(series, m, i, i).value;
+function pfFmt(v, m, full) {
+  if (v == null) return "–";
+  if (m.kind === "inr") return full ? rupees(v) : compactINR(v);
+  if (m.kind === "count") return inr.format(v);
+  if (m.kind === "x") return `${v.toFixed(2)}x`;
+  return `${v.toFixed(1)}%`;
+}
+const pfDelta = (day, base) => (day == null || !base ? null : ((day - base) / Math.abs(base)) * 100);
+function pfDeltaCell(pct, m) {
+  if (pct == null) return '<span class="muted">–</span>';
+  const good = m.neutral ? null : m.lower ? pct < 0 : pct > 0;
+  const cls = Math.abs(pct) < 0.5 ? "" : good == null ? "" : good ? "pf-up" : "pf-down";
+  return `<span class="${cls}">${pct > 0 ? "+" : ""}${pct.toFixed(0)}%</span>`;
+}
+
+// one sheet row's figures for the chosen metric and reference day
+function pfRow(client, m, d) {
+  const s = client.series, r = d.ref_index;
+  const day = r == null ? null : pfDay(s, m, r);
+  const wtd = r == null ? { value: null, n: 0 } : pfRange(s, m, d.week_from, r);
+  const mtd = r == null ? { value: null, n: 0 } : pfRange(s, m, d.month_from, r);
+  // a total is compared with the average day; a ratio is already an average, so it is compared as it is
+  const avg = (x) => (m.num ? x.value : x.n ? x.value / x.n : null);
+  return { client, day, wtd: wtd.value, mtd: mtd.value, wtdAvg: avg(wtd), mtdAvg: avg(mtd),
+           dw: pfDelta(day, avg(wtd)), dm: pfDelta(day, avg(mtd)) };
+}
+
+function drawPortfolioBody(page) {
+  const d = portfolioPage.data, m = pfMetric(), q = portfolioPage.q.trim().toLowerCase();
+  const clients = d.clients.filter((c) => !q || c.name.toLowerCase().includes(q));
+  const total = { id: 0, name: `All clients (${clients.length})`, series: {} };
+  for (const k of d.metrics) total.series[k] = d.days.map((_, i) => { let s = 0, any = false; for (const c of clients) { const v = c.series[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; });
+  const rows = clients.map((c) => pfRow(c, m, d));
+  const { key, dir } = portfolioPage.sort;
+  const pick = (r) => (key === "name" ? r.client.name.toLowerCase() : r[key]);
+  rows.sort((a, b) => { const x = pick(a), y = pick(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  const days = d.days.map((iso, i) => ({ iso, i })).filter((x) => x.i >= d.month_from);
+  const th = (k, label, cls = "") => `<th class="${cls}" data-sort="${k}">${label}${key === k ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`;
+  const dayHead = days.map(({ iso, i }) => `<th class="${i === d.ref_index ? "pf-ref" : ""}" data-ref="${iso}" title="Compare ${esc(iso)} with the week and month so far">${Number(iso.slice(8))}<small>${new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short" })}</small></th>`).join("");
+  const cells = (client, r) => days.map(({ iso, i }) => {
+    const v = pfDay(client.series, m, i), wk = [0, 6].includes(new Date(iso + "T00:00:00").getDay());
+    return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}">${pfFmt(v, m)}</td>`;
+  }).join("");
+  const line = (client, r, cls) => `<tr class="${cls}"><td class="pf-name" title="${esc(client.name)}">${esc(client.name)}</td>
+    <td class="pf-sum">${pfFmt(r.day, m)}</td><td class="pf-sum">${pfFmt(r.wtd, m)}</td><td class="pf-sum">${pfFmt(r.mtd, m)}</td>
+    <td>${m.num ? "–" : pfFmt(r.wtdAvg, m)}</td><td>${m.num ? "–" : pfFmt(r.mtdAvg, m)}</td><td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>${cells(client, r)}</tr>`;
+  const refLabel = d.ref_index == null ? "–" : new Date(d.ref + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  page.querySelector("#pfBody").innerHTML = rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
+      ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>day</small>`)}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
+      <th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}${dayHead}</tr></thead>
+      <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "")).join("")}</tbody></table></div>`
+    : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>';
+  page.querySelectorAll("[data-sort]").forEach((h) => h.addEventListener("click", () => {
+    const k = h.dataset.sort;
+    portfolioPage.sort = { key: k, dir: portfolioPage.sort.key === k ? -portfolioPage.sort.dir : k === "name" ? 1 : -1 };
+    drawPortfolioBody(page);
+  }));
+  page.querySelectorAll("[data-ref]").forEach((h) => h.addEventListener("click", () => setPortfolioRef(page, h.dataset.ref)));
+}
+
+async function setPortfolioRef(page, iso) {
+  const d = portfolioPage.data, week = pfWeekStart(iso);
+  if (!d.days.includes(week)) { portfolioPage.ref = iso; return loadPortfolio(page); }  // its week began in the month before the figures we hold
+  Object.assign(d, { ref: iso, ref_index: d.days.indexOf(iso), week_from: d.days.indexOf(week) });
+  portfolioPage.ref = iso;
+  drawPortfolioBody(page);
+}
+
+async function loadPortfolio(page) {
+  const body = page.querySelector("#pfBody");
+  body.innerHTML = '<p class="muted">Loading…</p>';
+  const qs = new URLSearchParams();
+  if (portfolioPage.month) qs.set("month", portfolioPage.month);
+  if (portfolioPage.ref) qs.set("date", portfolioPage.ref);
+  portfolioPage.data = await api(`/staff/portfolio${qs.toString() ? `?${qs}` : ""}`);
+  portfolioPage.month = portfolioPage.data.month;
+  portfolioPage.ref = portfolioPage.data.ref;
+  page.querySelector("#pfMonth").value = portfolioPage.month;
+  drawPortfolioBody(page);
+}
+
+async function renderPortfolio(page) {
+  page.innerHTML = `<div class="page-head"><h2>Client portfolio</h2><p class="muted">Every client on one sheet, a column for each day. Click a day to compare it with the week and the month so far (weeks run Monday to Sunday).
+      Zomato and Swiggy are added together: net sales is Zomato sales less its discounts plus Swiggy net sales; gross sales is Zomato sales plus Swiggy net sales and discounts. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can look low. A dash means no figures for that day yet.</p></div>
+    <div class="act-pick act-bar"><div class="seg">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>
+      <input type="month" id="pfMonth" class="pf-month"><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}"></div>
+    <div id="pfBody"></div>`;
+  page.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => {
+    portfolioPage.metric = b.dataset.metric;
+    page.querySelectorAll("[data-metric]").forEach((x) => { x.className = `btn ${x === b ? "blue" : "light"}`; });
+    drawPortfolioBody(page);
+  }));
+  page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
+  page.querySelector("#pfMonth").addEventListener("change", (e) => { if (e.target.value) { portfolioPage.month = e.target.value; portfolioPage.ref = ""; loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this month</h3><p>${esc(userMessage(err))}</p></div>`; }); } });
+  await loadPortfolio(page);
+}
+
 async function renderReportOpens(page) {
   const d = await api("/staff/report-opens");
   const visit = (v) => `<div class="muted">${esc(timeAgo(v.at))} · ${esc(v.ip || "IP removed")} · ${esc(v.device || "unknown device")}${v.automatic ? " · automatic" : v.staff ? " · our staff" : ""}</div>`;

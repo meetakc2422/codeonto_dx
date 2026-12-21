@@ -1,0 +1,103 @@
+from datetime import date
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from apps.masters.models import Industry, Kpi, Platform
+from apps.metrics import portfolio
+from apps.metrics.models import MetricDaily
+from apps.outlets.models import Brand, BrandOutlet, Client
+
+TODAY = date(2026, 12, 19)  # a Saturday
+
+
+class PortfolioTests(TestCase):
+    """The client portfolio sheet: one row per client, one value per day, Zomato and Swiggy made comparable."""
+
+    @classmethod
+    def setUpTestData(cls):
+        industry = Industry.objects.first()
+        cls.client_a = Client.objects.create(name="Alpha Foods")
+        cls.client_b = Client.objects.create(name="Beta Cafe")
+        cls.demo = Client.objects.create(name="Demo Co", is_demo=True)
+        cls.z = BrandOutlet.objects.create(brand=Brand.objects.create(client=cls.client_a, name="A1", industry=industry), outlet_name="Z outlet", city="Delhi")
+        cls.s = BrandOutlet.objects.create(brand=Brand.objects.create(client=cls.client_a, name="A2", industry=industry), outlet_name="S outlet", city="Delhi")
+        cls.b = BrandOutlet.objects.create(brand=Brand.objects.create(client=cls.client_b, name="B1", industry=industry), outlet_name="B outlet", city="Pune")
+        cls.d = BrandOutlet.objects.create(brand=Brand.objects.create(client=cls.demo, name="D1", industry=industry), outlet_name="D outlet", city="Pune")
+        cls.kpi = {k.code: k for k in Kpi.objects.filter(code__in=["gross_revenue", "net_revenue", "discount_given", "delivered_orders", "ad_spend", "ad_sales"])}
+        cls.plat = {p.code: p for p in Platform.objects.filter(code__in=["zomato", "swiggy", "district"])}
+        day = date(2026, 12, 16)
+        # Zomato: sales 1000, discount 100, 10 orders, ads 80 for 400.  Swiggy: net sales 500, discount 50, 5 orders
+        cls.put(cls.z, "zomato", day, gross_revenue=1000, discount_given=100, delivered_orders=10, ad_spend=80, ad_sales=400)
+        cls.put(cls.s, "swiggy", day, net_revenue=500, discount_given=50, delivered_orders=5)
+        cls.put(cls.s, "swiggy", date(2026, 12, 15), net_revenue=300, delivered_orders=3)
+        cls.put(cls.b, "zomato", date(2026, 11, 30), gross_revenue=200, delivered_orders=2)
+        cls.put(cls.b, "district", day, gross_revenue=9999, delivered_orders=99)  # dining: left out
+        cls.put(cls.d, "zomato", day, gross_revenue=7777, delivered_orders=7)      # a demo client: left out
+        cls.user = get_user_model().objects.create_user("ops", password="x", is_staff=True)
+        cls.plain = get_user_model().objects.create_user("client", password="x")
+
+    @classmethod
+    def put(cls, outlet, platform, day, **kpis):
+        for code, value in kpis.items():
+            MetricDaily.objects.create(outlet=outlet, platform=cls.plat[platform], kpi=cls.kpi[code], metric_date=day, value=Decimal(value))
+
+    def sheet(self, month=date(2026, 12, 1), ref=date(2026, 12, 16)):
+        return portfolio.build(month, ref, today=TODAY)
+
+    def row(self, sheet, name):
+        return next(c for c in sheet["clients"] if c["name"] == name)
+
+    def at(self, sheet, name, metric, day):
+        return self.row(sheet, name)["series"][metric][sheet["days"].index(day)]
+
+    def test_net_and_gross_sales_put_both_platforms_on_the_same_footing(self):
+        s = self.sheet()
+        self.assertEqual(self.at(s, "Alpha Foods", "net_sales", "2026-12-16"), 900 + 500)     # Zomato sales - discount, Swiggy net
+        self.assertEqual(self.at(s, "Alpha Foods", "gross_sales", "2026-12-16"), 1000 + 550)  # Zomato sales, Swiggy net + discount
+        self.assertEqual(self.at(s, "Alpha Foods", "orders", "2026-12-16"), 15)
+        self.assertEqual(self.at(s, "Alpha Foods", "ad_spend", "2026-12-16"), 80)
+        self.assertEqual(self.at(s, "Alpha Foods", "ad_sales", "2026-12-16"), 400)
+        self.assertEqual(self.at(s, "Alpha Foods", "discounts", "2026-12-16"), 100 + 50)
+
+    def test_a_day_without_figures_is_null_not_zero(self):
+        s = self.sheet()
+        self.assertIsNone(self.at(s, "Alpha Foods", "net_sales", "2026-12-17"))
+        self.assertEqual(self.at(s, "Alpha Foods", "net_sales", "2026-12-15"), 300)  # Swiggy only that day
+        self.assertIsNone(self.at(s, "Alpha Foods", "ad_spend", "2026-12-15"))
+
+    def test_dining_and_demo_clients_are_left_out(self):
+        s = self.sheet()
+        self.assertEqual({c["name"] for c in s["clients"]}, {"Alpha Foods"})  # Beta has only November + dining; Demo is demo
+        s = self.sheet(month=date(2026, 11, 1), ref=date(2026, 11, 30))
+        self.assertEqual({c["name"] for c in s["clients"]}, {"Beta Cafe"})
+        self.assertEqual(self.at(s, "Beta Cafe", "gross_sales", "2026-11-30"), 200)
+
+    def test_the_days_cover_the_week_when_it_starts_in_the_month_before(self):
+        # 2 Dec 2026 is a Wednesday: its week started on Monday 30 Nov
+        s = self.sheet(ref=date(2026, 12, 2))
+        self.assertEqual(s["days"][0], "2026-11-30")
+        self.assertEqual(s["month_from"], 1)
+        self.assertEqual(s["week_from"], 0)
+        self.assertEqual(s["days"][s["ref_index"]], "2026-12-02")
+
+    def test_the_sheet_stops_at_today(self):
+        self.assertEqual(self.sheet()["days"][-1], "2026-12-19")
+
+    def test_only_staff_can_open_it(self):
+        c = APIClient()
+        c.force_authenticate(self.plain)
+        self.assertEqual(c.get("/api/staff/portfolio").status_code, 403)
+        c.force_authenticate(self.user)
+        r = c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["metrics"], portfolio.METRICS)
+
+    def test_a_future_month_or_a_date_outside_the_month_is_refused(self):
+        c = APIClient()
+        c.force_authenticate(self.user)
+        self.assertEqual(c.get("/api/staff/portfolio", {"month": "2099-01"}).status_code, 400)
+        self.assertEqual(c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-11-30"}).status_code, 400)
+        self.assertEqual(c.get("/api/staff/portfolio", {"month": "december"}).status_code, 400)

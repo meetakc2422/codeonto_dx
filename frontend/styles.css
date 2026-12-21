@@ -2069,3 +2069,22 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .mn-outs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; padding: 8px 0 2px 24px; }
 .mn-noterow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .mn-note { flex: 1; min-width: 200px; }
 .mn-team { margin-bottom: 14px; } .mn-team .mn-noterow { max-width: 520px; flex-wrap: nowrap; } .mn-team .mn-noterow input { flex: 1; min-width: 0; }
+
+/* client portfolio: a sheet, one row per client and one column per day */
+.pf-month { height: 38px; border: 1px solid var(--border); border-radius: 10px; padding: 0 10px; }
+.pf-wrap { overflow: auto; max-height: 72vh; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.pf-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+.pf-table th, .pf-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); border-right: 1px solid #f0f2f6; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.pf-table thead th { position: sticky; top: 0; z-index: 2; background: #f7f9fc; cursor: pointer; text-transform: none; letter-spacing: 0; font-size: 12px; line-height: 1.25; }
+.pf-table thead th small { display: block; font-weight: 400; font-size: 10.5px; color: var(--muted); }
+.pf-table .pf-name { position: sticky; left: 0; z-index: 1; background: #fff; text-align: left; min-width: 190px; max-width: 250px; overflow: hidden; text-overflow: ellipsis; border-right: 2px solid var(--border); }
+.pf-table thead .pf-name { z-index: 3; background: #f7f9fc; }
+.pf-table td.pf-sum { background: #f4f7fb; font-weight: 600; }
+.pf-table td.pf-wknd { background: #fafbfd; }
+.pf-table td.pf-ref, .pf-table th.pf-ref { background: #eaf2ff; }
+.pf-table thead th.pf-ref { background: #d6e6ff; color: var(--blue); }
+.pf-table td.pf-none { color: #b8c0cc; }
+.pf-total td { font-weight: 700; background: #eaf7ef; }
+.pf-total td.pf-name { background: #eaf7ef; }
+.pf-up { color: var(--green); font-weight: 600; }
+.pf-down { color: var(--red); font-weight: 600; }
