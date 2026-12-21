@@ -1,6 +1,8 @@
 """Staff page 'Discounts': the coupons each of our outlets shows on Zomato and Swiggy right now (read by the collector every
 2 hours), the list of coupons that are meant to run, and what appeared or vanished lately."""
 
+import re
+
 from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
@@ -12,6 +14,7 @@ from apps.outlets.models import BrandOutlet
 from .models import PLATFORMS, ExpectedOffer, OfferChange, OutletOffers
 
 CHANGES_SHOWN = 100
+PERCENT = re.compile(r"(\d{1,2})\s*%(\s*off)?", re.I)  # an entry "50%" means any 50% off offer
 
 
 def _staff(request):
@@ -21,7 +24,16 @@ def _staff(request):
 
 def offer_key(code: str, text: str) -> str:
     """Same as the collector: the code, or the text when there is none."""
+    said = (code or text or "").strip()
+    if m := PERCENT.fullmatch(said):
+        return f"{m[1]}%"
     return (code or "").strip().upper() or " ".join((text or "").lower().split())
+
+
+def running_keys(offers: list) -> set:
+    """Every key the offers on a listing answer to: each one's own, and the percentage it takes off. Same as the collector."""
+    own = {offer_key(x.get("code"), x.get("text")) for x in offers} | {offer_key("", x.get("text")) for x in offers if x.get("text")}
+    return own | {f"{n}%" for x in offers for n in re.findall(r"(?<!\d)(\d{1,2})\s*%\s*off", x.get("text") or "", re.I)}
 
 
 def _outlet_name(o: BrandOutlet) -> str:
@@ -48,7 +60,7 @@ def discounts(request):
             if not getattr(o, f"{code}_id", None) and not live.get((o.id, code)):
                 continue
             r = live.get((o.id, code))
-            running = {offer_key(x.get("code"), x.get("text")) for x in (r.offers if r else [])}
+            running = running_keys(r.offers if r else [])
             exp = [{"id": e.id, "code": e.code, "text": e.text, "is_active": e.is_active,
                     "missing": bool(r) and e.is_active and e.key not in running} for e in expected.get((o.id, code), [])]
             missing = sum(1 for e in exp if e["missing"])
@@ -77,8 +89,11 @@ def bulk_expected(request):
     wanted = {}
     for line in data.get("coupons") or []:
         line = " ".join(str(line).split())
-        if line:  # one word is a code; a sentence is an offer with no code
-            code, text = ("", line[:300]) if " " in line else (line.upper()[:60], "")
+        if line:  # "50%" or "50% off" is any offer of that size; one other word is a code; a sentence is an offer with no code
+            if PERCENT.fullmatch(line):
+                code, text = offer_key("", line), ""
+            else:
+                code, text = ("", line[:300]) if " " in line else (line.upper()[:60], "")
             wanted[offer_key(code, text)[:300]] = (code, text)
     if mode not in ("add", "replace", "remove") or not platforms or not wanted:
         return Response({"detail": "Choose a platform and enter at least one coupon."}, status=400)

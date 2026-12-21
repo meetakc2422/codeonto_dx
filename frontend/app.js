@@ -3893,7 +3893,7 @@ function bulkCouponsHtml(brand, rows) {
     <p class="muted">Changes the list of coupons meant to run, which ops are alerted about. It doesn't change anything on Zomato or Swiggy.</p>
     <form id="dscBulk"><div class="act-pick"><select id="dscScope"><option value="">All outlets of ${esc(state.config?.brand?.name || "this brand")} (${outlets.length})</option>${outlets.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join("")}</select>
       <label><input type="checkbox" name="dscOn" value="zomato" checked> Zomato</label><label><input type="checkbox" name="dscOn" value="swiggy" checked> Swiggy</label></div>
-      <textarea id="dscCodes" rows="4" style="width:100%;max-width:520px" placeholder="One per line: a code such as WELCOME50, or an offer's text such as Items starting at ₹99" aria-label="Coupons"></textarea>
+      <textarea id="dscCodes" rows="4" style="width:100%;max-width:520px" placeholder="One per line: 50% (any 50% off offer), a code such as WELCOME50, or an offer's text such as Items starting at ₹99" aria-label="Coupons"></textarea>
       <div class="act-pick"><button class="btn blue" name="mode" value="add">Add these</button><button class="btn light" name="mode" value="replace">Replace the list</button><button class="btn light" name="mode" value="remove">Remove these</button></div></form></div>`;
 }
 async function renderDiscounts(page) {

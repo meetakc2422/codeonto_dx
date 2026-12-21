@@ -13,6 +13,7 @@ believed after a second read a few seconds later still lacks it, because the app
 import html
 import json
 import os
+import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ from .common import log
 
 RECHECK_WAIT_SEC = cfg.integer("OFFERS_RECHECK_WAIT_SEC", 20)
 REMIND_HOURS = cfg.integer("OFFERS_REMIND_HOURS", 6)  # a missing coupon is mailed again this often until it is back
+PERCENT = re.compile(r"(\d{1,2})\s*%(\s*off)?", re.I)
 PAUSE_SEC = cfg.integer("OFFERS_PAUSE_SEC", 1)  # at least this long between any two calls to the app, so it is never hit in a burst
 
 
@@ -70,7 +72,16 @@ def locate(platform: str, row: dict, from_pin, from_text) -> dict | None:
 
 def key(offer: dict) -> str:
     """What makes an offer the same offer on the next check."""
+    said = (offer.get("code") or offer.get("text") or "").strip()
+    if m := PERCENT.fullmatch(said):
+        return f"{m[1]}%"
     return (offer.get("code") or "").strip().upper() or " ".join((offer.get("text") or "").lower().split())
+
+
+def running_keys(offers: list[dict]) -> set:
+    """Every key the offers on a listing answer to: each one's own, and the percentage it takes off (an expected "50%" means any
+    50% off offer). Same as the site's Discounts page."""
+    return {key(o) for o in offers} | {key({"text": o["text"]}) for o in offers if o.get("text")} | {f"{n}%" for o in offers for n in re.findall(r"(?<!\d)(\d{1,2})\s*%\s*off", o.get("text") or "", re.I)}
 
 
 def clean(offers: list[dict]) -> list[dict]:
@@ -165,7 +176,7 @@ def seed(platform: str, target: dict, offers: list[dict]) -> int:
 def missing(platform: str, target: dict, offers: list[dict], now: datetime) -> list[dict]:
     """Expected offers that are not on the listing and are due a mail (never mailed, or not for REMIND_HOURS). Marks them mailed;
     an expected offer that is back has its mailed time cleared, so a later loss is mailed at once."""
-    running = {key(o) for o in offers}
+    running = running_keys(offers)
     due = []
     with db.transaction() as cur:
         cur.execute("SELECT id, key, code, text, last_alerted_at FROM expected_offers WHERE outlet_id = %s AND platform = %s AND is_active",

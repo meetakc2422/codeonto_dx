@@ -69,6 +69,13 @@ class DiscountsApi(TestCase):
         self.assertEqual(codes(), ["NEW10"])
         self.assertEqual(self.api(self.other).post("/api/staff/discounts/bulk", {}, format="json").status_code, 403)
 
+    def test_a_percentage_means_any_offer_of_that_size(self):
+        OutletOffers.objects.update(offers=[{"text": "50% OFF up to ₹100", "code": "ABC"}, {"text": "150% OFF", "code": ""}])
+        self.api(self.staff).post("/api/staff/discounts/bulk", {"outlet_id": self.outlet.id, "platforms": ["zomato"], "coupons": ["50% off", "70%", "50% OFF up to ₹100", "50% OFF up to ₹200"], "mode": "add"}, format="json")
+        row = self.api(self.staff).get("/api/staff/discounts").json()["rows"][0]
+        self.assertEqual({e["code"] or e["text"]: e["missing"] for e in row["expected"]},
+                         {"50%": False, "70%": True, "50% OFF up to ₹100": False, "50% OFF up to ₹200": True})  # a full line also pins the cap
+
     def test_changes_are_listed(self):
         OfferChange.objects.create(outlet=self.outlet, platform="zomato", kind="removed", code="SAVE100", seen_at=timezone.now() - timedelta(hours=1))
         self.assertEqual(self.api(self.staff).get("/api/staff/discounts").json()["changes"][0]["code"], "SAVE100")
