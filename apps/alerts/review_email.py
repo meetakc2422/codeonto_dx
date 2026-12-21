@@ -71,9 +71,9 @@ def _week(d: dict) -> str:
     qs = w.get("quotes") or {}
     if qs.get("safety"):
         q = qs["safety"][0]
-        lines.append(f'<div style="background:#fdecec;border-left:4px solid {RED};padding:8px 10px;margin:0 0 8px;font-size:13px;line-height:19px"><b style="color:{RED}">Food safety:</b> '
+        lines.append(f'<div style="background:#fdecec;border-left:4px solid {RED};padding:8px 10px;margin:0 0 8px;font-size:13px;line-height:19px"><b style="color:{RED}">Food safety, {w.get("safety_count", len(qs["safety"]))} in 7 days:</b> '
                      f'“{e(q["text"])}” <span style="color:{GREY}">· {e(q["outlet"])} · {e(q["app"])} · {e(q["day"])}</span>'
-                     + (f' <span style="color:{GREY}">(+{len(qs["safety"]) - 1} more in the report)</span>' if len(qs["safety"]) > 1 else "") + "</div>")
+                     + (f' <span style="color:{GREY}">(+{w.get("safety_count", len(qs["safety"])) - 1} more in the report)</span>' if w.get("safety_count", 1) > 1 else "") + "</div>")
     if w.get("small"):
         for key, label, color in (("praised", "Praised", GREEN), ("complained", "Complained about", RED)):
             for q in (qs.get(key) or [])[:2]:

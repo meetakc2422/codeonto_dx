@@ -118,10 +118,10 @@ class ReviewReportTests(TestCase):
         self.complaint()
         w = review_report.build(self.brand, self.day)["week"]
         self.assertEqual(w["reviews"], 4)
-        self.assertEqual(w["praised"][0], {"name": "Taste", "count": 2})
-        self.assertEqual(w["criticised"][0], {"name": "Cold food", "count": 2})
-        self.assertIn({"name": "Packaging", "count": 1}, w["criticised"])
-        self.assertEqual((w["complaints"], w["complaint_types"]), (1, [{"name": "Missing items", "count": 1}]))
+        self.assertEqual(w["praised"][0], {"name": "Taste", "count": 2, "top": None})
+        self.assertEqual(w["criticised"][0], {"name": "Cold food", "count": 2, "top": None})
+        self.assertIn({"name": "Packaging", "count": 1, "top": None}, w["criticised"])
+        self.assertEqual((w["complaints"], w["complaint_types"]), (1, [{"name": "Missing items", "count": 1, "top": None}]))
         d = review_report.build(self.brand, self.day)
         html = review_report.render({**d, "link": "https://x.test/r/abc"})[2]
         for part in ("last 7 days", "Praised:", "Tasty food and quick service", "Complained about:", "Food was cold and the packing was bad", "Complaints raised:"):
@@ -143,7 +143,7 @@ class ReviewReportTests(TestCase):
         self.assertEqual(q["safety"][1]["day"], (self.day - timedelta(days=6)).strftime("%-d %b"))
         d = review_report.build(self.brand, self.day)
         html = review_report.render({**d, "link": "https://x.test/r/abc"})[2]
-        for part in ("Food safety:", "Found a hair in the burger", "good food, good ambience"):
+        for part in ("Food safety, 2 in 7 days:", "Found a hair in the burger", "good food, good ambience"):
             self.assertIn(part, html)
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
@@ -155,6 +155,25 @@ class ReviewReportTests(TestCase):
         self.assertFalse(d["week"]["small"])
         self.assertEqual(len(d["week"]["quotes"]["safety"]), 1)
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
+
+    def test_a_big_week_names_the_worst_outlet_and_counts_every_illness_review(self):
+        from apps.outlets.models import BrandOutlet
+        others = [BrandOutlet.objects.create(brand=self.brand, outlet_name=f"Shop {i}", area=f"Area {i}", city="Delhi") for i in range(4)]
+        for i in range(20):
+            self.review(5, "Tasty food")
+        for o in others[:2]:
+            for _ in range(3):
+                Review.objects.create(outlet=o, platform=Platform.objects.get(pk="zomato"), external_review_id=f"c{o.pk}{_}", rating=2, body="Food was cold", reviewed_at=self.review(5, "x").reviewed_at)
+        for o in others:
+            Review.objects.create(outlet=o, platform=Platform.objects.get(pk="swiggy"), external_review_id=f"s{o.pk}", rating=1, body="I vomited after eating", reviewed_at=self.review(5, "y").reviewed_at)
+        w = review_report.build(self.brand, self.day)["week"]
+        self.assertFalse(w["small"])
+        self.assertEqual((w["safety_count"], len(w["quotes"]["safety"]), len(w["safety_outlets"])), (4, 3, 4))
+        cold = next(x for x in w["criticised"] if x["name"] == "Cold food")
+        self.assertEqual(cold["count"], 6)
+        self.assertEqual(cold["top"]["count"], 3)
+        pdf = review_report.build_review_pdf(review_report.build(self.brand, self.day))
+        self.assertTrue(pdf.startswith(b"%PDF"))
 
     def test_the_email_is_short_and_links_to_the_full_report(self):
         self.review(1, "Awful meal")

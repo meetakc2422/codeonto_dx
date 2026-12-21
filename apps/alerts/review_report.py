@@ -89,6 +89,7 @@ def week_voice(brand, day: date, with_complaints: bool) -> dict:
     end = datetime.combine(day, time(0), tzinfo=IST) + timedelta(days=1)
     start = end - timedelta(days=WEEK_DAYS)
     praised, criticised, reviews = Counter(), Counter(), 0
+    where_bad, where_good = defaultdict(Counter), defaultdict(Counter)  # topic -> outlet -> mentions: names the worst outlet for each topic
     quotes = {"safety": [], "praised": [], "complained": []}
     rows = Review.objects.filter(outlet__brand=brand, outlet__is_active=True, reviewed_at__gte=start, reviewed_at__lt=end).select_related("outlet").order_by("-reviewed_at")
     for r in rows:
@@ -109,17 +110,31 @@ def week_voice(brand, day: date, with_complaints: bool) -> dict:
         for t in keyword_topics(body or ""):
             if rating >= 4 and t in PRAISE:
                 praised[t] += 1
+                where_good[t][_outlet(r.outlet)] += 1
             elif rating < 3:
                 criticised[t] += 1
-    types = Counter()
+                where_bad[t][_outlet(r.outlet)] += 1
+    types, where_type = Counter(), defaultdict(Counter)
     if with_complaints:
-        types.update(Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).values_list("issue_type", flat=True))
-    named = lambda c: [{"name": TOPIC_LABELS[t], "count": n} for t, n in c.most_common(TOP_TOPICS)]
-    return {"days": WEEK_DAYS, "reviews": reviews, "praised": named(praised), "criticised": named(criticised),
+        for c in Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).select_related("outlet"):
+            types[c.issue_type] += 1
+            where_type[c.issue_type][_outlet(c.outlet)] += 1
+
+    def top_of(where):
+        """The outlet with most mentions, only worth naming when there is more than one outlet to choose from."""
+        if len(where) < 2:
+            return None
+        name, n = where.most_common(1)[0]
+        return {"outlet": name, "count": n}
+
+    named = lambda c, w: [{"name": TOPIC_LABELS[t], "count": n, "top": top_of(w[t])} for t, n in c.most_common(TOP_TOPICS)]
+    safety_outlets = sorted({q["outlet"] for q in quotes["safety"]})
+    return {"days": WEEK_DAYS, "reviews": reviews, "praised": named(praised, where_good), "criticised": named(criticised, where_bad),
+            "safety_count": len(quotes["safety"]), "safety_outlets": safety_outlets,
             "quotes": {"safety": quotes["safety"][:QUOTES], "praised": sorted(quotes["praised"], key=lambda q: -q["stars"])[:QUOTES], "complained": quotes["complained"][:QUOTES],
                        "praised_more": max(0, len(quotes["praised"]) - QUOTES), "complained_more": max(0, len(quotes["complained"]) - QUOTES)},
             "small": reviews < SMALL_WEEK,
-            "complaints": sum(types.values()), "complaint_types": [{"name": ISSUE.get(t, t.replace("_", " ").title()), "count": n} for t, n in types.most_common()]}
+            "complaints": sum(types.values()), "complaint_types": [{"name": ISSUE.get(t, t.replace("_", " ").title()), "count": n, "top": top_of(where_type[t])} for t, n in types.most_common()]}
 
 
 def status(o: dict) -> str:

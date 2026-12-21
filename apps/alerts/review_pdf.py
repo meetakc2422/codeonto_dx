@@ -18,16 +18,16 @@ AMBER = colors.HexColor("#E8910C")
 CARD, LINE = colors.HexColor("#F5F7FB"), colors.HexColor("#E3E8F0")
 RED_BG, AMBER_BG, GREEN_BG = colors.HexColor("#FDECEC"), colors.HexColor("#FFF4E0"), colors.HexColor("#E8F7EE")
 STAR_COLOR = {5: GREEN, 4: colors.HexColor("#6CBF84"), 3: AMBER, 2: colors.HexColor("#F2735F"), 1: RED}
-MARGIN = 12 * mm
+MARGIN = 10 * mm
 W = A4[0] - 2 * MARGIN
-GAP = 8
+GAP = 6
 
 
 def _style(name, size, font=F, color=NAVY, lead=None, **kw):
     return ParagraphStyle(name, fontName=font, fontSize=size, leading=lead or size * 1.3, textColor=color, **kw)
 
 
-H = _style("h", 11, FB, spaceBefore=10, spaceAfter=5, keepWithNext=True)
+H = _style("h", 10, FB, spaceBefore=7, spaceAfter=3, keepWithNext=True)
 BODY, SMALL = _style("b", 8.5), _style("s", 7.5, color=GREY)
 HEAD = _style("th", 7.5, FS, colors.white)
 
@@ -56,11 +56,11 @@ def _delta(now, before, good_when_up: bool):
 
 
 def _kpi(w, label, value, color, delta, week):
-    d = _card(w, 72)
-    _text(d, 10, 56, label, 7.5, FS, GREY)
-    _text(d, 10, 31, value, 21, FB, color)
-    _text(d, 10, 18, delta[0], 6.8, FS, delta[1])
-    _text(d, 10, 8, week, 6.5, F, GREY)
+    d = _card(w, 56)
+    _text(d, 9, 44, label, 7, FS, GREY)
+    _text(d, 9, 25, value, 18, FB, color)
+    _text(d, 9, 14, delta[0], 6.8, FS, delta[1])
+    _text(d, 9, 5, week, 6.3, F, GREY)
     return d
 
 
@@ -98,7 +98,7 @@ def _row(drawings):
 def _donut(w, h, stars):
     d = _card(w, h, "Star ratings")
     total = sum(stars.values())
-    cx, cy, r = 62, (h - 20) / 2, 44
+    cx, cy, r = 52, (h - 20) / 2, 34
     angle = 90.0
     for n, count in stars.items():
         if not count:
@@ -111,13 +111,13 @@ def _donut(w, h, stars):
         angle -= sweep
     if not total:
         d.add(Wedge(cx, cy, r, 0, 360, fillColor=LINE, strokeColor=None))
-    d.add(Wedge(cx, cy, 27, 0, 360, fillColor=CARD, strokeColor=None))
-    _text(d, cx, cy - 1, str(total), 15, FB, NAVY, "middle")
-    _text(d, cx, cy - 11, "rated", 6.5, F, GREY, "middle")
+    d.add(Wedge(cx, cy, 21, 0, 360, fillColor=CARD, strokeColor=None))
+    _text(d, cx, cy - 1, str(total), 13, FB, NAVY, "middle")
+    _text(d, cx, cy - 9, "rated", 6, F, GREY, "middle")
     for i, (n, count) in enumerate(stars.items()):
-        y = cy + 30 - i * 15
-        d.add(Rect(122, y, 8, 8, rx=2, ry=2, fillColor=STAR_COLOR[n], strokeColor=None))
-        _text(d, 135, y + 1, f"{n} ★", 8, FS)
+        y = cy + 26 - i * 12.5
+        d.add(Rect(100, y, 8, 8, rx=2, ry=2, fillColor=STAR_COLOR[n], strokeColor=None))
+        _text(d, 113, y + 1, f"{n} ★", 8, FS)
         _text(d, w - 12, y + 1, f"{count}  ({round(100 * count / total) if total else 0}%)", 8, F, GREY, "end")
     return d
 
@@ -176,34 +176,38 @@ SHOWN = 5       # bars per list; the rest are counted
 def _list(ops, x, top, w, label, color, tint, items, reviews):
     """Queue the drawing of one list (label, then chips or bars) at offset `top` from the top of the card; return its height."""
     ops.append(("text", x, top + 9, label, 8.5, FB, color, "start"))
-    start = top + 18
+    start = top_y = top + 15
     if not items:
         ops.append(("text", x, start + 8, "Nothing stood out.", 7.5, F, GREY, "start"))
-        return 30
-    if sum(n for _, n in items) <= LOW_DATA:
+        return 28
+    if sum(n for _, n, _ in items) <= LOW_DATA:
         cx, row = x, 0
-        for name, n in items:
+        for name, n, _ in items:
             text = f"{name} ×{n}"
             wd = stringWidth(text, F, 7.5) + 14
             if cx + wd > x + w and cx > x:
                 cx, row = x, row + 1
-            ops.append(("rect", cx, start + row * 20, wd, 15, tint))
-            ops.append(("text", cx + 7, start + row * 20 + 10.5, text, 7.5, FS, color, "start"))
+            ops.append(("rect", cx, start + row * 18, wd, 14, tint))
+            ops.append(("text", cx + 7, start + row * 18 + 10, text, 7.5, FS, color, "start"))
             cx += wd + 5
-        return 18 + (row + 1) * 20
-    scale = max(max(n for _, n in items), SHOWN)
+        return 15 + (row + 1) * 18
+    scale = max(max(n for _, n, _ in items), SHOWN)
     room = w * 0.55 - 50
-    for i, (name, n) in enumerate(items[:SHOWN]):
-        y = start + i * 16
+    y = start
+    for name, n, top in items[:SHOWN]:
         ops.append(("text", x, y + 8, name[:22], 7.5, F, NAVY, "start"))
         ops.append(("rect", x + w * 0.45, y + 1, room, 7, LINE))
         ops.append(("rect", x + w * 0.45, y + 1, max(6, room * n / scale), 7, color))
         share = f" · {round(100 * n / reviews)}%" if reviews else ""
         ops.append(("text", x + w, y + 8, f"{n}{share}", 7.5, FB, NAVY, "end"))
+        if top:
+            ops.append(("text", x, y + 16, f"mostly {top['outlet'][:26]} ({top['count']})", 6.5, F, GREY, "start"))
+        y += 20 if top else 13.5
     more = len(items) - SHOWN
     if more > 0:
-        ops.append(("text", x, start + SHOWN * 16 + 8, f"+ {more} more", 7, F, GREY, "start"))
-    return 18 + min(len(items), SHOWN) * 16 + (12 if more > 0 else 0)
+        ops.append(("text", x, y + 6, f"+ {more} more", 7, F, GREY, "start"))
+        y += 10
+    return y - top_y + 6
 
 
 def _voice(data):
@@ -211,20 +215,21 @@ def _voice(data):
     say, scaled bars when there is a lot, and a note when the week has few reviews."""
     week, ops = data["week"], []
     cw, reviews = (W - 20 - 20) / 2, week["reviews"]
-    left = _list(ops, 10, 40, cw, "Praised", GREEN, GREEN_BG, [(x["name"], x["count"]) for x in week["praised"]], reviews)
-    right = _list(ops, 10 + cw + 20, 40, cw, "Complained about", RED, RED_BG, [(x["name"], x["count"]) for x in week["criticised"]], reviews)
-    height = 40 + max(left, right)
+    tup = lambda xs: [(x["name"], x["count"], x.get("top")) for x in xs]
+    left = _list(ops, 10, 28, cw, "Praised", GREEN, GREEN_BG, tup(week["praised"]), reviews)
+    right = _list(ops, 10 + cw + 20, 28, cw, "Complained about, and where", RED, RED_BG, tup(week["criticised"]), reviews)
+    height = 28 + max(left, right)
     if data["has_complaints"]:
-        types = [(x["name"], x["count"]) for x in week["complaint_types"]]
+        types = tup(week["complaint_types"])
         if types:
-            height += 8 + _list(ops, 10, height + 8, W - 20, f"Complaints raised ({week['complaints']})", RED, RED_BG, types, week["complaints"])
+            height += 4 + _list(ops, 10, height + 4, W - 20, f"Complaints raised ({week['complaints']})", RED, RED_BG, types, week["complaints"])
         else:
-            ops.append(("text", 10, height + 20, "No complaints raised in the last 7 days.", 7.5, F, GREEN, "start"))
-            height += 30
-    height += 10
-    d = _card(W, height, "What customers said, last 7 days")
-    hint = " · few reviews, so read these as hints" if reviews < 15 else ""
-    _text(d, 10, height - 28, f"Based on {reviews} review{'s' if reviews != 1 else ''} this week{hint}", 7, F, GREY)
+            ops.append(("text", 10, height + 16, "No complaints raised in the last 7 days.", 7.5, F, GREEN, "start"))
+            height += 24
+    height += 4
+    d = _card(W, height)
+    _text(d, 10, height - 14, "What customers said, last 7 days", 9, FB)
+    _text(d, W - 10, height - 14, f"{reviews} review{'s' if reviews != 1 else ''}", 7.5, F, GREY, "end")
     for op in ops:
         if op[0] == "text":
             _, x, off, s, size, font, color, anchor = op
@@ -236,22 +241,28 @@ def _voice(data):
 
 
 def _quote(q, color):
-    return [Paragraph(f'“{escape(q["text"])}”', BODY),
-            Paragraph(f'<font color="{color}" name="{FB}">{q["stars"]} ★</font> · {escape(q["outlet"])} · {escape(q["app"])} · {q["day"]}', SMALL), Spacer(1, 5)]
+    """The customer's words with who, where and when in small grey type after them: one paragraph, not two."""
+    meta = f'<font size="6.8" color="#6B7585">  <font color="{color}" name="{FB}">{q["stars"]} ★</font> · {escape(q["outlet"])} · {escape(q["app"])} · {q["day"]}</font>'
+    return [Paragraph(f'“{escape(q["text"])}”{meta}', BODY), Spacer(1, 2.5)]
 
 
 def _safety_cards(data):
-    """A reported illness or something unsafe in the food: always on top, in the customer's own words."""
-    qs = (data.get("week") or {}).get("quotes", {}).get("safety") or []
+    """A review that says the food made someone ill or was unsafe: always on top, in the customer's own words, with how many and where."""
+    week = data.get("week") or {}
+    qs = week.get("quotes", {}).get("safety") or []
     if not qs:
         return []
-    cells = [Paragraph(f'<font color="#C4302B" name="{FB}">Food safety: a customer says the food made them ill or was unsafe</font>', _style("fs", 9, FB, RED))]
+    n, outlets = week["safety_count"], week["safety_outlets"]
+    where = ", ".join(outlets[:3]) + (f" and {len(outlets) - 3} more" if len(outlets) > 3 else "")
+    head = f'{n} review{"s" if n != 1 else ""} in the last 7 days {"says" if n == 1 else "say"} the food made someone ill or was unsafe · {escape(where)}'
+    cells = [Paragraph(f'<font color="#C4302B" name="{FB}">Food safety: {head}</font>', _style("fs", 8.5, FB, RED)), Spacer(1, 3)]
     for q in qs:
         cells += _quote(q, "#C4302B")
-    cells.append(Paragraph("Check the batch and the outlet today, and reply to the customer.", SMALL))
+    tail = (f"+ {n - len(qs)} more on the Reviews page. " if n > len(qs) else "") + "Check the batch and the outlet today, and reply to the customer."
+    cells.append(Paragraph(tail, SMALL))
     t = Table([[cells]], colWidths=[W])
-    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), RED_BG), ("LINEBEFORE", (0, 0), (0, -1), 4, RED), ("LEFTPADDING", (0, 0), (-1, -1), 10),
-                           ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), RED_BG), ("LINEBEFORE", (0, 0), (0, -1), 4, RED), ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                           ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
     return [t, Spacer(1, GAP)]
 
 
@@ -261,7 +272,7 @@ def _voice_quotes(data):
     qs = week["quotes"]
 
     def side(title, color, items, more, empty):
-        cells = [Paragraph(f'<font name="{FB}" color="{color}">{title}</font>', _style("vt", 8.5, FB, color)), Spacer(1, 4)]
+        cells = [Paragraph(f'<font name="{FB}" color="{color}">{title}</font>', _style("vt", 8.5, FB, color)), Spacer(1, 2)]
         for q in items:
             cells += _quote(q, color)
         if more:
@@ -273,22 +284,23 @@ def _voice_quotes(data):
     inner = Table([[side("Praised", "#12803F", qs["praised"], qs["praised_more"], "No written praise this week."),
                     side("Complained about", "#C4302B", qs["complained"], qs["complained_more"], "No written complaints this week.")]],
                   colWidths=[(W - 20) / 2] * 2)
-    inner.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, 0), 14)]))
-    rows = [[Paragraph(f'<font name="{FB}">What customers said, last 7 days</font>', _style("vh", 10, FB))],
-            [Paragraph(f"Based on {week['reviews']} review{'s' if week['reviews'] != 1 else ''} this week", SMALL)], [inner]]
+    inner.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, 0), 12),
+                               ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    rows = [[Paragraph(f'<font name="{FB}">What customers said, last 7 days</font>  <font size="7" color="#6B7585">{week["reviews"]} review{"s" if week["reviews"] != 1 else ""}</font>', _style("vh", 9, FB))],
+            [inner]]
     if data["has_complaints"]:
         types = " · ".join(f"{escape(x['name'])} ×{x['count']}" for x in week["complaint_types"])
         rows.append([Paragraph(f'<font name="{FB}" color="#C4302B">Complaints raised ({week["complaints"]})</font>  ' + (types or "none"), BODY)])
     t = Table(rows, colWidths=[W])
-    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), CARD), ("BOX", (0, 0), (-1, -1), 0.6, LINE), ("LEFTPADDING", (0, 0), (-1, -1), 10),
-                           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("TOPPADDING", (0, 0), (0, 0), 9), ("BOTTOMPADDING", (0, -1), (-1, -1), 9)]))
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), CARD), ("BOX", (0, 0), (-1, -1), 0.6, LINE), ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                           ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2), ("TOPPADDING", (0, 0), (0, 0), 6), ("BOTTOMPADDING", (0, -1), (-1, -1), 6)]))
     return t
 
 
 def _table(rows, widths, extra=()):
     t = Table(rows, colWidths=widths, repeatRows=1)
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                           ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                           ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE), ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
                            *extra]))
     return t
 
@@ -338,8 +350,8 @@ def _review_cards(data):
         t = Table([[[Paragraph(f'<font color="#C4302B" name="{FB}">{a["stars"]} ★</font>  {escape(a["outlet"])} · {escape(a["app"])} · {escape(a["author"])} · {state}', SMALL),
                      Paragraph(escape(a["text"]) or "<i>Rating only, no text</i>", BODY)]]], colWidths=[W])
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), CARD), ("LINEBEFORE", (0, 0), (0, -1), 3, RED), ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                               ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
-        out += [t, Spacer(1, 5)]
+                               ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        out += [t, Spacer(1, 3)]
     if data["action_more"]:
         out.append(Paragraph(f"…and {data['action_more']} more on the Reviews page.", SMALL))
     return out or [Paragraph("No 1–2★ reviews. Well done.", _style("ok", 9, FS, GREEN))]
@@ -387,9 +399,9 @@ def _replies(data):
     cards = []
     for label, value, color in (("REPLIES WE SENT", r["sent"], GREEN), ("TO 1–2★ REVIEWS", r["low"], RED if r["low"] else GREY),
                                 ("STILL WAITING", r["open"], AMBER if r["open"] else GREY)):
-        d = _card(w, 46)
-        _text(d, 10, 31, label, 7.5, FS, GREY)
-        _text(d, 10, 9, str(value), 18, FB, color)
+        d = _card(w, 36)
+        _text(d, 9, 24, label, 7, FS, GREY)
+        _text(d, 9, 7, str(value), 15, FB, color)
         cards.append(d)
     out = [Paragraph("Replies we sent for you", H), _row(cards), Spacer(1, 4)]
     if r["sent"]:
@@ -419,8 +431,8 @@ def build_review_pdf(data: dict) -> bytes:
     half = (W - GAP) / 2
     story = [_header(data), Spacer(1, GAP), _kpis(data), Spacer(1, GAP)]
     if data.get("apps"):
-        story += [Paragraph("By app", H), _by_app(data), Spacer(1, GAP)]
-    story += [_row([_donut(half, 140, data["stars"]), _trend_chart(half, 140, data)]), Spacer(1, GAP)]
+        story += [_by_app(data), Spacer(1, GAP)]
+    story += [_row([_donut(half, 108, data["stars"]), _trend_chart(half, 108, data)]), Spacer(1, GAP)]
     if data.get("week"):
         story += _safety_cards(data)
         story.append(_voice_quotes(data) if data["week"]["small"] else _row([_voice(data)]))
