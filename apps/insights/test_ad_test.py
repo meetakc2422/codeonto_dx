@@ -90,6 +90,29 @@ class PickerTests(SimpleTestCase):
             self.assertEqual(p["treated"]["city"], p["control"]["city"])
 
 
+class MatchTests(SimpleTestCase):
+    def one(self, i, orders, spend):
+        return {"id": i, "name": f"O{i}", "city": "X", "orders": orders, "spend": spend, "discount": 0.1, "days": 28, "spend_days": 28}
+
+    def test_a_poor_match_is_left_out_rather_than_forced(self):
+        outlets = [self.one(0, 2.0, 200), self.one(1, 2.1, 210), self.one(2, 5.0, 700), self.one(3, 2.0, 200)]
+        pairs = ad_test.pick_pairs(outlets, 5, 1)
+        used = {p[s]["id"] for p in pairs for s in ("treated", "control")}
+        self.assertNotIn(2, used)
+        self.assertEqual(len(pairs), 1)
+
+    def test_swapping_partners_can_beat_the_first_greedy_choice(self):
+        # greedy pairs (1,2) first (closest) and strands 0 and 3 far apart; the swap pairs (0,1) and (2,3) instead
+        outlets = [self.one(0, 2.0, 200), self.one(1, 2.5, 250), self.one(2, 2.6, 260), self.one(3, 3.2, 320)]
+        pairs = ad_test.pick_pairs(outlets, 2, 1)
+        got = sorted(sorted((p["treated"]["id"], p["control"]["id"])) for p in pairs)
+        self.assertEqual(got, [[0, 1], [2, 3]])
+
+    def test_every_pair_is_inside_the_limits(self):
+        for p in ad_test.pick_pairs(ad_test.eligible(features()), 30, 4):
+            self.assertTrue(ad_test.acceptable(p["treated"], p["control"]))
+
+
 class AnalysisTests(SimpleTestCase):
     def test_a_real_lift_is_found_with_the_right_size(self):
         plan = planned()

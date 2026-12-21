@@ -40,7 +40,8 @@ class Command(BaseCommand):
             sales, given = data["sales"].get(x.id, {}), data["given"].get(x.id, {})
             both = [d for d in sales if d in given and sales[d] + given[d] > 0]
             share = sum(given[d] for d in both) / sum(sales[d] + given[d] for d in both) if both else 0.0
-            features[x.id] = {"name": f"{x.brand.name} · {x.outlet_name}", "city": x.city or "", "orders": sum(orders.values()) / len(orders),
+            features[x.id] = {"name": f"{x.brand.name} · {x.outlet_name}", "area": x.area or "", "address": (x.address or "").replace("\n", " ")[:70],
+                              "platform_id": str(getattr(x, f"{o['platform']}_id") or ""), "city": x.city or "", "orders": sum(orders.values()) / len(orders),
                               "spend": sum(spend.values()) / len(spend) if spend else 0.0, "discount": share, "days": len(orders),
                               "spend_days": sum(1 for v in spend.values() if v > 0)}
         ok = ad_test.eligible(features, exclude)
@@ -59,13 +60,17 @@ class Command(BaseCommand):
         w(f"  orders a day:   treated {bal['orders']['treated']:.2f}   control {bal['orders']['control']:.2f}")
         w(f"  ad spend a day: treated Rs{bal['spend']['treated']:,.0f}   control Rs{bal['spend']['control']:,.0f}")
         w(f"  discount share: treated {bal['discount']['treated']:.1%}   control {bal['discount']['control']:.1%}")
+        left = len(ok) - 2 * len(pairs)
+        w(f"  {left} eligible outlets were left out: no partner close enough (orders within x{ad_test.MAX_ORDER_RATIO}, ad spend within x{ad_test.MAX_SPEND_RATIO}) or beyond the {o['pairs']} pairs wanted.")
+        def who(p):
+            return f"{p['name']} · {p['area'] or p['city']} (Zomato id {p['platform_id']}; outlet id {p['id']}) {p['address']}"
         w(f"\nRAISE THE DAILY AD BUDGET BY Rs{plan['dose']:,.0f} AT THESE {len(pairs)} OUTLETS, from {plan['start']} to {plan['end']}")
         for i, p in enumerate(pairs, 1):
             t = p["treated"]
-            w(f"  {i:2d}. {t['name']} (id {t['id']}): now about Rs{t['spend']:,.0f} a day -> about Rs{t['spend'] + plan['dose']:,.0f}")
-        w(f"\nLEAVE THESE {len(pairs)} OUTLETS EXACTLY AS THEY ARE")
+            w(f"  {i:2d}. {who(t)}: {t['orders']:.1f} orders a day, now about Rs{t['spend']:,.0f} -> about Rs{t['spend'] + plan['dose']:,.0f} a day")
+        w(f"\nLEAVE THESE {len(pairs)} OUTLETS EXACTLY AS THEY ARE (each is matched to the same number above)")
         for i, p in enumerate(pairs, 1):
             c = p["control"]
-            w(f"  {i:2d}. {c['name']} (id {c['id']}): about Rs{c['spend']:,.0f} a day")
+            w(f"  {i:2d}. {who(c)}: {c['orders']:.1f} orders a day, about Rs{c['spend']:,.0f} a day")
         w("\nRULES FOR THE TEST: change nothing else at any of these outlets (discounts, menu, photos, timings, other ads). "
           "Keep the same budget the whole time. If an outlet goes offline for days, note it. Afterwards, wait 3 days for the figures to arrive, then run ad_test_report.")

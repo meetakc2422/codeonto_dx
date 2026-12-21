@@ -54,20 +54,69 @@ def _dist(a: dict, b: dict) -> float:
     return d + (CITY_PENALTY if (a.get("city") or "").lower() != (b.get("city") or "").lower() else 0)
 
 
-def pick_pairs(outlets: list[dict], n_pairs: int, seed: int) -> list[dict]:
-    """The n_pairs best-matched pairs (closest first, nobody twice), each with a seeded coin flip for who is treated."""
-    cands = sorted(((_dist(a, b), i, j) for i, a in enumerate(outlets) for j, b in enumerate(outlets) if i < j))
+MAX_ORDER_RATIO = 1.4   # two outlets in a pair: orders a day within this factor of each other
+MAX_SPEND_RATIO = 1.5   # and ad spend a day within this factor (spends under Rs50 count as Rs50)
+
+
+def acceptable(a: dict, b: dict) -> bool:
+    """Close enough to be a pair: a poor match adds noise and can bias the answer, so it is better left out than forced."""
+    lo, hi = sorted((a["orders"], b["orders"]))
+    if hi > lo * MAX_ORDER_RATIO:
+        return False
+    lo, hi = sorted((max(a["spend"], 50.0), max(b["spend"], 50.0)))
+    return hi <= lo * MAX_SPEND_RATIO
+
+
+def _matching(outlets: list[dict]) -> list[tuple[int, int]]:
+    """Closest acceptable pairs first, nobody twice; then swap partners between two pairs while that makes both closer."""
+    cands = sorted((_dist(a, b), i, j) for i, a in enumerate(outlets) for j, b in enumerate(outlets) if i < j and acceptable(a, b))
     used, pairs = set(), []
     for d, i, j in cands:
-        if i in used or j in used:
-            continue
-        used |= {i, j}
-        pairs.append((d, outlets[i], outlets[j]))
-        if len(pairs) == n_pairs:
+        if i not in used and j not in used:
+            used |= {i, j}
+            pairs.append((i, j))
+    d = lambda i, j: _dist(outlets[i], outlets[j])
+    for _ in range(50):
+        changed = False
+        free = [i for i in range(len(outlets)) if i not in {k for pr in pairs for k in pr}]
+        for x in range(len(pairs)):          # split one pair into two when two left-out outlets fit its two members
+            a, b = pairs[x]
+            for u in free:
+                for v in free:
+                    if u < v:
+                        for p, q in (((u, a), (v, b)), ((u, b), (v, a))):
+                            if acceptable(outlets[p[0]], outlets[p[1]]) and acceptable(outlets[q[0]], outlets[q[1]]):
+                                pairs[x] = p
+                                pairs.append(q)
+                                free = [i for i in free if i not in (u, v)]
+                                changed = True
+                                break
+                    if changed and pairs[x] not in ((a, b),):
+                        break
+                if changed and pairs[x] not in ((a, b),):
+                    break
+        for x in range(len(pairs)):
+            for y in range(x + 1, len(pairs)):
+                (a, b), (c, e) = pairs[x], pairs[y]
+                now = d(a, b) + d(c, e)
+                for p, q in (((a, c), (b, e)), ((a, e), (b, c))):
+                    if acceptable(outlets[p[0]], outlets[p[1]]) and acceptable(outlets[q[0]], outlets[q[1]]) and d(*p) + d(*q) < now - 1e-9:
+                        pairs[x], pairs[y] = p, q
+                        changed = True
+                        break
+        if not changed:
             break
+    return pairs
+
+
+def pick_pairs(outlets: list[dict], n_pairs: int, seed: int) -> list[dict]:
+    """The n_pairs best-matched pairs (closest first, nobody twice, none beyond the match limits), each with a seeded coin flip for
+    who is treated. Fewer pairs come back when the outlets do not match well enough."""
+    pairs = sorted(((_dist(outlets[i], outlets[j]), i, j) for i, j in _matching(outlets)))[:n_pairs]
     rnd = random.Random(seed)
     out = []
-    for d, a, b in pairs:
+    for d, i, j in pairs:
+        a, b = outlets[i], outlets[j]
         treat, control = (a, b) if rnd.random() < 0.5 else (b, a)
         out.append({"treated": treat, "control": control, "distance": round(d, 3)})
     return out
