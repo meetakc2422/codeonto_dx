@@ -288,7 +288,7 @@ def export(request, brand_id, outlet_id, platform):
 
     buf = BytesIO()
     wb.save(buf)
-    log.info("competition export %s outlet %s: %s restaurants; loading %.1fs, building %.1fs, %s left out for time", mk.code, outlet_id, len(rows),
+    log.warning("competition export %s outlet %s: %s restaurants; loading %.1fs, building %.1fs, %s left out for time", mk.code, outlet_id, len(rows),
              loaded_at - started, time.monotonic() - loaded_at, len(skipped))
     name = f"{mk.code}-competition-{(outlet.area or outlet.outlet_name).lower().replace(' ', '-')}-{timezone.localdate():%Y-%m-%d}.xlsx"
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
