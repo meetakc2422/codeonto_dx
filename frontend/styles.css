@@ -2052,3 +2052,5 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .ld-fine { color: #2e9e5f; }
 #ldFind input { min-width: 200px; }
 .ld-rivals { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 16px; margin: 8px 0 12px; }
+.ld-place { display: flex; flex-direction: column; align-items: flex-start; text-align: left; max-width: 260px; }
+.ld-place small { font-weight: 400; opacity: .7; }

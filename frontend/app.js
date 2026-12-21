@@ -3438,7 +3438,7 @@ async function renderActivityUser(page, id) {
 
 // ---------- Consultations (staff): the daily advice each client gets on WhatsApp and email ----------
 const consultState = { tab: "menu", day: "", all: false, outlet: 0, app: "zomato" };
-const leadState = { area: "", cuisine: "", places: [], spot: null, found: [], rows: {}, failed: 0, note: "", busy: false, pitch: null };
+const leadState = { area: "", cuisine: "", places: [], spot: null, found: [], rows: {}, failed: 0, note: "", busy: false, job: 0, pitch: null };
 const CONSULT_STATUS = { preview: "Preview, not sent", sent: "Sent", failed: "Failed" };
 const CONSULT_RESULT = { pending: "Waiting", worked: "Worked", not_yet: "Not yet", unclear: "No clear result" };
 const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Going well" };
@@ -3756,7 +3756,7 @@ async function consultLeads() {
   $("#consPick").innerHTML = "";
   body.innerHTML = `<p class="muted">Restaurants on Zomato that could use our help. <b>For our team only:</b> the menu flag is our estimate, and about 1 "Needs work" in 4 is wrong. Don't show it to the restaurant.</p>
     <form id="ldFind" class="act-pick"><input id="ldArea" placeholder="Area, e.g. Hauz Khas" value="${esc(st.area)}" aria-label="Area"><input id="ldCuisine" placeholder="Cuisine, e.g. biryani" value="${esc(st.cuisine)}" aria-label="Cuisine"><button class="btn blue">Find area</button></form>
-    <div id="ldPlaces" class="act-pick">${st.places.map((p, i) => `<button class="btn light" data-place="${i}" title="${esc(p.address)}">${esc(p.title)}</button>`).join("")}</div>
+    <div id="ldPlaces" class="act-pick">${st.places.map((p, i) => `<button class="btn light ld-place" data-place="${i}">${esc(p.title)}<small>${esc(p.address)}</small></button>`).join("")}</div>
     <p class="muted" id="ldNote">${esc(st.note)}</p>
     <div id="ldPitch">${st.pitch ? pitchPickHtml(st.found, st.pitch) : ""}</div>
     <div id="ldRows">${st.found.length ? leadRowsHtml(st.found, st.rows) : ""}</div>`;
@@ -3766,29 +3766,34 @@ async function consultLeads() {
     $("#ldPitch").innerHTML = st.pitch ? pitchPickHtml(st.found, st.pitch) : "";
     $("#ldRows").innerHTML = st.found.length ? leadRowsHtml(st.found, st.rows) : "";
   };
-  const readAll = async () => {
+  const readAll = async (job) => {
     let left = st.found.filter((f) => !f.client).map((f) => f.res_id);
     const total = left.length;
-    while (left.length && consultState.tab === "leads") {
+    while (left.length && consultState.tab === "leads" && job === st.job) {
       st.note = `Reading menus: ${total - left.length} of ${total}. Stay on this page.`; draw();
       const got = await apiJSON("/staff/consultations/leads", "POST", { spot: st.spot, res_ids: left });
+      if (job !== st.job) return;  // a newer search has taken over
       got.rows.forEach((r) => { st.rows[r.res_id] = r; });
       st.failed += got.failed.length; left = got.left;
     }
     st.note = `${total - left.length} of ${total} menus read${st.failed ? `, ${st.failed} couldn't be read` : ""}. Weak menus with the most orders are first.`;
   };
+  // a new search or another area takes over from whatever is still being read
   const run = async (work) => {
-    if (st.busy) return;
+    const job = ++st.job;
     st.busy = true;
-    try { await work(); } catch (err) { st.note = userMessage(err); }
-    st.busy = false; draw();
+    try { await work(job); } catch (err) { if (job === st.job) st.note = userMessage(err); }
+    if (job === st.job) { st.busy = false; draw(); }
   };
   $("#ldFind").onsubmit = (e) => {
     e.preventDefault();
     st.area = $("#ldArea").value.trim(); st.cuisine = $("#ldCuisine").value.trim();
     if (st.area.length < 3 || !st.cuisine) { st.note = "Type an area and a cuisine."; return draw(); }
-    run(async () => {
-      st.places = (await api("/staff/consultations/leads", { q: st.area })).places.slice(0, 6);
+    run(async (job) => {
+      st.note = "Looking for the area…"; draw();
+      const places = (await api("/staff/consultations/leads", { q: st.area })).places.slice(0, 6);
+      if (job !== st.job) return;
+      st.places = places;
       st.note = st.places.length ? "Pick the place." : "Zomato found no such place.";
       if (consultState.tab === "leads") consultLeads();
     });
@@ -3797,12 +3802,13 @@ async function consultLeads() {
     const b = e.target.closest("[data-place]");
     if (!b) return;
     st.cuisine = $("#ldCuisine").value.trim();
-    run(async () => {
+    run(async (job) => {
       st.note = "Searching…"; st.pitch = null; st.found = []; st.rows = {}; st.failed = 0; draw();
       const got = await apiJSON("/staff/consultations/leads", "POST", { pick: st.places[Number(b.dataset.place)].pick, cuisine: st.cuisine });
+      if (job !== st.job) return;
       st.spot = got.spot; st.found = got.restaurants;
       if (!st.found.length) { st.note = "No restaurants found for that cuisine there."; return; }
-      await readAll();
+      await readAll(job);
     });
   };
   $("#ldRows").onclick = (e) => {
