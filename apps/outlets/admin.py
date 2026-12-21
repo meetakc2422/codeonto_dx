@@ -186,10 +186,10 @@ PAGE_SIZE = 100
 
 @admin.register(Client)
 class ClientAdmin(admin.ModelAdmin):
-    list_display = ["name", "contact_name", "contact_email", "brand_count", "owned_ids", "manage_ids_link", "is_active"]
+    list_display = ["name", "contact_name", "contact_email", "brand_count", "owned_ids", "manage_ids_link", "is_active", "stockout_tracking"]
     search_fields = ["name", "contact_name", "contact_email"]
     readonly_fields = ["manage_ids_link"]
-    fields = ["name", "contact_name", "contact_email", "contact_phone", "is_active", "manage_ids_link"]
+    fields = ["name", "contact_name", "contact_email", "contact_phone", "is_active", "stockout_tracking", "manage_ids_link"]
     inlines = [ClientUserInline, BrandInline]
 
     def get_queryset(self, request):

@@ -193,7 +193,7 @@ def export(request, brand_id, outlet_id, platform):
             free = [g for g in groups if r.res_id not in g["by"]]
             # the same name first; else the closest name of the same size (a 12-piece bucket is not 3 wings)
             size = _size(item)
-            same_size = [g for g in free if _size(g["rep"]) == size]
+            same_size = [g for g in free if g["size"] == size]  # each group's size is worked out once: _size is the slow call (it classifies the dish)
             g = next((g for g in same_size if _words(g["rep"]["name"]) == _words(item["name"])), None)
             if not g:
                 m, _score = _match(item, [g["rep"] for g in same_size])
@@ -201,7 +201,7 @@ def export(request, brand_id, outlet_id, platform):
             if g:
                 g["by"][r.res_id] = item
             else:
-                groups.append({"rep": item, "by": {r.res_id: item}})
+                groups.append({"rep": item, "by": {r.res_id: item}, "size": size})
     groups.sort(key=lambda g: (-len(g["by"]), dishes.classify(g["rep"])["label"] or "~", g["rep"]["name"]))
     head = ["Dish", "Dish type", "Size", f"On menus (of {len(rows)})"]
     head += [f"{label}: price (₹)" for label, _, _ in rows] + ["Lowest (₹)", "Highest (₹)", "Gap (₹)"]

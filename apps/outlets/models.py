@@ -128,6 +128,7 @@ class Client(TimeStamped):
     review_report = models.BooleanField(default=False, db_default=False, help_text="Email yesterday's reviews (ratings, what was talked about, reviews needing action) to the contact email at 10:00")
     report_emails = models.CharField(max_length=1000, blank=True, default="", db_default="",
                                      help_text="Who gets the daily review email, separated by commas. Empty = the contact email")
+    stockout_tracking = models.BooleanField("Stock-out tracking", default=False, db_default=False, help_text="Read this client's live menus every few minutes to record items going out of stock. Off = no requests are made for them")
     is_demo = models.BooleanField(default=False, db_default=False, help_text="A sample client with made-up data, for demos and load tests. The collector and the data-health emails skip it")
     hidden_pages = models.JSONField(default=list, db_default=[], blank=True, help_text="Dashboard pages this client's logins cannot see (module codes, or dining / ownership / report). Staff still see them")
 

@@ -92,10 +92,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                               b.client_id, c.name AS client
                        FROM brand_outlets bo JOIN swiggy_outlets s ON s.swiggy_id = bo.swiggy_id
                        JOIN brands b ON b.id = bo.brand_id JOIN clients c ON c.id = b.client_id
-                       WHERE bo.is_active AND s.is_active""")
+                       WHERE bo.is_active AND s.is_active AND c.stockout_tracking""")
         stores = cfg.keep_stores(cur.fetchall())
     if not stores:
-        log.info("swiggy stockouts: no Swiggy ids are mapped to stores yet")
+        log.info("swiggy stockouts: no Swiggy ids are mapped to stores with stock-out tracking on")
         return True
     by_id = {a["id"]: a for a in accs.values()}
     default = next(iter(by_id))

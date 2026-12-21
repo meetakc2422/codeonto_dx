@@ -156,10 +156,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                               b.client_id, c.name AS client
                        FROM brand_outlets bo JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id
                        JOIN brands b ON b.id = bo.brand_id JOIN clients c ON c.id = b.client_id
-                       WHERE bo.is_active AND z.is_active""")
+                       WHERE bo.is_active AND z.is_active AND c.stockout_tracking""")
         stores = cur.fetchall()
     if not stores:
-        log.info("zomato stockouts: no Zomato ids are mapped to stores yet")
+        log.info("zomato stockouts: no Zomato ids are mapped to stores with stock-out tracking on")
         return True
 
     by_id = {a["id"]: a for a in accs.values()}
