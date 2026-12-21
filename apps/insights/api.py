@@ -244,6 +244,48 @@ def _flags(r: dict, avg_complaint_rate: float) -> list[str]:
 
 @api_view(["GET"])
 def item_scorecard(request, brand_id):
+    return Response(_scorecard(request, brand_id))
+
+
+@api_view(["GET"])
+def item_scorecard_xlsx(request, brand_id):
+    """The scorecard as Excel, for what the page shows: the same dates and outlet, "needs action" only when asked, and the search text."""
+    import io
+
+    from django.http import HttpResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+
+    qp = request.query_params
+    d = _scorecard(request, brand_id, limit=100000)
+    q = (qp.get("q") or "").strip().lower()
+    items = [r for r in d["items"] if (qp.get("flagged") != "1" or r["flags"]) and (not q or q in r["name"].lower() or q in (r["category"] or "").lower())]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Item scorecard"
+    ws.append(["Item", "Category", "Outlets", "Sales", "Orders", "Units", "Complaints", "Complaints per 100 orders", "Refunds", "Stock-outs",
+               "Hours out", "Sales missed (low)", "Sales missed (high)", "Item ratings", "Avg item rating", "% rated 1-2", "Money lost", "Needs action"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for r in items:
+        ws.append([r["name"], r["category"], r["outlets"], r["revenue"], r["orders"], r["units"], r["complaints"], r["complaint_rate"], r["refunds"],
+                   r["stockouts"], r["stockout_hours"], r["stockout_loss"], r["stockout_loss_high"], r["rated"], r["avg_item_rating"],
+                   r["bad_review_pct"] if r["rated"] else None, r["money_lost"], "; ".join(r["flags"])])
+    for col, w in zip("ABCDEFGHIJKLMNOPQR", (36, 18, 8, 12, 8, 8, 11, 12, 10, 10, 10, 12, 12, 10, 10, 10, 11, 70)):
+        ws.column_dimensions[col].width = w
+    for row in ws.iter_rows(min_row=2):
+        row[17].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    brand = get_brand(request.user, brand_id)
+    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="{brand.name} item scorecard.xlsx"'.replace("/", "-")
+    return resp
+
+
+def _scorecard(request, brand_id, limit=None) -> dict:
     """One row per menu item (by name, across the brand's outlets): sales, stock-outs, complaints and item ratings,
     with flags for the items that need action."""
     from apps.billing.access import require_module
@@ -341,10 +383,10 @@ def item_scorecard(request, brand_id):
         r["money_lost"] = round(r["stockout_loss"] + r["refunds"])
         out.append(r)
     out.sort(key=lambda r: (-len(r["flags"]), -r["money_lost"], -r["revenue"]))
-    return Response({
+    return {
         "start": start, "end": end, "avg_complaint_rate": round(avg_rate, 2),
         "totals": {"items": sum(1 for r in out if r["units"]), "revenue": round(sum(r["revenue"] for r in out)),
                    "flagged": sum(1 for r in out if r["flags"]), "money_lost": round(sum(r["money_lost"] for r in out)),
                    "complaints_matched": total_complaints},
-        "items": out[:int(qp.get("limit", 300))],
-    })
+        "items": out[:limit or int(qp.get("limit", 300))],
+    }

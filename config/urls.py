@@ -137,6 +137,7 @@ api = [
     path("reviews/<int:review_id>/contact", reviews.reveal_contact),
     path("brands/<int:brand_id>/money-leaked", insights.money_leaked),
     path("brands/<int:brand_id>/items", insights.item_scorecard),
+    path("brands/<int:brand_id>/items/xlsx", insights.item_scorecard_xlsx),
     path("clients/<int:client_id>/ownership-comparison", ownership_api.ownership_comparison),
     path("clients/<int:client_id>/ownership-comparison/payouts", ownership_payouts.ownership_payouts),
     path("clients/<int:client_id>/ownership-comparison/payouts/xlsx", ownership_payouts.ownership_payouts_xlsx),

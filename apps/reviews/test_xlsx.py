@@ -64,3 +64,19 @@ class ExportTests(TestCase):
         self.assertEqual(len(self.get("complaints/xlsx")), 3)
         rows = self.get("complaints/xlsx", issue_type="missing")
         self.assertEqual([r[4] for r in rows[1:]], ["missing"])
+
+
+class ItemScorecardExport(ExportTests):
+    def test_item_scorecard_follows_search_and_dates(self):
+        from datetime import date
+
+        from apps.insights.models import ItemSalesDaily
+
+        day = date.today()
+        for name, cat in (("Zinger Burger", "Burgers"), ("Fries", "Sides")):
+            ItemSalesDaily.objects.create(outlet=self.outlet, platform_id="zomato", item_name=name, category=cat, day=day, quantity=3, unit_price=100, orders=3)
+        rows = self.get("items/xlsx", start=day.isoformat(), end=day.isoformat())
+        self.assertEqual({r[0] for r in rows[1:]}, {"Zinger Burger", "Fries"})
+        self.assertEqual(rows[1][3], 300)  # sales
+        only = self.get("items/xlsx", start=day.isoformat(), end=day.isoformat(), q="burg")
+        self.assertEqual([r[0] for r in only[1:]], ["Zinger Burger"])

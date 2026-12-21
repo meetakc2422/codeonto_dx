@@ -2416,6 +2416,7 @@ async function renderItems(page) {
         <div class="segmented" id="iFlag">${[[true, `Needs action (${t.flagged})`], [false, `All items (${itemData.items.length})`]]
           .map(([v, l]) => `<button data-v="${v}" class="${itemView.flagged === v ? "active" : ""}">${l}</button>`).join("")}</div>
         <span class="muted">₹ lost = refunds + the low end of sales missed on stock-outs · click a row for details</span>
+        <button class="btn light" id="dlItems" style="margin-left:auto" title="Every item matching the filters above">Download Excel</button>
       </div>
       <div class="table-wrap"><table class="cp-table cp-list"><thead><tr>
         ${ITEM_COLS.map(([k, l, cls]) => `<th class="${cls} it-sort" data-sort="${k}">${l}${itemView.sort === k ? (itemView.dir < 0 ? " ▾" : " ▴") : ""}</th>`).join("")}
@@ -2423,6 +2424,8 @@ async function renderItems(page) {
     </div>`;
   let timer;
   $("#iq").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { itemView.q = e.target.value; drawItems(); }, 200); });
+  $("#dlItems").addEventListener("click", (e) => downloadXlsx(e.currentTarget, `/brands/${state.brandId}/items/xlsx`,
+    filterParams({ flagged: itemView.flagged ? "1" : "", q: itemView.q.trim() }), "item-scorecard"));
   page.querySelectorAll("#iFlag button").forEach((b) => b.addEventListener("click", () => { itemView.flagged = b.dataset.v === "true"; renderItems(page); }));
   page.querySelectorAll(".it-sort").forEach((th) => th.addEventListener("click", () => {
     itemView.dir = itemView.sort === th.dataset.sort ? -itemView.dir : -1; itemView.sort = th.dataset.sort; renderItems(page);
