@@ -16,7 +16,7 @@ import os
 import re
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import alerts, config as cfg, db
 from .common import log
@@ -208,6 +208,50 @@ def missing(platform: str, target: dict, offers: list[dict], now: datetime) -> l
     return due
 
 
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _on_now(slots: list[dict], when: datetime) -> bool | None:
+    """Whether the discount's time slots cover `when` (India time); no slots means always. None when a slot cannot be read with certainty."""
+    if not slots:
+        return True
+    for s in slots:
+        day, start, end = s.get("day"), s.get("from"), s.get("to")
+        if not isinstance(day, str) or day.strip()[:3].lower() not in WEEKDAYS or start is None or end is None:
+            return None
+        if day.strip()[:3].lower() == WEEKDAYS[when.weekday()]:
+            minute = when.hour * 60 + when.minute
+            if start <= minute < (end or 24 * 60) or (end and end < start and (minute >= start or minute < end)):
+                return True
+    return False
+
+
+def partner_missing(platform: str, target: dict, offers: list[dict], now: datetime) -> list[dict]:
+    """Discounts the outlet has set up on the partner dashboard, that should be on right now, and are not on the customer app. Same
+    reminder rule as `missing`. Only plain percentage discounts for every customer are judged; anything else is left alone."""
+    local = now.astimezone(timezone(timedelta(minutes=cfg.timezone_offset_minutes())))
+    running, due = running_keys(offers), []
+    with db.transaction() as cur:
+        cur.execute("""SELECT id, discount_pct, discount_cap, min_order, start_date, end_date, slots, user_segment, status, for_items, last_alerted_at
+                       FROM partner_offers WHERE outlet_id = %s AND platform = %s AND is_active""", (target["outlet_id"], platform))
+        for p in cur.fetchall():
+            pct = float(p["discount_pct"]) if p["discount_pct"] is not None else None
+            live = (p["status"] or "ACTIVE").upper() == "ACTIVE" and (p["user_segment"] or "ALL").upper() in ("ALL", "ALL_USERS") \
+                and pct is not None and pct == int(pct) and not p["for_items"] \
+                and not (p["start_date"] and local.date() < p["start_date"]) and not (p["end_date"] and local.date() > p["end_date"]) \
+                and _on_now(p["slots"] or [], local) is True
+            if not live:
+                continue
+            if f"{int(pct)}%" in running:
+                if p["last_alerted_at"]:
+                    cur.execute("UPDATE partner_offers SET last_alerted_at = NULL WHERE id = %s", (p["id"],))
+            elif not p["last_alerted_at"] or (now - p["last_alerted_at"]).total_seconds() >= REMIND_HOURS * 3600:
+                label = f"{int(pct)}% OFF" + (f" UPTO ₹{p['discount_cap']}" if p["discount_cap"] else "") + (f" ABOVE ₹{p['min_order']}" if p["min_order"] else "")
+                due.append({"code": "", "text": f"{label} (set on the partner dashboard)"})
+                cur.execute("UPDATE partner_offers SET last_alerted_at = %s WHERE id = %s", (now, p["id"]))
+    return due
+
+
 def previous(platform: str, outlet_id: int) -> list[dict]:
     with db.transaction() as cur:
         cur.execute("SELECT offers FROM outlet_offers WHERE outlet_id = %s AND platform = %s", (outlet_id, platform))
@@ -273,7 +317,7 @@ def run(platform: str, read, find_spot=None) -> bool:
             if os.getenv("OFFERS_SEED"):
                 log.info("%s offers %s: %s offer(s) added to the expected list", platform, t["name"], seed(platform, t, offers))
                 continue
-            gone = missing(platform, t, offers, now)
+            gone = missing(platform, t, offers, now) + (partner_missing(platform, t, offers, now) if platform == "swiggy" else [])
             if added or removed or gone:
                 log.info("%s offers %s: +%s -%s missing %s", platform, t["name"], [_label(o) for o in added], [_label(o) for o in removed], [_label(o) for o in gone])
                 changes.append({"outlet_id": t["outlet_id"], "name": t["name"], "added": added, "removed": removed, "missing": gone})

@@ -183,6 +183,32 @@ class ExpectedOffer(models.Model):
         unique_together = [("outlet", "platform", "key")]
 
 
+class PartnerOffer(models.Model):
+    """A discount an outlet has set up on the platform's partner dashboard (read from there by the collector, a few times a month).
+    While it is active and its time slot is on, the customer app must show it: the collector mails ops when it does not."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    platform = models.CharField(max_length=10, choices=PLATFORMS)
+    subscription_id = models.CharField(max_length=80, help_text="The platform's id for this discount on this outlet")
+    tag = models.CharField(max_length=80, blank=True)
+    user_segment = models.CharField(max_length=40, blank=True)
+    status = models.CharField(max_length=20, blank=True)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    discount_pct = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    discount_cap = models.IntegerField(null=True, blank=True)
+    min_order = models.IntegerField(null=True, blank=True)
+    slots = models.JSONField(default=list, blank=True, help_text="[{day, from, to}]: when it runs; empty means always")
+    for_items = models.BooleanField(default=False, help_text="Only on chosen items")
+    is_active = models.BooleanField(default=True, help_text="False once a later read no longer lists it")
+    seen_at = models.DateTimeField(null=True, blank=True)
+    last_alerted_at = models.DateTimeField(null=True, blank=True, help_text="When ops were last told it is not showing")
+
+    class Meta:
+        db_table = "partner_offers"
+        unique_together = [("outlet", "platform", "subscription_id")]
+
+
 class OutletMenu(models.Model):
     """An outlet's own menu on a delivery app as the collector last saw it (core/menus.py), to notice what gets damaged."""
 

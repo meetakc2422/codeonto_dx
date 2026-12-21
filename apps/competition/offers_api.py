@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from apps.outlets.access import is_staff
 from apps.outlets.models import BrandOutlet
 
-from .models import PLATFORMS, ExpectedOffer, MenuWatch, OfferChange, OutletOffers
+from .models import PLATFORMS, ExpectedOffer, MenuWatch, OfferChange, OutletOffers, PartnerOffer
 
 CHANGES_SHOWN = 100
 PERCENT = re.compile(r"(\d{1,2})\s*%(\s*off)?", re.I)  # an entry "50%" means any 50% off offer
@@ -73,6 +73,11 @@ def discounts(request):
     expected: dict = {}
     for e in ExpectedOffer.objects.all():
         expected.setdefault((e.outlet_id, e.platform), []).append(e)
+    partner: dict = {}
+    for p in PartnerOffer.objects.filter(is_active=True):
+        label = f"{p.discount_pct.normalize():f}% OFF" + (f" up to ₹{p.discount_cap}" if p.discount_cap else "") + (f" above ₹{p.min_order}" if p.min_order else "") if p.discount_pct is not None else p.tag
+        partner.setdefault((p.outlet_id, p.platform), []).append({"text": label, "tag": p.tag, "start": p.start_date, "end": p.end_date,
+                                                                  "for_items": p.for_items, "slots": p.slots, "read_at": p.seen_at})
     rows, missing_total = [], 0
     outlets, log = BrandOutlet.objects.filter(is_active=True), OfferChange.objects.all()
     brand = request.query_params.get("brand", "")
@@ -96,7 +101,8 @@ def discounts(request):
             missing_total += missing
             rows.append({"outlet_id": o.id, "outlet": _outlet_name(o), "brand": o.brand.name, "brand_id": o.brand_id, "platform": code,
                          "offers": shown, "checked_at": r.checked_at if r else None,
-                         "changed_at": r.changed_at if r else None, "expected": exp, "missing": missing})
+                         "changed_at": r.changed_at if r else None, "expected": exp, "missing": missing,
+                         "partner": partner.get((o.id, code), [])})
     names = {o.id: _outlet_name(o) for o in BrandOutlet.objects.filter(id__in={c.outlet_id for c in log}).select_related("brand")}
     changes = [{"outlet": names.get(c.outlet_id, ""), "platform": c.platform, "kind": c.kind, "code": c.code, "text": c.text, "seen_at": c.seen_at}
                for c in log if not is_bank(c.code, c.text)]

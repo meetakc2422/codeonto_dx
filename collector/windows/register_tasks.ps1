@@ -28,6 +28,7 @@ $Jobs = @(
     @{ Name = "Live offers";            Args = "run.py all offers --every 120";   When = "logon" },
     # photos, descriptions, add-ons and dishes lost on the restaurants picked on the site's Menu & Discounts page
     @{ Name = "Menu check";             Args = "run.py all menus";                When = "08:00,20:00" },
+    @{ Name = "Swiggy partner offers";  Args = "run.py swiggy partner_offers";    When = "06:40" },  # does work only on the 1st, 11th and 21st
     @{ Name = "Zomato reviews";         Args = "run.py zomato reviews --headless --every 120"; When = "logon" },
     @{ Name = "Zomato review replies";  Args = "run.py zomato replies --every 15"; When = "logon" },
     @{ Name = "Swiggy reviews";         Args = "run.py swiggy reviews --headless --every 120"; When = "logon" },
