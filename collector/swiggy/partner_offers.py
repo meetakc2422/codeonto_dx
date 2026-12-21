@@ -3,8 +3,9 @@
 These are the discounts each outlet has SET UP on the partner dashboard (its ssdSubscriptionDetails query, status ACTIVE). The offers
 job (core/offers.py) compares them with what the customer app shows and mails ops when one that should be on is not showing.
 
-Runs daily from Task Scheduler but only does work on the 1st, 11th and 21st of the month (PARTNER_OFFERS_DAYS=1,11,21), or when the last
-read is older than 11 days (a missed day while the server was off). `--force` reads now.
+Runs daily from Task Scheduler but reads everything only on the 1st, 11th and 21st of the month (PARTNER_OFFERS_DAYS=1,11,21), or when the
+last read is older than 11 days (a missed day while the server was off). On any other day it reads just the outlets it has never read, so a newly
+mapped outlet gets its discounts at the next daily run with nobody uploading anything. `--force` reads everything now.
 Dry run (asks a few outlets, prints what came back, saves nothing):  `python run.py swiggy partner_offers --dry-run`
 
 Not yet checked against a real Swiggy reply: the date format, the day-of-week values and the user segment names. Anything this cannot
@@ -129,14 +130,20 @@ def save(cur, outlet_id: int, rows: list[dict], now: datetime) -> None:
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     dry = os.getenv("SWIGGY_T1_DRY_RUN", "").strip() == "1"
     with db.transaction() as cur:
-        if not dry and not due(cur, force):
-            log.info("swiggy partner offers: not a read day (%s) and the last read is recent; nothing to do", sorted(DAYS))
-            return True
+        full = dry or due(cur, force)
         accs = {a: db.get_account(cur, "swiggy", a) for a in accounts}
         cur.execute("""SELECT bo.id AS outlet_id, bo.swiggy_id AS res_id, b.name AS brand, bo.outlet_name
                        FROM brand_outlets bo JOIN swiggy_outlets s ON s.swiggy_id = bo.swiggy_id
                        JOIN brands b ON b.id = bo.brand_id WHERE bo.is_active AND s.is_active""")
         stores = cfg.keep_stores(cur.fetchall())  # ONLY_RES_IDS
+        if not full:  # not a read day: still read an outlet nobody has read yet (just mapped), so its discounts need no one to ask for them
+            cur.execute("SELECT DISTINCT outlet_id FROM partner_offers WHERE platform = 'swiggy'")
+            have = {r["outlet_id"] for r in cur.fetchall()}
+            stores = [s for s in stores if s["outlet_id"] not in have]
+            if not stores:
+                log.info("swiggy partner offers: not a read day (%s), the last read is recent and no new outlet; nothing to do", sorted(DAYS))
+                return True
+            log.info("swiggy partner offers: not a read day, but %s outlet(s) have never been read: reading those", len(stores))
     ok, saved = True, 0
     for label, account in accs.items():
         try:
