@@ -1,5 +1,5 @@
 """WhatsApp yesterday's sales report, and email yesterday's review report (from 10:00), to the clients each is switched on
-for. Run every half hour; it decides when to send.
+for; also the dining slot alerts (slot_alerts.py). Run every half hour; it decides when to send.
 
     manage.py send_daily_reports --dry-run                                   # show who would get them, send nothing
     manage.py send_daily_reports --review-sample BRAND_ID --to a@b.com       # email a brand's review report for yesterday to one address now
@@ -12,7 +12,7 @@ from datetime import date, timedelta
 
 from django.utils import timezone
 
-from apps.alerts import daily_report, review_report
+from apps.alerts import daily_report, review_report, slot_alerts
 from apps.alerts.notify import IST
 from apps.outlets.models import Brand
 
@@ -43,5 +43,5 @@ class Command(BaseCommand):
                 error, summary = review_report.send(brand, day, [opts["to"]])
                 self.stdout.write(f"{brand.name}: {error or summary} -> {opts['to']}")
             return
-        for line in daily_report.run(dry_run=opts["dry_run"]) + review_report.run(dry_run=opts["dry_run"]):
+        for line in daily_report.run(dry_run=opts["dry_run"]) + review_report.run(dry_run=opts["dry_run"]) + slot_alerts.run(dry_run=opts["dry_run"]):
             self.stdout.write(line)

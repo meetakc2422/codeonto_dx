@@ -150,6 +150,7 @@ api = [
     path("brands/<int:brand_id>/dining", dining_api.brand_dining),
     path("brands/<int:brand_id>/dining/export", dining_api.brand_dining_export),
     path("brands/<int:brand_id>/dining/menu", dining_api.brand_dining_menu),
+    path("brands/<int:brand_id>/dining/limits", dining_api.brand_dining_limits),
     path("brands/<int:brand_id>/report", report.brand_report),
     path("brands/<int:brand_id>/report/xlsx", report.brand_report_xlsx),
     path("brands/<int:brand_id>/ratings/xlsx", ratings_xlsx.brand_ratings_xlsx),

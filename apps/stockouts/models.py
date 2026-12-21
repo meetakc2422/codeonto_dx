@@ -47,6 +47,7 @@ class AlertRecipient(models.Model):
     review_alerts = models.BooleanField(default=True, help_text="New 1-2 star reviews")
     payout_alerts = models.BooleanField(default=True, help_text="Payouts overdue or not matching their orders")
     ad_alerts = models.BooleanField(default=True, help_text="Ad spend well above the outlet's usual")
+    dining_alerts = models.BooleanField(default=False, help_text="A dining offer has fewer slots left than its limit")
     brands = models.ManyToManyField("outlets.Brand", blank=True, related_name="+", help_text="Only these brands (empty = every brand)")
     outlets = models.ManyToManyField("outlets.BrandOutlet", blank=True, related_name="+", help_text="Only these outlets (empty = all of the brands above)")
     quiet_start = models.TimeField(null=True, blank=True, help_text="No messages from (IST), e.g. 23:00")

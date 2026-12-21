@@ -5,10 +5,11 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from rest_framework.decorators import api_view
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.billing.access import require_page
-from apps.outlets.access import get_brand, in_scope, outlet_ids
+from apps.outlets.access import get_brand, in_scope, is_staff, outlet_ids
 from apps.outlets.models import BrandOutlet
 from apps.payouts.dining_api import has_report_bills
 from apps.payouts.dining_cycles_api import has_cycles
@@ -18,7 +19,7 @@ from difflib import SequenceMatcher
 
 from apps.insights.models import ItemSalesDaily
 
-from .models import DiningMenuItem, DiningMenuPage, DiningMenuStatus, DiningOfferSnapshot as Offer, DiningSlotSnapshot as Slot
+from .models import DiningMenuItem, DiningMenuPage, DiningMenuStatus, DiningOfferSnapshot as Offer, DiningSlotAlert, DiningSlotSnapshot as Slot
 
 
 def _logo(bo) -> str:
@@ -96,9 +97,30 @@ def _dining_data(request, brand_id) -> dict:
                 open_times = {s["time"] for s in v["slots"]}
                 v["gone"] = sorted(seen[date.fromisoformat(d)] - open_times)  # was bookable earlier, not now: full or closed
                 row["days"].append({"date": d, **v})
+        limit = DiningSlotAlert.objects.filter(outlet=bo).first()
+        row["limits"] = {"lunch": limit.lunch_below if limit else None, "dinner": limit.dinner_below if limit else None}
         row["past"] = _past(rid, start, min(end, date.today() - timedelta(days=1)))
         out.append(row)
-    return {"has_dining": bool(outlets), "outlets": out}
+    return {"has_dining": bool(outlets), "can_set_limits": is_staff(request.user), "outlets": out}
+
+
+@api_view(["POST"])
+def brand_dining_limits(request, brand_id):
+    """Staff set the slot alert limits of one dining outlet: {outlet_id, lunch, dinner}; empty switches that meal off."""
+    get_brand(request.user, brand_id)
+    if not is_staff(request.user):
+        raise PermissionDenied("Only SocialSpork staff can change alert limits.")
+    bo = next((o for o in _dining_outlets(request, brand_id) if str(o.id) == str(request.data.get("outlet_id"))), None)
+    if bo is None:
+        return Response({"detail": "Not a dining outlet of this brand"}, status=400)
+    values = {}
+    for meal in ("lunch", "dinner"):
+        v = str(request.data.get(meal) if request.data.get(meal) is not None else "").strip()
+        if v and not (v.isdigit() and 0 < int(v) <= 10000):
+            return Response({"detail": "Enter a whole number of slots, or leave it empty"}, status=400)
+        values[f"{meal}_below"] = int(v) if v else None
+    DiningSlotAlert.objects.update_or_create(outlet=bo, defaults=values)
+    return Response({"ok": True})
 
 
 @api_view(["GET"])

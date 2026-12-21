@@ -124,3 +124,15 @@ class DiningMenuStatus(models.Model):
 
     class Meta:
         db_table = "dining_menu_status"
+
+
+class DiningSlotAlert(models.Model):
+    """Staff-set limits for one dining outlet: alert when an offer has fewer slots left than this. Empty = no alert."""
+
+    outlet = models.OneToOneField("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    lunch_below = models.PositiveIntegerField(null=True, blank=True)
+    dinner_below = models.PositiveIntegerField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "dining_slot_alerts"

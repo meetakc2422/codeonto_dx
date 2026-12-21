@@ -1062,9 +1062,21 @@ function renderDiningView(box, d) {
     const day = o.days[0];
     return `<details class="card dining-card" data-i="${i}" style="margin-bottom:16px" ${i === 0 ? "open" : ""}>
       <summary class="card-head" style="cursor:pointer"><h3>${outletAvatar(o.logo)}${esc(o.name)}</h3><small class="muted">checked ${timeAgo(o.last_checked)} · ${esc(o.readings)} reading${o.readings === 1 ? "" : "s"}</small>${districtLogo.replace("margin-right:6px","margin-left:10px;margin-right:0")}</summary>
+      ${d.can_set_limits ? `<form class="dining-limits" data-outlet="${o.outlet_id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+        <span class="muted">Alert when slots left are fewer than</span>
+        <label>Lunch <input type="number" name="lunch" min="1" value="${o.limits.lunch ?? ""}" placeholder="off" style="width:80px"></label>
+        <label>Dinner <input type="number" name="dinner" min="1" value="${o.limits.dinner ?? ""}" placeholder="off" style="width:80px"></label>
+        <button class="btn light">Save</button><span class="login-error" data-err></span></form>` : ""}
       <div class="segmented dining-days" style="margin:8px 0 12px;flex-wrap:wrap">${o.days.map((x, k) => `<button data-k="${k}" class="${k === 0 ? "active" : ""}">${new Date(x.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</button>`).join("")}</div>
       <div class="dining-day">${diningDay(day)}</div>${diningPast(o.past || [])}</details>`;
   }).join("");
+  box.querySelectorAll(".dining-limits").forEach((form) => form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = form.querySelector("[data-err]");
+    err.textContent = "";
+    try { await apiJSON(`/brands/${state.brandId}/dining/limits`, "POST", { outlet_id: Number(form.dataset.outlet), lunch: form.elements.lunch.value, dinner: form.elements.dinner.value }); toast("Saved"); }
+    catch (x) { err.textContent = userMessage(x); }
+  }));
   box.querySelectorAll(".dining-card").forEach((card) => {
     const o = d.outlets[Number(card.dataset.i)];
     card.querySelector(".dining-days").onclick = (e) => {
