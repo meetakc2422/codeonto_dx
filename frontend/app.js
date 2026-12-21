@@ -3423,18 +3423,19 @@ async function renderActivityUser(page, id) {
 }
 
 // ---------- Consultations (staff): the daily advice each client gets on WhatsApp and email ----------
-const consultState = { tab: "messages", day: "", all: false };
+const consultState = { tab: "menu", day: "", all: false, outlet: 0, app: "zomato" };
 const CONSULT_STATUS = { preview: "Preview, not sent", sent: "Sent", failed: "Failed" };
 const CONSULT_RESULT = { pending: "Waiting", worked: "Worked", not_yet: "Not yet", unclear: "No clear result" };
 const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Going well" };
 
 async function renderConsult(page) {
-  const tabs = [["messages", "Messages"], ["advice", "Did it work?"], ["settings", "Who gets it"]];
+  const tabs = [["menu", "Menu report"], ["messages", "Messages"], ["advice", "Did it work?"], ["settings", "Who gets it"]];
   page.innerHTML = `<div class="page-head"><h2>Consultations</h2>
       <p class="muted">Each switched-on client gets a short daily message on WhatsApp and a full one by email: the 3 things most worth acting on, worked out from their figures by the playbook's rules, with a link to a page where they can listen in English or Hindi (the link works for 7 days). It goes out on its own each morning once yesterday's figures are in; a failed send is retried. Every number comes from the database; nothing is written by AI. Staff only.</p></div>
     <div class="card"><div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${consultState.tab === k ? "blue" : "light"}" data-cons-tab="${k}">${l}</button>`).join("")}</div><span id="consPick"></span></div>
     <div id="consBody"><p class="muted">Loading…</p></div></div>`;
   page.querySelectorAll("[data-cons-tab]").forEach((b) => b.addEventListener("click", () => { consultState.tab = b.dataset.consTab; renderConsult(page); }));
+  if (consultState.tab === "menu") return consultMenu();
   if (consultState.tab === "settings") return consultSettings(page);
   if (consultState.tab === "advice") return consultAdvice();
   const cur = state.brands.find((x) => x.id === state.brandId);
@@ -3640,6 +3641,54 @@ async function consultAdvice() {
         <td>${esc(a.problem)}<br><i>${esc(a.action)}</i></td><td class="num">${a.rupees != null ? `₹${Math.round(a.rupees).toLocaleString("en-IN")}` : "—"}</td>
         <td><span class="pill ${a.result === "worked" ? "ok" : a.result === "not_yet" ? "bad" : ""}">${CONSULT_RESULT[a.result]}</span><br><span class="muted">${esc(a.result_text)}</span></td></tr>`).join("")}
     </tbody></table></div>` : '<p class="muted">No advice sent in the last 60 days.</p>'}`;
+}
+
+// The menu report: one outlet on one app. A score, the three fixes worth the most, and whether to spend more on ads yet.
+async function consultMenu() {
+  const cur = state.brands.find((x) => x.id === state.brandId), body = $("#consBody");
+  if (!cur) { body.innerHTML = '<p class="muted">Pick a client at the top of the page.</p>'; return; }
+  const { outlets } = await api("/staff/consultations/menu", { client: cur.client_id });
+  if (!outlets.length) { body.innerHTML = '<p class="muted">This client has no outlets yet.</p>'; return; }
+  if (!outlets.some((o) => o.id === consultState.outlet)) consultState.outlet = outlets[0].id;
+  $("#consPick").innerHTML = `<select id="menuOutlet">${outlets.map((o) => `<option value="${o.id}" ${o.id === consultState.outlet ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
+    <select id="menuApp">${[["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, n]) => `<option value="${k}" ${k === consultState.app ? "selected" : ""}>${n}</option>`).join("")}</select>
+    <button class="btn light" id="menuRead">Read menu now</button>`;
+  const ask = { outlet: consultState.outlet, platform: consultState.app };
+  const show = (d) => { body.innerHTML = menuReportHtml(d); };
+  $("#menuOutlet").onchange = (e) => { consultState.outlet = Number(e.target.value); consultMenu(); };
+  $("#menuApp").onchange = (e) => { consultState.app = e.target.value; consultMenu(); };
+  $("#menuRead").onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = "Reading…";
+    body.innerHTML = '<p class="muted">Reading the menu from the app…</p>';
+    try { show(await apiJSON("/staff/consultations/menu", "POST", ask)); }
+    catch (err) { body.innerHTML = `<p class="muted">${esc(userMessage(err))}</p>`; }
+    e.target.disabled = false; e.target.textContent = "Read menu now";
+  };
+  show(await api("/staff/consultations/menu", ask));
+}
+
+function menuReportHtml(d) {
+  const m = d.menu;
+  if (!m) return '<p class="muted">No menu has been read for this outlet on this app yet. Press <b>Read menu now</b>.</p>';
+  const colour = m.score < 50 ? "#e5584d" : m.score < 70 ? "#f0a020" : "#2e9e5f", len = 2 * Math.PI * 54;
+  const gain = m.fixes.reduce((a, f) => a + f.points, 0);
+  const ring = `<svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Menu score ${m.score} out of 100"><circle cx="66" cy="66" r="54" fill="none" stroke="#e8edf4" stroke-width="12"/>
+    <circle cx="66" cy="66" r="54" fill="none" stroke="${colour}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${(len * m.score / 100).toFixed(0)} ${len.toFixed(0)}" transform="rotate(-90 66 66)"/>
+    <text x="66" y="70" text-anchor="middle" font-size="38" font-weight="700" fill="#0f172a">${m.score}</text><text x="66" y="90" text-anchor="middle" font-size="12" fill="#64748b">menu score</text></svg>`;
+  const head = m.score >= 70 ? "Your menu is in good shape" : m.score >= 50 ? "Your menu can do much better" : "Your menu needs work";
+  const fixes = m.fixes.map((f, i) => `<div class="mr-fix"><span class="mr-n">${i + 1}</span><div class="mr-pts">+${f.points} points</div><b>${esc(f.title)}</b><p>${esc(f.why)}</p>
+    ${f.dishes.length ? `<details><summary>Show the list</summary><div>${f.dishes.map(esc).join("<br>")}</div></details>` : ""}</div>`).join("");
+  const c = m.cart;
+  const figures = [c.rate != null ? `${(c.rate * 100).toFixed(0)} of every 100 people who open your menu add to cart${c.usual ? `, against ${(c.usual * 100).toFixed(0)} at ${c.against}` : ""}.` : "",
+    c.ad_week ? `Ad spend now: about ₹${c.ad_week.toLocaleString("en-IN")} a week.` : ""].filter(Boolean).join(" ");
+  const parts = m.parts.map((p) => `<span>${esc(p.name)}</span><div class="mr-track"><i style="width:${p.of ? Math.round(p.got / p.of * 100) : 0}%;background:${p.got >= p.of * 0.7 ? "#2e9e5f" : p.got >= p.of * 0.4 ? "#f0a020" : "#e5584d"}"></i></div><span>${p.got}/${p.of}</span>`).join("");
+  return `<div class="mr">
+    <div class="mr-hero">${ring}<div><h3>${head}</h3><div class="muted">${esc(m.name)} · ${m.dishes} dishes · read ${new Date(m.read_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</div>
+      ${gain ? `<span class="mr-goal">${m.fixes.length} fix${m.fixes.length > 1 ? "es" : ""} can take you to ${Math.min(100, m.score + gain)}</span>` : ""}</div></div>
+    ${fixes ? `<h4 class="act-sub">Fix these first</h4><div class="mr-grid">${fixes}</div>` : ""}
+    <div class="mr-ads mr-${m.ads.tone}"><span>${m.ads.tone === "good" ? "🟢" : m.ads.tone === "warn" ? "🟠" : "🔴"}</span><div><b>${esc(m.ads.title)}</b><p>${esc(m.ads.why)}</p><small class="muted">${esc(figures)}</small></div></div>
+    <h4 class="act-sub">What makes up the score</h4><div class="mr-parts">${parts}</div>
+    <p class="muted">The score is our own guide to a complete menu. It is not Zomato's or Swiggy's score, and it does not promise more orders. Prices against similar restaurants are not scored yet.</p></div>`;
 }
 
 async function consultSettings(page) {

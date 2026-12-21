@@ -2034,3 +2034,15 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .zoom-card { position: relative; background: #fff; border-radius: 16px; padding: 18px; box-shadow: 0 20px 60px rgba(0,0,0,.4); max-width: 96vw; max-height: 94vh; overflow: auto; }
 .zoom-card .scatter { width: min(1000px, 90vw); max-width: none; height: auto; cursor: zoom-out; margin: 0; }
 .zoom-x { position: absolute; top: 8px; right: 10px; border: 0; background: #eef1f6; border-radius: 50%; width: 30px; height: 30px; font-size: 20px; cursor: pointer; line-height: 1; }
+
+.mr { max-width: 900px; } .mr-hero { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; background: #fff; border: 1px solid var(--border); border-radius: 18px; padding: 18px 22px; box-shadow: 0 2px 10px rgba(15,23,42,.05); }
+.mr-hero h3 { margin: 0 0 4px; font-size: 22px; } .mr-goal { display: inline-block; margin-top: 10px; background: #e6f1fb; color: #0c447c; font-weight: 600; font-size: 13px; border-radius: 999px; padding: 5px 14px; }
+.mr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.mr-fix { position: relative; background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 16px; box-shadow: 0 2px 8px rgba(15,23,42,.05); }
+.mr-n { position: absolute; top: 14px; right: 14px; width: 26px; height: 26px; border-radius: 50%; background: #0b1229; color: #fff; display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+.mr-pts { font-size: 24px; font-weight: 700; color: #2e9e5f; margin-bottom: 2px; } .mr-fix b { font-size: 15px; } .mr-fix p { margin: 4px 0 8px; font-size: 13px; color: #475569; }
+.mr-fix details { font-size: 12.5px; color: var(--muted); } .mr-fix summary { cursor: pointer; color: var(--blue); } .mr-fix details div { margin-top: 6px; max-height: 180px; overflow: auto; line-height: 1.7; }
+.mr-ads { display: flex; gap: 14px; align-items: flex-start; border-radius: 16px; padding: 16px 20px; margin: 14px 0; border: 1px solid; } .mr-ads > span { font-size: 26px; } .mr-ads b { font-size: 17px; } .mr-ads p { margin: 4px 0; font-size: 14px; }
+.mr-bad { background: #fff3f2; border-color: #f8c9c4; } .mr-warn { background: #fff8e9; border-color: #fde7b8; } .mr-good { background: #f0fbf4; border-color: #cfeedd; }
+.mr-parts { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 8px 14px; align-items: center; font-size: 13px; }
+.mr-track { height: 9px; background: #e8edf4; border-radius: 5px; overflow: hidden; } .mr-track i { display: block; height: 100%; border-radius: 5px; }
