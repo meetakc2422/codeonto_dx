@@ -29,7 +29,7 @@ REPLY_TEXT = cfg.text("SWIGGY_REPLY_TEXT", "We are glad to know that you enjoyed
 MIN_RATING = 4
 MAX_PER_RUN = cfg.integer("SWIGGY_REPLY_MAX_PER_RUN", 40)
 PACE_SEC = cfg.integer("SWIGGY_REPLY_PACE_SEC", 3)
-MAX_REVIEW_AGE_DAYS = cfg.integer("SWIGGY_REPLY_MAX_REVIEW_AGE_DAYS", 3)
+MAX_REVIEW_AGE_DAYS = cfg.integer("SWIGGY_REPLY_MAX_REVIEW_AGE_DAYS", 6)  # Swiggy accepts a reply for 7 days after the rating
 RETRY_AFTER_HOURS = cfg.integer("SWIGGY_REPLY_RETRY_AFTER_HOURS", 6)
 SENDING = "sending (if this stays, check Swiggy for the reply)"
 LOCK_KEY = 7302  # Postgres advisory lock: one Swiggy replies run at a time
@@ -119,6 +119,8 @@ def _run(accounts: list[str]) -> bool:
     if not stores:
         log.info("swiggy replies: none of the switched-on outlets is mapped to a Swiggy store")
         return True
+    log.info("swiggy replies: %s outlets switched on, %s of them mapped to a Swiggy store; logins in this run: %s", len(rules), len(stores),
+             ", ".join(a["label"] for a in accs.values()) or "none")
     by_id = {a["id"]: a for a in accs.values()}
     creds = {i: db.load_credentials(a) for i, a in by_id.items()}
     visible = {i: {str(x) for x in c.get("outlets") or []} for i, c in creds.items()}
@@ -132,6 +134,8 @@ def _run(accounts: list[str]) -> bool:
         if acc is None:
             acc = store["account_id"] if store["account_id"] in by_id else None
         if acc is None or acc in dead:
+            log.warning("swiggy replies: outlet %s skipped: %s", res_id, "its login was refused earlier in this run" if acc else
+                        "no login in this run owns it (add that Swiggy account to ACCOUNTS, or run with --account)")
             continue
         token = creds[acc].get("access_token")
         if not token:
@@ -145,6 +149,7 @@ def _run(accounts: list[str]) -> bool:
                         (store["outlet_id"],))
             room = min(rule["max_per_day"] - cur.fetchone()["n"], MAX_PER_RUN - posted - failed)
             if room <= 0:
+                log.info("swiggy replies: outlet %s has reached its daily cap", res_id)
                 continue
             cur.execute("""SELECT r.id, r.external_review_id, r.body FROM reviews r
                            WHERE r.outlet_id = %s AND r.platform = 'swiggy' AND r.reply_status = 'pending' AND r.rating >= %s
@@ -155,6 +160,7 @@ def _run(accounts: list[str]) -> bool:
                                              OR (x.status = 'failed' AND (x.error LIKE 'sending%%' OR x.created_at > now() - make_interval(hours => %s)))))
                            ORDER BY r.reviewed_at LIMIT %s""", (store["outlet_id"], MIN_RATING, MAX_REVIEW_AGE_DAYS, RETRY_AFTER_HOURS, room))
             reviews = cur.fetchall()
+        log.info("swiggy replies: outlet %s: %s rating(s) open for a reply", res_id, len(reviews))
         for rv in reviews:
             if rule["hold_risky"] and needs_person(rv["body"]):
                 log.info("swiggy replies: order %s held for a person (the text is not plain praise)", rv["external_review_id"])
