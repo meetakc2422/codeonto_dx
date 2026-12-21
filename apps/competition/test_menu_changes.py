@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 from apps.masters.models import Industry
 from apps.outlets.models import Brand, BrandOutlet, Client
 
-from .models import MenuChange
+from .models import MenuChange, OutletMenu
 
 URL = "/api/staff/menu-changes"
 
@@ -21,15 +21,23 @@ class MenuChangesApi(TestCase):
         self.api.force_authenticate(get_user_model().objects.create_user("s", password="x", is_staff=True))
 
     def test_open_changes_their_photo_and_closing_one(self):
-        d = self.api.get(URL, {"brand": self.outlet.brand_id}).data
-        self.assertEqual((d["open_total"], d["open"][0]["dish"], d["open"][0]["has_photo"]), (1, "Dal Makhani", True))
+        d = self.api.get(URL, {"outlet": self.outlet.id}).data
+        self.assertEqual((d["open"][0]["dish"], d["open"][0]["has_photo"]), ("Dal Makhani", True))
         photo = self.api.get(f"{URL}/{self.change.id}/photo")
         self.assertEqual((photo.content, photo["Content-Disposition"]), (b"jpegbytes", 'attachment; filename="Dal-Makhani.jpeg"'))
         self.assertEqual(self.api.post(f"{URL}/{self.change.id}").status_code, 200)
-        d = self.api.get(URL).data
-        self.assertEqual((d["open_total"], d["closed"][0]["closed_how"]), (0, "ok"))
+        d = self.api.get(URL, {"outlet": self.outlet.id}).data
+        self.assertEqual((d["open"], d["closed"][0]["closed_how"]), ([], "ok"))
 
-    def test_another_brand_sees_nothing_and_only_staff_see_anything(self):
-        self.assertEqual(self.api.get(URL, {"brand": self.outlet.brand_id + 1}).data["open_total"], 0)
+    def test_each_outlet_carries_what_is_wrong_with_it(self):
+        dish = lambda name, **kw: {"name": name, "photo": "u", "desc": "d", **kw}
+        OutletMenu.objects.create(outlet=self.outlet, platform="zomato", checked_at=timezone.now(), items={
+            "1": dish("Fine"), "2": dish("Bare", photo="", desc=""), "3": dish("Just lost", pending={"desc": ["2026-12-17T10:00:00+00:00", 1]})})
+        row = self.api.get(URL).data["outlets"][0]
+        self.assertEqual((row["id"], row["no_photo"], row["no_desc"], row["changes"]), (self.outlet.id, 1, 2, 1))
+        app = self.api.get(URL, {"outlet": self.outlet.id}).data["apps"][0]
+        self.assertEqual([d["name"] for d in app["dishes"]], ["Bare", "Just lost"])
+
+    def test_only_staff_see_anything(self):
         self.api.force_authenticate(get_user_model().objects.create_user("o", password="x"))
         self.assertEqual(self.api.get(URL).status_code, 403)

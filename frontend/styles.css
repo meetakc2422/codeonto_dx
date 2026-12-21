@@ -2056,3 +2056,10 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .btn.ld-place { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; height: auto; padding: 9px 12px; text-align: left; white-space: normal; line-height: 1.35; }
 .ld-place small { font-size: 11.5px; font-weight: 400; color: var(--muted); }
 .btn.ld-place.on { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.mn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.mn-card { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); border-left-width: 5px; background: #fff; color: var(--text); cursor: pointer; font: inherit; }
+.mn-card small { color: var(--muted); }
+.mn-card span { font-size: 12px; font-weight: 600; }
+.mn-bad { border-left-color: var(--red); background: #fef5f5; } .mn-bad span { color: #c62828; }
+.mn-good { border-left-color: #12a150; background: #f4fbf6; } .mn-good span { color: #0b7a3b; }
+.mn-none span { color: var(--muted); }
