@@ -147,8 +147,7 @@ def build(prospect, rivals: list, profile: dict) -> bytes:
         story.append(Paragraph("What we would fix first", H))
         story += [Paragraph(f'<font name="{FB}">{n}. {escape(f["title"])}.</font> ' f"{escape(f['why'])}", BODY) for n, f in enumerate(fixes, 1)]
 
-    story += [Spacer(1, 12), contact(prospect.name), Spacer(1, 6), _p("Counted from Zomato's customer app on the date above. Prices are list prices, offers are those shown to our app account, "
-                               "and bestseller marks are not sales figures.", MUTED)]
+    story += [Spacer(1, 12), contact(prospect.name)]
     out = io.BytesIO()
     SimpleDocTemplate(out, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=MARGIN, bottomMargin=MARGIN,
                       title=f"{prospect.name}: SocialSpork").build(story)
