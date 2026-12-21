@@ -3423,7 +3423,7 @@ async function renderActivityUser(page, id) {
 }
 
 // ---------- Consultations (staff): the daily advice each client gets on WhatsApp and email ----------
-const consultState = { tab: "messages", day: "" };
+const consultState = { tab: "messages", day: "", all: false };
 const CONSULT_STATUS = { preview: "Preview, not sent", sent: "Sent", failed: "Failed" };
 const CONSULT_RESULT = { pending: "Waiting", worked: "Worked", not_yet: "Not yet", unclear: "No clear result" };
 const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Going well" };
@@ -3437,18 +3437,23 @@ async function renderConsult(page) {
   page.querySelectorAll("[data-cons-tab]").forEach((b) => b.addEventListener("click", () => { consultState.tab = b.dataset.consTab; renderConsult(page); }));
   if (consultState.tab === "settings") return consultSettings(page);
   if (consultState.tab === "advice") return consultAdvice();
-  const d = await api("/staff/consultations", consultState.day ? { day: consultState.day } : {});
+  const cur = state.brands.find((x) => x.id === state.brandId);
+  const only = cur && !consultState.all ? cur : null;
+  const d = await api("/staff/consultations", { ...(consultState.day ? { day: consultState.day } : {}), ...(only ? { client: only.client_id } : {}) });
   consultState.day = d.day;
   const days = d.days.includes(d.day) ? d.days : [d.day, ...d.days];
-  $("#consPick").innerHTML = `<select id="consDay">${days.map((x) => `<option value="${x}" ${x === d.day ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
+  $("#consPick").innerHTML = `${cur ? `<select id="consWho"><option value="one" ${only ? "selected" : ""}>${esc(cur.client)}</option><option value="all" ${only ? "" : "selected"}>All clients</option></select>` : ""}<select id="consDay">${days.map((x) => `<option value="${x}" ${x === d.day ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
     <button class="btn light" id="consBuild">Preview this day</button>`;
   $("#consDay").onchange = (e) => { consultState.day = e.target.value; renderConsult(page); };
+  if ($("#consWho")) $("#consWho").onchange = (e) => { consultState.all = e.target.value === "all"; renderConsult(page); };
   $("#consBuild").onclick = async (e) => {
     e.target.disabled = true; e.target.textContent = "Working…";
-    try { const r = await apiJSON("/staff/consultations/build", "POST", { day: d.day }); toast(r.said.join(" · ") || "No client is switched on"); renderConsult(page); }
+    try { const r = await apiJSON("/staff/consultations/build", "POST", { day: d.day, ...(only ? { client: only.client_id } : {}) }); toast(r.said.join(" · ") || "No client is switched on"); renderConsult(page); }
     catch (err) { toast(userMessage(err)); e.target.disabled = false; e.target.textContent = "Preview this day"; }
   };
   $("#consBody").innerHTML = d.consultations.length ? d.consultations.map(consultCard).join("")
+    : only && d.switched_on === false ? `<p class="muted">${esc(only.client)} isn't switched on, so it gets no consultation. Tick it under <b>Who gets it</b> to send it each morning, or press <b>Preview this day</b> to see what ${esc(d.day)}'s message would say. Nothing is sent.</p>`
+    : only ? `<p class="muted">No consultation for ${esc(only.client)} on ${esc(d.day)} yet. <b>Preview this day</b> builds it without sending.</p>`
     : `<p class="muted">No consultations for ${esc(d.day)}. Switch clients on under <b>Who gets it</b>; they are sent each morning once yesterday's figures are in. <b>Preview this day</b> shows what a day's message would say, without sending it.</p>`;
   $("#consBody").querySelectorAll("[data-plan]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;

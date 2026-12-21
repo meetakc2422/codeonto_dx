@@ -25,7 +25,7 @@ def _c(c: Consultation) -> dict:
 @api_view(["GET"])
 @permission_classes([IsStaff])
 def consultations(request):
-    """?day=YYYY-MM-DD (default: the latest day built)."""
+    """?day=YYYY-MM-DD (default: the latest day built) &client=ID (only that client; switched_on says whether it gets consultations)."""
     day = request.query_params.get("day")
     if day:
         day = date.fromisoformat(day)
@@ -33,8 +33,13 @@ def consultations(request):
         last = Consultation.objects.order_by("-day").values_list("day", flat=True).first()
         day = last or service.djtz.now().astimezone(service.IST).date() - timedelta(days=1)
     rows = Consultation.objects.filter(day=day).select_related("client")
+    client = request.query_params.get("client")
+    switched_on = None
+    if client:
+        rows = rows.filter(client_id=client)
+        switched_on = ConsultSetting.objects.filter(client_id=client, is_active=True).exists()
     days = list(Consultation.objects.order_by("-day").values_list("day", flat=True).distinct()[:30])
-    return Response({"day": day.isoformat(), "days": [d.isoformat() for d in days], "consultations": [_c(c) for c in rows]})
+    return Response({"day": day.isoformat(), "days": [d.isoformat() for d in days], "consultations": [_c(c) for c in rows], "switched_on": switched_on})
 
 
 @api_view(["POST"])

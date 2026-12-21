@@ -456,6 +456,23 @@ class ApiTests(Base):
         self.assertEqual(self.api.get("/api/staff/consultations").status_code, 403)
         self.assertEqual(self.api.get("/api/staff/consultations/settings").status_code, 403)
 
+    def test_the_list_can_be_limited_to_one_client(self):
+        from apps.outlets.models import Client
+        other = Client.objects.create(name="Other")
+        self.api.force_authenticate(self.staff)
+        self.api.put("/api/staff/consultations/settings", {"client": self.client_row.id, "is_active": True, "whatsapp": "9888888888"}, format="json")
+        self.steady(self.o1)
+        self.today(self.o1)
+        self.photos(self.o1)
+        self.api.post("/api/staff/consultations/build", {"day": DAY.isoformat()}, format="json")
+        both = self.api.get("/api/staff/consultations", {"day": DAY.isoformat()}).data
+        self.assertEqual(len(both["consultations"]), 1)
+        self.assertIsNone(both["switched_on"])
+        mine = self.api.get("/api/staff/consultations", {"day": DAY.isoformat(), "client": self.client_row.id}).data
+        self.assertEqual((len(mine["consultations"]), mine["switched_on"]), (1, True))
+        theirs = self.api.get("/api/staff/consultations", {"day": DAY.isoformat(), "client": other.id}).data
+        self.assertEqual((theirs["consultations"], theirs["switched_on"]), ([], False))
+
     @patch.object(service, "_whatsapp", return_value=None)
     def test_preview_sends_nothing_then_the_run_sends_it(self, wa):
         self.api.force_authenticate(self.staff)
