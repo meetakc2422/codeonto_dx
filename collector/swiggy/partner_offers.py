@@ -1,4 +1,4 @@
-"""Swiggy partner dashboard discounts -> partner_offers, for every Swiggy id mapped to a store.
+"""Swiggy partner dashboard discounts -> partner_offers, for the Swiggy ids mapped to the restaurants chosen on the site's Menu & Discounts page (every mapped one while none is chosen).
 
 These are the discounts each outlet has SET UP on the partner dashboard (its ssdSubscriptionDetails query, status ACTIVE). The offers
 job (core/offers.py) compares them with what the customer app shows and mails ops when one that should be on is not showing.
@@ -139,7 +139,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         accs = {a: db.get_account(cur, "swiggy", a) for a in accounts}
         cur.execute("""SELECT bo.id AS outlet_id, bo.swiggy_id AS res_id, b.name AS brand, bo.outlet_name
                        FROM brand_outlets bo JOIN swiggy_outlets s ON s.swiggy_id = bo.swiggy_id
-                       JOIN brands b ON b.id = bo.brand_id WHERE bo.is_active AND s.is_active""")
+                       JOIN brands b ON b.id = bo.brand_id WHERE bo.is_active AND s.is_active
+                         AND (bo.id IN (SELECT outlet_id FROM menu_watches) OR NOT EXISTS (SELECT 1 FROM menu_watches))""")
         stores = cfg.keep_stores(cur.fetchall())  # ONLY_RES_IDS
         if not full:  # not a read day: still read an outlet nobody has read yet (just mapped), so its discounts need no one to ask for them
             cur.execute("SELECT DISTINCT outlet_id FROM partner_offers WHERE platform = 'swiggy'")

@@ -1,4 +1,4 @@
-"""Zomato partner-app offers (the discounts each outlet has SET UP) -> partner_offers, for every Zomato id mapped to a store.
+"""Zomato partner-app offers (the discounts each outlet has SET UP) -> partner_offers, for the Zomato ids mapped to the restaurants chosen on the site's Menu & Discounts page (every mapped one while none is chosen).
 
 Asks the merchant app's offers screen (merchant-gw/app/offers/child/track, tab "active") one outlet at a time with the merchant-app login
 saved on the Sessions page (Merchant app column). The screen lists campaigns for at most 10 restaurants, so each call names just the outlet.
@@ -140,7 +140,9 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             full = dry or due(cur, force)
             cur.execute("""SELECT bo.id AS outlet_id, bo.zomato_res_id AS res_id, b.name AS brand, bo.outlet_name
                            FROM brand_outlets bo JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id JOIN brands b ON b.id = bo.brand_id
-                           WHERE bo.is_active AND z.is_active AND z.account_id = %s ORDER BY bo.id""", (acc["id"],))
+                           WHERE bo.is_active AND z.is_active AND z.account_id = %s
+                             AND (bo.id IN (SELECT outlet_id FROM menu_watches) OR NOT EXISTS (SELECT 1 FROM menu_watches))
+                           ORDER BY bo.id""", (acc["id"],))
             stores = cfg.keep_stores(cur.fetchall())
             if not full:  # not a read day: still read outlets nobody has read yet
                 cur.execute("SELECT DISTINCT outlet_id FROM partner_offers WHERE platform = 'zomato'")
