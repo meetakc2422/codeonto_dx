@@ -1715,11 +1715,19 @@ function ratingsXlsxUrl() {
 }
 
 // the file for exactly what the list shows now: the same filters the list sends, no paging
-function downloadXlsx(path, params) {
-  const url = new URL(`${API}${path}`, location.origin);
-  Object.entries(params).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
-  const a = document.createElement("a");
-  a.href = url.pathname + url.search; a.click();
+async function downloadXlsx(btn, path, params, name) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    const url = new URL(`${API}${path}`, location.origin);
+    Object.entries(params).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
+    const res = await apiFetch(url);
+    if (!res.ok) throw userError("The file couldn't be made right now. Please try again in a moment.");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = `${name}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch (e) { toast(userMessage(e)); }
+  btn.disabled = false; btn.textContent = label;
 }
 
 async function renderReviews(page) {
@@ -1803,9 +1811,9 @@ async function renderReviews(page) {
   let timer;
   $("#showAll")?.addEventListener("click", () => { reviewUi.listOpen = true; render(); });
   $("#closeList")?.addEventListener("click", () => { Object.assign(reviewFilters, { rating: "", status: "", q: "", contact: "", topic: "", platform: "", outlet: "" }); reviewSel.type = ""; reviewSel.key = ""; reviewUi.listOpen = false; render(); });
-  $("#dlReviews")?.addEventListener("click", () => downloadXlsx(`/brands/${state.brandId}/reviews/xlsx`, {
+  $("#dlReviews")?.addEventListener("click", (e) => downloadXlsx(e.currentTarget, `/brands/${state.brandId}/reviews/xlsx`, {
     ...range(), outlet_id: reviewFilters.outlet || state.locationId, platform: reviewFilters.platform || state.platform, reply_status: reviewFilters.status,
-    q: reviewFilters.q, rating: reviewFilters.rating, contact: reviewFilters.contact, topic: reviewFilters.topic }));
+    q: reviewFilters.q, rating: reviewFilters.rating, contact: reviewFilters.contact, topic: reviewFilters.topic }, "reviews"));
   $("#rq")?.addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { reviewFilters.q = e.target.value; loadReviews(true); }, 300); });
   $("#rRating")?.addEventListener("change", (e) => { reviewFilters.rating = e.target.value; render(); });
   $("#rStatus")?.addEventListener("change", (e) => { reviewFilters.status = e.target.value; loadReviews(true); });
@@ -2212,8 +2220,8 @@ async function renderComplaints(page) {
     complaintFilters.status = complaintFilters.status === b.dataset.status ? "" : b.dataset.status; render();
   }));
   let timer;
-  $("#dlComplaints")?.addEventListener("click", () => downloadXlsx(`/brands/${state.brandId}/complaints/xlsx`, filterParams({
-    status: complaintFilters.status, issue_type: complaintFilters.issue, q: complaintFilters.q, outlet_id: complaintFilters.outlet || state.locationId })));
+  $("#dlComplaints")?.addEventListener("click", (e) => downloadXlsx(e.currentTarget, `/brands/${state.brandId}/complaints/xlsx`, filterParams({
+    status: complaintFilters.status, issue_type: complaintFilters.issue, q: complaintFilters.q, outlet_id: complaintFilters.outlet || state.locationId }), "complaints"));
   $("#cq")?.addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { complaintFilters.q = e.target.value; loadComplaints(true); }, 300); });
   $("#cStatus")?.addEventListener("change", (e) => { complaintFilters.status = e.target.value; loadComplaints(true); });
   $("#cClear")?.addEventListener("click", () => { complaintFilters.issue = ""; render(); });
