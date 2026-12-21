@@ -9,6 +9,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from apps.metrics.report_pdf import BLUE, F, FB, FS, GREEN, GREY, NAVY, RED, RUPEE, indian
@@ -168,6 +169,72 @@ def _bars(w, h, title, items, color, empty):
     return d
 
 
+LOW_DATA = 6    # up to this many mentions in a list: short chips (a 1 looks like a 1); more: bars scaled so a single one is never full width
+SHOWN = 5       # bars per list; the rest are counted
+
+
+def _list(ops, x, top, w, label, color, tint, items, reviews):
+    """Queue the drawing of one list (label, then chips or bars) at offset `top` from the top of the card; return its height."""
+    ops.append(("text", x, top + 9, label, 8.5, FB, color, "start"))
+    start = top + 18
+    if not items:
+        ops.append(("text", x, start + 8, "Nothing stood out.", 7.5, F, GREY, "start"))
+        return 30
+    if sum(n for _, n in items) <= LOW_DATA:
+        cx, row = x, 0
+        for name, n in items:
+            text = f"{name} ×{n}"
+            wd = stringWidth(text, F, 7.5) + 14
+            if cx + wd > x + w and cx > x:
+                cx, row = x, row + 1
+            ops.append(("rect", cx, start + row * 20, wd, 15, tint))
+            ops.append(("text", cx + 7, start + row * 20 + 10.5, text, 7.5, FS, color, "start"))
+            cx += wd + 5
+        return 18 + (row + 1) * 20
+    scale = max(max(n for _, n in items), SHOWN)
+    room = w * 0.55 - 50
+    for i, (name, n) in enumerate(items[:SHOWN]):
+        y = start + i * 16
+        ops.append(("text", x, y + 8, name[:22], 7.5, F, NAVY, "start"))
+        ops.append(("rect", x + w * 0.45, y + 1, room, 7, LINE))
+        ops.append(("rect", x + w * 0.45, y + 1, max(6, room * n / scale), 7, color))
+        share = f" · {round(100 * n / reviews)}%" if reviews else ""
+        ops.append(("text", x + w, y + 8, f"{n}{share}", 7.5, FB, NAVY, "end"))
+    more = len(items) - SHOWN
+    if more > 0:
+        ops.append(("text", x, start + SHOWN * 16 + 8, f"+ {more} more", 7, F, GREY, "start"))
+    return 18 + min(len(items), SHOWN) * 16 + (12 if more > 0 else 0)
+
+
+def _voice(data):
+    """One panel for the week: what reviews praised and complained about, and the complaints raised. Short chips when there is little to
+    say, scaled bars when there is a lot, and a note when the week has few reviews."""
+    week, ops = data["week"], []
+    cw, reviews = (W - 20 - 20) / 2, week["reviews"]
+    left = _list(ops, 10, 40, cw, "Praised", GREEN, GREEN_BG, [(x["name"], x["count"]) for x in week["praised"]], reviews)
+    right = _list(ops, 10 + cw + 20, 40, cw, "Complained about", RED, RED_BG, [(x["name"], x["count"]) for x in week["criticised"]], reviews)
+    height = 40 + max(left, right)
+    if data["has_complaints"]:
+        types = [(x["name"], x["count"]) for x in week["complaint_types"]]
+        if types:
+            height += 8 + _list(ops, 10, height + 8, W - 20, f"Complaints raised ({week['complaints']})", RED, RED_BG, types, week["complaints"])
+        else:
+            ops.append(("text", 10, height + 20, "No complaints raised in the last 7 days.", 7.5, F, GREEN, "start"))
+            height += 30
+    height += 10
+    d = _card(W, height, "What customers said, last 7 days")
+    hint = " · few reviews, so read these as hints" if reviews < 15 else ""
+    _text(d, 10, height - 28, f"Based on {reviews} review{'s' if reviews != 1 else ''} this week{hint}", 7, F, GREY)
+    for op in ops:
+        if op[0] == "text":
+            _, x, off, s, size, font, color, anchor = op
+            _text(d, x, height - off, s, size, font, color, anchor)
+        else:
+            _, x, off, w, h, fill = op
+            d.add(Rect(x, height - off - h, w, h, rx=min(7.5, h / 2), ry=min(7.5, h / 2), fillColor=fill, strokeColor=None))
+    return d
+
+
 def _table(rows, widths, extra=()):
     t = Table(rows, colWidths=widths, repeatRows=1)
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -304,20 +371,16 @@ def build_review_pdf(data: dict) -> bytes:
     if data.get("apps"):
         story += [Paragraph("By app", H), _by_app(data), Spacer(1, GAP)]
     story += [_row([_donut(half, 140, data["stars"]), _trend_chart(half, 140, data)]), Spacer(1, GAP)]
-    topics = [(t["name"], t["count"], f"{t['low']} at 1–2★" if t["low"] else "") for t in data["topics"]]
-    if data["has_complaints"]:
-        types = [(t["name"], t["count"], "") for t in data["complaint_types"]]
-        story.append(_row([_bars(half, 126, "What reviews talk about", topics, BLUE, "No written reviews."),
-                           _bars(half, 126, "What complaints are about", types, RED, "No complaints.")]))
+    if data.get("week"):
+        story.append(_row([_voice(data)]))
     else:
-        story.append(_bars(W, 126, "What reviews talk about", topics, BLUE, "No written reviews."))
-    week = data.get("week") or {}
-    if week.get("praised") or week.get("criticised"):
-        story += [Spacer(1, GAP), _row([_bars(half, 126, "Praised in reviews, last 7 days", [(x["name"], x["count"], "") for x in week["praised"]], GREEN, "Nothing stood out."),
-                                        _bars(half, 126, "Complained about in reviews, last 7 days", [(x["name"], x["count"], "") for x in week["criticised"]], RED, "Nothing stood out.")])]
-    if data["has_complaints"] and week.get("complaint_types"):
-        story += [Spacer(1, GAP), _row([_bars(W, 30 + 16 * len(week["complaint_types"]), f"Complaints raised, last 7 days ({week['complaints']})",
-                                              [(x["name"], x["count"], "") for x in week["complaint_types"]], RED, "No complaints.")])]
+        topics = [(t["name"], t["count"], f"{t['low']} at 1–2★" if t["low"] else "") for t in data["topics"]]
+        if data["has_complaints"]:
+            types = [(t["name"], t["count"], "") for t in data["complaint_types"]]
+            story.append(_row([_bars(half, 126, "What reviews talk about", topics, BLUE, "No written reviews."),
+                               _bars(half, 126, "What complaints are about", types, RED, "No complaints.")]))
+        else:
+            story.append(_bars(W, 126, "What reviews talk about", topics, BLUE, "No written reviews."))
     story += [*_replies(data), Paragraph("Outlet scorecard", H), *_scorecard(data), Paragraph("Reviews that need a reply or a fix (1–2★)", H), *_review_cards(data)]
     if data["has_complaints"]:
         story += [Paragraph("Complaints", H), _case_table(data["cases"])]
