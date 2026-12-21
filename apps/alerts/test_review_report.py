@@ -12,7 +12,7 @@ from apps.complaints.models import Complaint
 from apps.orders.models import OrderLine
 from apps.masters.models import Industry, Platform
 from apps.outlets.models import Brand, BrandOutlet, Client
-from apps.reviews.models import Review
+from apps.reviews.models import Review, ReviewReply
 
 
 @override_settings(SHARED_REPORTS_DIR=tempfile.mkdtemp())
@@ -75,8 +75,18 @@ class ReviewReportTests(TestCase):
         d = review_report.build(self.brand, self.day)
         self.assertEqual([x["name"] for x in d["dishes"]], ["Hot & Spicy Tenders"])
         self.assertEqual(d["wrote"][0]["dishes"], "Hot & Spicy Tenders")
-        self.assertEqual(d["wrote"][0]["order"], f"Order 555 · {self.day.day} {self.day:%b} · Ordered: 1 × Hot & Spicy Tenders, 1 × Peri Peri Fries")
-        self.assertIn("Order 555", review_report.render(d)[2])
+        self.assertEqual(d["wrote"][0]["order"], f"Zomato order 555 · {self.day.day} {self.day:%b} · Ordered: 1 × Hot & Spicy Tenders, 1 × Peri Peri Fries")
+        self.assertIn("Zomato order 555", review_report.render(d)[2])
+
+    def test_our_reply_is_shown_under_the_review_and_nothing_is_suggested(self):
+        r = self.review(1, "The burger patty was raw inside", replied=True)
+        ReviewReply.objects.create(review=r, body="We are sorry about this", source="ai", status="published", published_at=r.reviewed_at + timedelta(hours=1))
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual(d["wrote"][0]["reply"], {"by": "We replied on Zomato", "text": "We are sorry about this"})
+        html = review_report.render(d)[2]
+        self.assertIn("We are sorry about this", html)
+        self.assertNotIn("Suggested", html)
+        self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
     def test_complaint_items_become_dish_names(self):
         for items, names in (("1 x Coke, 2 x Peri Peri Fries", ["Coke", "Peri Peri Fries"]),
@@ -92,7 +102,7 @@ class ReviewReportTests(TestCase):
         self.order(1, "Cold and old, very bad", ["Momos"], day=self.day - timedelta(days=9))  # before this week: not counted
         d = review_report.build(self.brand, self.day)
         self.assertEqual(d["actions"], [{"outlet": "Dwarka", "title": "Food arriving cold", "dish": "Momos: in 2 of 2 reports", "quote_dish": "", "fact": "This week: 2 bad reviews",  # too little history to say "usually"
-                                         "quote": "The momos were completely cold", "order": f"{self.day.day} {self.day:%b} · Ordered: 1 × Momos", "do": "Check how long packed orders wait for the rider."}])
+                                         "quote": "The momos were completely cold", "order": f"Zomato · {self.day.day} {self.day:%b} · Ordered: 1 × Momos", "reply": None}])
         self.assertEqual([(o["name"], o["reviews"], o["complaints"], o["change"]) for o in d["outlets"]], [("Dwarka", 2, 0, None)])
         self.assertEqual(d["dishes"], [{"name": "Momos", "reviews": 2, "complaints": 0, "note": "food arriving cold: 2 · most at Dwarka: 2"}])
         self.assertIn("Food complained about", review_report.render(d)[2])

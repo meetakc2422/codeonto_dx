@@ -66,6 +66,10 @@ def _panel(text, fill, color=INK, width=INNER):
                 ("RIGHTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 8))
 
 
+def _reply(reply, width):
+    return _panel(f'<font name="{FB}" color="#067647">{reply["by"]}:</font> {escape(reply["text"])}', PANEL, width=width)
+
+
 def _spark(values, width):
     d = Drawing(width, 26)
     low, span = min(values), (max(values) - min(values)) or 1
@@ -96,7 +100,8 @@ def _action(i, a):
         body.append(_p(f"Dish: {escape(a['quote_dish'])}", 8.5, FS))
     if a["order"]:
         body += [Spacer(1, 2), _p(escape(a["order"]), 8.5, color=SOFT)]
-    body += [Spacer(1, 6), _panel(f'<font name="{FB}">Suggested:</font> {escape(a["do"])}', PANEL, width=INNER - 28)]
+    if a["reply"]:
+        body += [Spacer(1, 6), _reply(a["reply"], INNER - 28)]
     return _box([[dot, body]], [28, INNER - 28], ("LINEABOVE", (0, 0), (-1, 0), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 11), ("BOTTOMPADDING", (0, 0), (-1, -1), 11))
 
 
@@ -104,7 +109,8 @@ def _written(data):
     rows = [[[_p(f'<font name="{FS}" color="#D92D20">{w["stars"]} ★</font> <font color="#6B7280">{escape(w["outlet"])} · {escape(w["app"])}</font>', 8.5),
               _p(f"“{escape(w['text'])}”", 9.5),
               *([_p(f"Dish: {escape(w['dishes'])}", 8.5, FS)] if w["dishes"] else []),
-              *([_p(escape(w["order"]), 8.5, color=SOFT)] if w["order"] else [])]] for w in data["wrote"]]
+              *([_p(escape(w["order"]), 8.5, color=SOFT)] if w["order"] else []),
+              *([Spacer(1, 4), _reply(w["reply"], INNER)] if w["reply"] else [])]] for w in data["wrote"]]
     return _box(rows, [INNER], ("LINEABOVE", (0, 0), (-1, -1), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7))
 
 

@@ -20,6 +20,13 @@ def _figures(d: dict) -> str:
     return f'<table {TABLE} width="100%" style="margin:18px 0"><tr>{cells}</tr></table>'
 
 
+def _reply(r: dict | None) -> str:
+    if not r:
+        return ""
+    return (f'<div style="font-size:13px;background:{PANEL};border-radius:8px;padding:8px 11px;margin-top:8px">'
+            f'<b style="color:{GOOD}">{r["by"]}:</b> {e(r["text"])}</div>')
+
+
 def _actions(d: dict) -> str:
     if not d["actions"]:
         return ""
@@ -36,7 +43,7 @@ def _actions(d: dict) -> str:
                 f'<div style="font-size:17px;font-weight:700;margin:2px 0 3px">{e(a["title"])}</div>'
                 + (f'<div style="font-size:14px;font-weight:700;margin-bottom:3px">{e(a["dish"])}</div>' if a["dish"] else "") +
                 f'<div style="font-size:13px;color:{BAD};font-weight:700">{e(a["fact"])}</div>{quote}'
-                f'<div style="font-size:13px;background:{PANEL};border-radius:8px;padding:8px 11px;margin-top:8px"><b>Suggested:</b> {e(a["do"])}</div></td></tr></table>')
+                f'{_reply(a["reply"])}</td></tr></table>')
     return out
 
 
@@ -48,7 +55,7 @@ def _written(d: dict) -> str:
         out += (f'<div style="border-top:1px solid {RULE};padding:8px 0"><div style="font-size:12px;color:{SOFT}"><b style="color:{BAD}">{w["stars"]} ★</b> {e(w["outlet"])} · {e(w["app"])}</div>'
                 f'<div style="font-size:13px;margin-top:3px">“{e(w["text"])}”</div>'
                 + (f'<div style="font-size:12px;font-weight:700;margin-top:2px">Dish: {e(w["dishes"])}</div>' if w["dishes"] else "")
-                + (f'<div style="font-size:12px;color:{SOFT};margin-top:2px">{e(w["order"])}</div>' if w["order"] else "") + "</div>")
+                + (f'<div style="font-size:12px;color:{SOFT};margin-top:2px">{e(w["order"])}</div>' if w["order"] else "") + _reply(w["reply"]) + "</div>")
     return out
 
 

@@ -2,7 +2,7 @@
 
 One email per brand per day, from 10:00 India time (`manage.py send_daily_reports` runs every half hour and calls run()).
 It is an action list: a one-line verdict on yesterday, the three figures against a usual day, up to three things to fix
-(outlet, fault, how often, a customer's words, a suggestion), what got better, and the worst outlets over 7 days. "Usual" is
+(outlet, fault, how often, a customer's words, the order and our reply), what got better, and the worst outlets over 7 days. "Usual" is
 left out until there is enough history to say it. A brand with no low review and no complaint yesterday gets no email. The
 page behind the email's button (review_pdf.py) is the same, with small charts.
 Not sent when the client cannot open Reviews.
@@ -21,7 +21,7 @@ from apps.billing.access import unlocked
 from apps.complaints.models import Complaint
 from apps.metrics.report import keep_shared_pdf
 from apps.outlets.models import Brand
-from apps.reviews.models import Review
+from apps.reviews.models import Review, ReviewReply
 from apps.reviews.topics import topics_of
 
 from . import opens
@@ -50,12 +50,8 @@ PROBLEMS = (("missing", "missing or wrong", {"missing_items", "wrong_items", "it
 APP = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 ISSUE = {"missing_items": "Missing items", "wrong_items": "Wrong items", "quality": "Food quality", "quantity": "Quantity",
          "packaging": "Packaging", "other": "Other", "": "Other"}
-FAULT = {"safety": ("Food reported unsafe", "Check ingredients and storage today, and reply to the customer."),
-         "missing": ("Items missing or wrong", "Check every bag against the bill before sealing it."),
-         "cold": ("Food arriving cold", "Check how long packed orders wait for the rider."),
-         "packaging": ("Packaging failing", "Check lids and seals, and pack sauces separately."),
-         "quantity": ("Portions too small", "Weigh a few portions against your standard."),
-         "taste": ("Taste or quality problems", "Taste a fresh batch against your standard recipe.")}
+FAULT = {"safety": "Food reported unsafe", "missing": "Items missing or wrong", "cold": "Food arriving cold",
+         "packaging": "Packaging failing", "quantity": "Portions too small", "taste": "Taste or quality problems"}
 LINK_DAYS = 30  # how long the report link in the email works
 # Illness or something unsafe in the food. Stricter than the Food safety topic: "sick of waiting" or "hairstyle" do not count.
 SAFETY = re.compile(r"(^|[^a-z])(vomit|puk(e|ed|ing)|food.?poison|stomach|diarrh|nause|gagg|sick(?! (of|and tired))|ill(ness)?($|[^a-z])|hospital|infection|allerg|insect|cockroach|worm|fung|mou?ld"
@@ -87,12 +83,12 @@ def _items(brand, start: datetime, end: datetime, with_complaints: bool, names: 
     orders = zomato_orders(reviews)
     for r in reviews:
         body = " ".join((r.body or "").split())
-        out.append({"kind": "review", "order": order_of(r, orders), "at": r.reviewed_at, "day": r.reviewed_at.astimezone(IST).date(), "outlet": _outlet(r.outlet), "text": body,
-                    "stars": int(r.rating), "app": APP.get(r.platform_id, r.platform_id), "dishes": review_dishes(r, names, orders)[0], "faults": _problems(set(topics_of(body)), body), "refund": 0.0})
+        out.append({"kind": "review", "id": r.id, "app": APP.get(r.platform_id, r.platform_id), "order": order_of(r, orders), "at": r.reviewed_at, "day": r.reviewed_at.astimezone(IST).date(), "outlet": _outlet(r.outlet), "text": body,
+                    "stars": int(r.rating), "dishes": review_dishes(r, names, orders)[0], "faults": _problems(set(topics_of(body)), body), "refund": 0.0})
     if with_complaints:
         for c in Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).select_related("outlet"):
             said = f"{c.issue_detail} {c.items}"
-            out.append({"kind": "complaint", "order": (c.order_id, ", ".join(map(_shown, complaint_dishes(c.items)))), "at": c.raised_at, "day": c.raised_at.astimezone(IST).date(), "outlet": _outlet(c.outlet), "text": "",
+            out.append({"kind": "complaint", "app": APP.get(c.platform_id, c.platform_id), "order": (c.order_id, ", ".join(map(_shown, complaint_dishes(c.items)))), "at": c.raised_at, "day": c.raised_at.astimezone(IST).date(), "outlet": _outlet(c.outlet), "text": "",
                         "dishes": complaint_dishes(c.items), "faults": _problems({c.issue_type} | (set(topics_of(said)) & {"cold"}), said),
                         "refund": float(c.refund_amount or 0)})
     return out
@@ -117,9 +113,20 @@ def _order_line(x: dict) -> str:
     number, items = x["order"]
     if not number and not items:
         return ""
-    head = f"Order {number} · " if number else ""
+    head = f"{x['app']} order {number} · " if number else f"{x['app']} · "
     what = "Ordered" if x["kind"] == "review" else "Complaint about"
     return f"{head}{x['day'].day} {x['day']:%b}" + (f" · {what}: {items[:160]}" if items else "")
+
+
+def _answer(x: dict | None) -> dict | None:
+    """The reply posted to a review: {"by": "We replied" or "Replied" (written on the app itself), "text"}; None when there is none."""
+    if not x or x["kind"] != "review":
+        return None
+    r = ReviewReply.objects.filter(review_id=x["id"], status="published").order_by("-published_at", "-id").first()
+    if not r:
+        return None
+    app = x["app"]
+    return {"by": f"{'Replied' if r.source == 'platform' else 'We replied'} on {app}", "text": _cut(" ".join(r.body.split()))}
 
 
 def _split(rows: list[dict]) -> str:
@@ -132,7 +139,7 @@ def _written(yesterday: list[dict], used: set) -> list[dict]:
     """Yesterday's bad reviews that have words, unsafe food first then the newest, without those already quoted above."""
     said = sorted((x for x in yesterday if x["kind"] == "review" and len(x["text"]) >= 15 and _cut(x["text"]) not in used),
                   key=lambda x: ("safety" not in x["faults"], -x["at"].timestamp()))
-    return [{"text": _cut(x["text"]), "order": _order_line(x), "dishes": ", ".join(map(_shown, x["dishes"])), "stars": x["stars"], "outlet": x["outlet"], "app": x["app"]} for x in said[:MAX_WRITTEN]]
+    return [{"text": _cut(x["text"]), "reply": _answer(x), "order": _order_line(x), "dishes": ", ".join(map(_shown, x["dishes"])), "stars": x["stars"], "outlet": x["outlet"], "app": x["app"]} for x in said[:MAX_WRITTEN]]
 
 
 def _cut(text: str) -> str:
@@ -150,11 +157,11 @@ def _actions(week: list[dict], before: list[dict], known: bool) -> list[dict]:
         return (fault != "safety", -(len(rows) - (usual[(outlet, fault)] / USUAL_WEEKS if known else 0)), -len(rows), -max(x["at"] for x in rows).timestamp(), outlet, fault)
     out, outlets = [], set()
     for (outlet, fault), rows in sorted(groups.items(), key=weight):
-        if fault == "safety" and any(x["title"].endswith(FAULT["safety"][0].lower()) or x["title"] == FAULT["safety"][0] for x in out):
+        if fault == "safety" and any(x["title"].endswith(FAULT["safety"].lower()) or x["title"] == FAULT["safety"] for x in out):
             continue  # one is enough: the red line above already counts them all
         if outlet in outlets or (len(rows) < 2 and fault != "safety"):
             continue
-        title, do = FAULT[fault]
+        title = FAULT[fault]
         fact = f"This week: {_split(rows)}" + (f" · usually {round(usual[(outlet, fault)] / USUAL_WEEKS)}" if known else "")
         dish, n = (Counter(d for x in rows for d in x["dishes"]).most_common(1) or [("", 0)])[0]
         if n < 2 and fault != "safety":
@@ -166,10 +173,10 @@ def _actions(week: list[dict], before: list[dict], known: bool) -> list[dict]:
                     "dish": f"{_shown(dish)}: in {n} of {_counted(len(rows), 'report')}" if dish else "",
                     "quote": _cut(said[0]["text"]) if said else "",
                     "quote_dish": ", ".join(map(_shown, said[0]["dishes"])) if said and not dish else ""})
-        out[-1]["do"] = do
         # the quoted review's order; with no quote, the latest order behind this fault
         shown = said[:1] or sorted((x for x in rows if not dish or dish in x["dishes"]), key=lambda x: -x["at"].timestamp())[:1]
         out[-1]["order"] = _order_line(shown[0]) if shown else ""
+        out[-1]["reply"] = _answer(said[0] if said else None)
         outlets.add(outlet)
         if len(out) == MAX_ACTIONS:
             break
@@ -186,7 +193,7 @@ def _dishes(week: list[dict]) -> list[dict]:
     for name, rows in sorted(found.values(), key=lambda v: (-len(v[1]), v[0]))[:MAX_DISHES]:
         faults = Counter(f for x in rows for f in x["faults"]).most_common(1)
         outlet, n = Counter(x["outlet"] for x in rows).most_common(1)[0]
-        said = ([f"{FAULT[faults[0][0]][0].lower()}: {faults[0][1]}"] if faults else []) + ([f"most at {outlet}: {n}"] if n >= 2 else [])
+        said = ([f"{FAULT[faults[0][0]].lower()}: {faults[0][1]}"] if faults else []) + ([f"most at {outlet}: {n}"] if n >= 2 else [])
         out.append({"name": _shown(name), "reviews": sum(x["kind"] == "review" for x in rows), "complaints": sum(x["kind"] == "complaint" for x in rows), "note": " · ".join(said)})
     return out
 
@@ -199,7 +206,7 @@ def _better(week: list[dict], before: list[dict]) -> str:
     if not fell:
         return ""
     _, (outlet, fault), u = max(fell)
-    return f"{FAULT[fault][0]} at {outlet} fell from {round(u)} a week to {now[(outlet, fault)]}."
+    return f"{FAULT[fault]} at {outlet} fell from {round(u)} a week to {now[(outlet, fault)]}."
 
 
 def build(brand, day: date) -> dict | None:
@@ -238,7 +245,7 @@ def build(brand, day: date) -> dict | None:
     todo = f"{len(actions)} thing{'' if len(actions) == 1 else 's'} to fix" if actions else "nothing repeating to fix"
     faults = Counter(f for x in week for f in x["faults"])
     common = faults.most_common(1)
-    summary = f"Most common problem this week: {FAULT[common[0][0]][0].lower()}." if common else ""
+    summary = f"Most common problem this week: {FAULT[common[0][0]].lower()}." if common else ""
 
     outlets = {}
     for x in week:
