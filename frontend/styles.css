@@ -2052,5 +2052,7 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .ld-fine { color: #2e9e5f; }
 #ldFind input { min-width: 200px; }
 .ld-rivals { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 16px; margin: 8px 0 12px; }
-.ld-place { display: flex; flex-direction: column; align-items: flex-start; text-align: left; max-width: 260px; }
-.ld-place small { font-weight: 400; opacity: .7; }
+.ld-places { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.btn.ld-place { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; height: auto; padding: 9px 12px; text-align: left; white-space: normal; line-height: 1.35; }
+.ld-place small { font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.btn.ld-place.on { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }

@@ -3438,7 +3438,7 @@ async function renderActivityUser(page, id) {
 
 // ---------- Consultations (staff): the daily advice each client gets on WhatsApp and email ----------
 const consultState = { tab: "menu", day: "", all: false, outlet: 0, app: "zomato" };
-const leadState = { area: "", cuisine: "", places: [], spot: null, found: [], rows: {}, failed: 0, note: "", busy: false, job: 0, pitch: null };
+const leadState = { area: "", cuisine: "", places: [], spot: null, found: [], rows: {}, failed: 0, note: "", busy: false, job: 0, picked: -1, pitch: null };
 const CONSULT_STATUS = { preview: "Preview, not sent", sent: "Sent", failed: "Failed" };
 const CONSULT_RESULT = { pending: "Waiting", worked: "Worked", not_yet: "Not yet", unclear: "No clear result" };
 const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Going well" };
@@ -3751,20 +3751,25 @@ function leadRowsHtml(found, rows) {
       <td>${esc((r.gaps || []).join(", ") || "–")}</td><td class="num">${r.distance_km ?? "–"}</td><td>${r.client || r.dishes == null ? "" : `<button class="btn light" data-pitch="${esc(r.res_id)}">Pitch report</button>`}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
+// the line under the search: a spinner while something is being fetched, and grey rows until there is a list to show
+const leadNoteHtml = (st) => (st.busy ? `<span class="comp-loading"><span class="comp-spin"></span>${esc(st.note)}</span>` : esc(st.note));
+const leadListHtml = (st) => (st.found.length ? leadRowsHtml(st.found, st.rows)
+  : st.busy ? `<div class="ld ld-rows">${'<i style="height:38px"></i>'.repeat(4)}</div>` : "");
+
 async function consultLeads() {
   const body = $("#consBody"), st = leadState;
   $("#consPick").innerHTML = "";
   body.innerHTML = `<p class="muted">Restaurants on Zomato that could use our help. <b>For our team only:</b> the menu flag is our estimate, and about 1 "Needs work" in 4 is wrong. Don't show it to the restaurant.</p>
     <form id="ldFind" class="act-pick"><input id="ldArea" placeholder="Area, e.g. Hauz Khas" value="${esc(st.area)}" aria-label="Area"><input id="ldCuisine" placeholder="Cuisine, e.g. biryani" value="${esc(st.cuisine)}" aria-label="Cuisine"><button class="btn blue">Find area</button></form>
-    <div id="ldPlaces" class="act-pick">${st.places.map((p, i) => `<button class="btn light ld-place" data-place="${i}">${esc(p.title)}<small>${esc(p.address)}</small></button>`).join("")}</div>
-    <p class="muted" id="ldNote">${esc(st.note)}</p>
+    <div id="ldPlaces" class="ld-places">${st.places.map((p, i) => `<button class="btn light ld-place${i === st.picked ? " on" : ""}" data-place="${i}">${esc(p.title)}<small>${esc(p.address)}</small></button>`).join("")}</div>
+    <p class="muted" id="ldNote">${leadNoteHtml(st)}</p>
     <div id="ldPitch">${st.pitch ? pitchPickHtml(st.found, st.pitch) : ""}</div>
-    <div id="ldRows">${st.found.length ? leadRowsHtml(st.found, st.rows) : ""}</div>`;
+    <div id="ldRows">${leadListHtml(st)}</div>`;
   const draw = () => {
     if (consultState.tab !== "leads" || !$("#ldRows")) return;
-    $("#ldNote").textContent = st.note;
+    $("#ldNote").innerHTML = leadNoteHtml(st);
     $("#ldPitch").innerHTML = st.pitch ? pitchPickHtml(st.found, st.pitch) : "";
-    $("#ldRows").innerHTML = st.found.length ? leadRowsHtml(st.found, st.rows) : "";
+    $("#ldRows").innerHTML = leadListHtml(st);
   };
   const readAll = async (job) => {
     let left = st.found.filter((f) => !f.client).map((f) => f.res_id);
@@ -3793,7 +3798,7 @@ async function consultLeads() {
       st.note = "Looking for the area…"; draw();
       const places = (await api("/staff/consultations/leads", { q: st.area })).places.slice(0, 6);
       if (job !== st.job) return;
-      st.places = places;
+      st.places = places; st.picked = -1;
       st.note = st.places.length ? "Pick the place." : "Zomato found no such place.";
       if (consultState.tab === "leads") consultLeads();
     });
@@ -3802,6 +3807,8 @@ async function consultLeads() {
     const b = e.target.closest("[data-place]");
     if (!b) return;
     st.cuisine = $("#ldCuisine").value.trim();
+    st.picked = Number(b.dataset.place);
+    $("#ldPlaces").querySelectorAll("[data-place]").forEach((x) => x.classList.toggle("on", x === b));
     run(async (job) => {
       st.note = "Searching…"; st.pitch = null; st.found = []; st.rows = {}; st.failed = 0; draw();
       const got = await apiJSON("/staff/consultations/leads", "POST", { pick: st.places[Number(b.dataset.place)].pick, cuisine: st.cuisine });
@@ -3833,7 +3840,7 @@ async function consultLeads() {
     const { id, rivals } = st.pitch;
     if (!rivals.length) { st.note = "Tick at least one restaurant."; return draw(); }
     run(async () => {
-      st.note = "Making the report… this can take a minute."; $("#ldNote").textContent = st.note;
+      st.note = "Making the report… this can take a minute."; draw();
       let left = [id, ...rivals];  // any not read yet, or read over a week ago
       while (left.length) left = (await apiJSON("/staff/consultations/leads", "POST", { spot: st.spot, res_ids: left })).left;
       const res = await apiFetch(new URL(`${API}/staff/consultations/pitch`, location.origin), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spot: st.spot, res_id: id, rivals }) });
