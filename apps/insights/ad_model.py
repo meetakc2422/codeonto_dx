@@ -191,3 +191,174 @@ def trust(f: Fit) -> str:
     if bt["beats_naive"] and bt["mean_abs_total_error"] <= 0.10 and f.t >= 3:
         return "good"
     return "fair" if bt["beats_naive"] else "low"
+
+
+# ---------- Pooled model: many outlets together, for when each has only a few weeks ----------
+
+POOL_MIN_DAYS = 14       # an outlet-app needs this many days to join
+POOL_MIN_SERIES = 15     # and at least this many must join
+POOL_HOLDOUT = 14        # days hidden for the pooled backtest
+
+
+@dataclass
+class Series:
+    key: object
+    days: list
+    ybar: float = 0.0
+    m: float = 1.0
+    gbar: float = 0.0
+    sbar: float = 0.0
+    top: float = 0.0
+
+    def g(self, s: float) -> float:
+        return math.log1p(max(s, 0) / self.m)
+
+
+def _prep(series: dict, last=None) -> list[Series]:
+    out = []
+    for key, days in series.items():
+        days = sorted([d for d in days if last is None or d.day <= last], key=lambda d: d.day)
+        pos = [d.spend for d in days if d.spend > 0]
+        if len(days) < POOL_MIN_DAYS or len(pos) < 5 or len({round(d.spend, 0) for d in days}) < 3:
+            continue
+        ybar = statistics.fmean(d.orders for d in days)
+        if ybar < 1:
+            continue
+        s = Series(key, days, ybar=ybar, m=statistics.median(pos), sbar=statistics.fmean(d.spend for d in days), top=max(d.spend for d in days))
+        s.gbar = statistics.fmean(s.g(d.spend) for d in days)
+        out.append(s)
+    return out
+
+
+def _cols(d: Day, s: Series, first: date, date_fe: bool, ndates: int) -> list[float]:
+    row = [s.g(d.spend), d.discount]
+    if date_fe:
+        k = (d.day - first).days
+        row += [1.0 if k == j else 0.0 for j in range(1, ndates)]
+    else:
+        row += [1.0 if d.day.weekday() == j else 0.0 for j in range(1, 7)]
+    return row
+
+
+def _panel(series: list[Series], date_fe: bool):
+    """Outlet fixed effects by demeaning within each outlet-app; orders as a share of the outlet's own average, so a big and a small
+    outlet count the same. Standard errors are clustered by outlet-app. Returns (beta, cluster se, rows, means) or None."""
+    first = min(d.day for s in series for d in s.days)
+    ndates = (max(d.day for s in series for d in s.days) - first).days + 1
+    x, y, cl, means = [], [], [], []
+    for ci, s in enumerate(series):
+        rows = [_cols(d, s, first, date_fe, ndates) for d in s.days]
+        ys = [d.orders / s.ybar for d in s.days]
+        mx = [statistics.fmean(r[j] for r in rows) for j in range(len(rows[0]))]
+        my = statistics.fmean(ys)
+        means.append((mx, my))
+        for r, v in zip(rows, ys):
+            x.append([a - b for a, b in zip(r, mx)])
+            y.append(v - my)
+            cl.append(ci)
+    k = len(x[0])
+    keep = [j for j in range(k) if any(abs(r[j]) > 1e-12 for r in x)]
+    x = [[r[j] for j in keep] for r in x]
+    xtx = [[sum(r[i] * r[j] for r in x) + (1e-6 if i == j else 0) for j in range(len(keep))] for i in range(len(keep))]
+    inv = _inverse(xtx)
+    beta = _solve(xtx, [sum(r[i] * v for r, v in zip(x, y)) for i in range(len(keep))])
+    if inv is None or beta is None:
+        return None
+    res = [v - sum(b * a for b, a in zip(beta, r)) for r, v in zip(x, y)]
+    meat = [[0.0] * len(keep) for _ in keep]
+    sums = {}
+    for r, e, c in zip(x, res, cl):
+        acc = sums.setdefault(c, [0.0] * len(keep))
+        for j in range(len(keep)):
+            acc[j] += r[j] * e
+    for acc in sums.values():
+        for i in range(len(keep)):
+            for j in range(len(keep)):
+                meat[i][j] += acc[i] * acc[j]
+    n, g = len(x), len(sums)
+    adj = (g / (g - 1)) * ((n - 1) / max(n - len(keep), 1)) if g > 1 else 1.0
+    cov = [[adj * sum(inv[i][a] * meat[a][b] * inv[b][j] for a in range(len(keep)) for b in range(len(keep))) for j in range(len(keep))] for i in range(len(keep))]
+    se = [math.sqrt(max(cov[i][i], 0)) for i in range(len(keep))]
+    full_b, full_se = [0.0] * k, [0.0] * k
+    for pos, j in enumerate(keep):
+        full_b[j], full_se[j] = beta[pos], se[pos]
+    return full_b, full_se, means, first, ndates
+
+
+@dataclass
+class Pooled:
+    verdict: str
+    series: list = field(default_factory=list)
+    effect: float = 0.0       # share of an outlet's orders gained per unit of ln(1 + spend / m)
+    se: float = 0.0
+    t: float = 0.0
+    effect_weekday: float = 0.0
+    t_weekday: float = 0.0
+    n_series: int = 0
+    n_rows: int = 0
+    backtest: dict | None = None
+
+    def gain(self, s: Series, extra: float, z: float = 0.0) -> float:
+        """Share of the outlet's orders gained by spending `extra` more a day than its average."""
+        return (self.effect + z * self.se) * (s.g(s.sbar + extra) - s.g(s.sbar))
+
+    def spend_for(self, s: Series, pct: float, z: float = 0.0) -> float | None:
+        b = self.effect + z * self.se
+        if b <= 0:
+            return None
+        spend = s.m * (math.exp(s.g(s.sbar) + pct / b) - 1)
+        return None if spend > s.top else max(spend - s.sbar, 0.0)
+
+
+def fit_pooled(series: dict, backtest: bool = True) -> Pooled:
+    ser = _prep(series)
+    if len(ser) < POOL_MIN_SERIES:
+        return Pooled(f"only {len(ser)} outlet-apps have enough days with spend that varies (need {POOL_MIN_SERIES})", n_series=len(ser))
+    main = _panel(ser, date_fe=True)
+    wk = _panel(ser, date_fe=False)
+    if main is None or wk is None:
+        return Pooled("the figures cannot be fitted", n_series=len(ser))
+    p = Pooled("ok", series=ser, effect=main[0][0], se=main[1][0], n_series=len(ser), n_rows=sum(len(s.days) for s in ser))
+    p.t = p.effect / p.se if p.se else 0.0
+    p.effect_weekday, p.t_weekday = wk[0][0], (wk[0][0] / wk[1][0] if wk[1][0] else 0.0)
+    if p.effect <= 0:
+        p.verdict = "more spend did not go with more orders"
+    elif p.t < T_NEEDED:
+        p.verdict = "no clear effect: the change in orders could be chance"
+    if backtest:
+        p.backtest = _pooled_backtest(series)
+    return p
+
+
+def _pooled_backtest(series: dict) -> dict | None:
+    """Fit on all days but the last POOL_HOLDOUT; predict those days' orders per outlet from the spend that happened. Compared with the
+    outlet's plain average and with the same model without the spend term."""
+    lastday = max(d.day for days in series.values() for d in days)
+    cut = lastday - timedelta(days=POOL_HOLDOUT)
+    ser = _prep(series, last=cut)
+    if len(ser) < POOL_MIN_SERIES:
+        return None
+    fitted = _panel(ser, date_fe=False)
+    if fitted is None:
+        return None
+    beta, _, means, first, ndates = fitted
+    err = {"model": [], "no_spend": [], "naive": []}
+    pred_total = actual_total = 0.0
+    for s, (mx, my) in zip(ser, means):
+        test = [d for d in series[s.key] if d.day > cut]
+        for d in test:
+            row = _cols(d, s, first, False, ndates)
+            dev = [a - b for a, b in zip(row, mx)]
+            with_spend = s.ybar * (1 + sum(b * v for b, v in zip(beta, dev)))
+            without = s.ybar * (1 + sum(b * v for b, v in zip(beta[1:], dev[1:])))
+            err["model"].append(abs(with_spend - d.orders))
+            err["no_spend"].append(abs(without - d.orders))
+            err["naive"].append(abs(s.ybar - d.orders))
+            pred_total += with_spend
+            actual_total += d.orders
+    if not err["model"] or not actual_total:
+        return None
+    mae = {k: statistics.fmean(v) for k, v in err.items()}
+    return {"days": POOL_HOLDOUT, "series": len(ser), "predicted": pred_total, "actual": actual_total, "total_error": (pred_total - actual_total) / actual_total,
+            "mae": mae, "beats_naive": mae["model"] < mae["naive"], "spend_helps": mae["model"] < mae["no_spend"] * 0.99,
+            "spend_gain": 1 - mae["model"] / mae["no_spend"]}

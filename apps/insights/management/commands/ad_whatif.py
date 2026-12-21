@@ -13,6 +13,7 @@ class Command(BaseCommand):
         parser.add_argument("--client", type=int, required=True, help="Client id")
         parser.add_argument("--target", type=float, default=10.0, help="Orders to add, in percent (default 10)")
         parser.add_argument("--days", type=int, default=180, help="Days of history to use (default 180)")
+        parser.add_argument("--list-all", action="store_true", help="Name every outlet-app that could not be answered")
         parser.add_argument("--end", help="Last day to use, YYYY-MM-DD (default: 2 days ago)")
 
     def handle(self, *args, **o):
@@ -43,8 +44,44 @@ class Command(BaseCommand):
             bt = f.backtest
             btx = (f"{len(bt['folds'])} x 28 days: last one predicted {bt['predicted']:.0f}, actual {bt['actual']:.0f}; off by {bt['mean_abs_total_error']:.0%} on average; {'beats' if bt['beats_naive'] else 'does not beat'} the plain average") if bt else "too little history to test"
             self.stdout.write(f"{out.brand.name} · {out.outlet_name} · {p} | {f.days} | Rs{f.avg_spend:,.0f} | {f.avg_orders:.1f} | {f.extra_orders(100):+.2f} (t {f.t:.1f}) | {rng} | {t} | {btx}")
-        self.stdout.write("\nNOT ANSWERED, AND WHY")
-        for out, p, f, t in rows:
-            if f.verdict != "ok":
-                self.stdout.write(f"{out.brand.name} · {out.outlet_name} · {p}: {f.verdict}")
+        self.stdout.write("\nNOT ANSWERED, AND WHY (count by reason is above)")
+        for out, p, f, t in rows[:0]:
+            pass
+        if not o["list_all"]:
+            self.stdout.write("  (use --list-all to name each outlet-app)")
+        else:
+            for out, p, f, t in rows:
+                if f.verdict != "ok":
+                    self.stdout.write(f"{out.brand.name} · {out.outlet_name} · {p}: {f.verdict}")
+        self._pooled(series, pct)
         self.stdout.write("\nRead with care: a model on past data cannot tell spend that caused orders from spend raised on busy days. Treat a good result as a hypothesis to test by raising spend on purpose at one outlet for two weeks.")
+
+    def _pooled(self, series, pct):
+        w = self.stdout.write
+        p = ad_model.fit_pooled({k: v for k, v in series.items()})
+        w("\nALL OUTLETS TOGETHER (pooled: each outlet keeps its own baseline, one shared answer for how spend moves orders)")
+        w(f"  outlet-apps used: {p.n_series}, outlet-days: {p.n_rows}")
+        if not p.series:
+            w(f"  Not answered: {p.verdict}")
+            return
+        w(f"  effect of spend, controlling for each day's overall demand: t = {p.t:.1f}; with weekday controls instead: t = {p.t_weekday:.1f}")
+        if p.verdict != "ok":
+            w(f"  Verdict: {p.verdict}")
+        gains = sorted(p.gain(s, 100) for s in p.series)
+        lo = sorted(p.gain(s, 100, -1.96) for s in p.series)
+        hi = sorted(p.gain(s, 100, 1.96) for s in p.series)
+        mid = lambda v: v[len(v) // 2]
+        w(f"  +Rs100 a day on an outlet: about {mid(gains):+.1%} more orders (range {mid(lo):+.1%} to {mid(hi):+.1%}, middle outlet)")
+        need = [p.spend_for(s, pct) for s in p.series]
+        got = sorted(x for x in need if x is not None)
+        w(f"  For +{pct:.0%} orders: {len(got)} of {len(need)} outlet-apps could get there within the spend they have already tried"
+          + (f"; the middle one needs about Rs{got[len(got) // 2]:,.0f} more a day" if got else "") + ("" if p.verdict == "ok" else " (only meaningful if the verdict above is ok)"))
+        bt = p.backtest
+        if not bt:
+            w("  Backtest: not enough days to test")
+        else:
+            m = bt["mae"]
+            w(f"  Backtest on the last {bt['days']} days ({bt['series']} outlet-apps): predicted {bt['predicted']:.0f} orders, actual {bt['actual']:.0f} ({bt['total_error']:+.1%}).")
+            w(f"    typical miss per outlet-day: model {m['model']:.2f} orders, same without spend {m['no_spend']:.2f}, plain average {m['naive']:.2f}")
+            w(f"    spend {'adds' if bt['spend_helps'] else 'does not add'} predictive power (it {'cuts' if bt['spend_gain'] >= 0 else 'raises'} the typical miss by {abs(bt['spend_gain']):.1%}); model {'beats' if bt['beats_naive'] else 'does not beat'} the plain average")
+        w("  Short history: the answer firms up as days accumulate. Treat it as a hypothesis for a live test.")

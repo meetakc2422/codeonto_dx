@@ -78,6 +78,62 @@ class FitTests(SimpleTestCase):
         self.assertIsNone(ad_model._solve([[1, 2], [2, 4]], [1, 2]))
 
 
+def panel(n_series=30, n_days=40, effect=0.15, seed=3, shock=0.0):
+    """Orders from a known truth: each outlet its own size, orders up `effect` per unit of ln(1 + spend / m), a shared day-by-day demand
+    shock that also pushes spend up (the confounder), and noise."""
+    rnd = random.Random(seed)
+    shocks = [rnd.gauss(0, 0.08) for _ in range(n_days)]
+    out = {}
+    for i in range(n_series):
+        size, m = rnd.uniform(15, 80), rnd.uniform(200, 600)
+        days = []
+        for k in range(n_days):
+            spend = max(0.0, rnd.choice([0, 200, 400, 600, 800]) * (1 + shock * shocks[k] * 10) + rnd.uniform(-40, 40))
+            orders = size * (1 + effect * math.log1p(spend / m) + shocks[k] + rnd.gauss(0, 0.05))
+            days.append(Day(START + timedelta(days=k), orders, spend, 0.1))
+        out[("o", i)] = days
+    return out
+
+
+class PooledTests(SimpleTestCase):
+    def test_it_finds_the_shared_effect(self):
+        p = ad_model.fit_pooled(panel())
+        self.assertEqual(p.verdict, "ok")
+        self.assertAlmostEqual(p.effect, 0.15, delta=0.04)
+        self.assertGreater(p.t, 4)
+
+    def test_a_demand_shock_that_also_moves_spend_does_not_fool_it(self):
+        p = ad_model.fit_pooled(panel(effect=0.0, shock=1.0, seed=8))
+        self.assertLess(abs(p.effect), 0.06)
+
+    def test_no_effect_is_not_called_one(self):
+        p = ad_model.fit_pooled(panel(effect=0.0, seed=11))
+        self.assertNotEqual((p.verdict, p.t > 2 and p.effect > 0), ("ok", True))
+
+    def test_gain_and_spend_for_agree(self):
+        p = ad_model.fit_pooled(panel())
+        s = p.series[0]
+        need = 0.03
+        extra = p.spend_for(s, need)
+        self.assertIsNotNone(extra)
+        self.assertAlmostEqual(p.gain(s, extra), need, places=4)
+
+    def test_backtest_says_whether_spend_helps(self):
+        bt = ad_model.fit_pooled(panel(n_days=45)).backtest
+        self.assertTrue(bt["spend_helps"])
+        self.assertTrue(bt["beats_naive"])
+        self.assertLess(abs(bt["total_error"]), 0.1)
+
+    def test_too_few_outlets(self):
+        p = ad_model.fit_pooled(panel(n_series=5))
+        self.assertIn("only 5", p.verdict)
+
+    def test_short_flat_series_are_left_out(self):
+        data = panel(n_series=20)
+        data[("flat", 1)] = [Day(START + timedelta(days=k), 30, 500.0, 0.1) for k in range(40)]
+        self.assertEqual(ad_model.fit_pooled(data).n_series, 20)
+
+
 class CommandTests(TestCase):
     def test_runs_end_to_end_on_a_client_and_changes_nothing(self):
         from apps.masters.models import Industry, Kpi
