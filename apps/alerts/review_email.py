@@ -1,11 +1,12 @@
-"""The daily email's body: what went wrong yesterday, the dishes named, and the button to the full report. Built from tables and
+"""The daily email's body: what went wrong yesterday, bars for the worst dishes and outlets, and the button to the
+full report. Built from tables and
 inline styles only (no images, SVG or CSS classes), so it shows in every mail app without anything to download or allow."""
 
 from html import escape as e
 
-NAVY, BLUE, GREEN, RED, GREY, LINE = "#0f1a36", "#2f7fd6", "#16a34a", "#dc2626", "#64748b", "#e5e9f2"
+NAVY, BLUE, GREEN, RED, GREY, LINE, AMBER = "#0f1a36", "#2f7fd6", "#16a34a", "#dc2626", "#64748b", "#e5e9f2", "#e8910c"
 TABLE = 'role="presentation" cellspacing="0" cellpadding="0" border="0"'
-TOP_DISHES = 5
+TOP_ROWS = 4
 
 
 def _card(body: str, title: str = "", note: str = "") -> str:
@@ -31,43 +32,45 @@ def _kpis(d: dict) -> str:
 
 
 def _safety(d: dict) -> str:
-    if not d["safety"]:
+    q = d["safety"]
+    if not q:
         return ""
-    q, n = d["safety"][0], d["safety_count"]
-    return (f'<div style="background:#fdecec;border-left:4px solid {RED};padding:8px 10px;margin:0 0 12px;font-size:13px;line-height:19px"><b style="color:{RED}">Food safety, {n} in 7 days:</b> '
-            f'“{e(q["text"])}” <span style="color:{GREY}">· {e(q["outlet"])} · {e(q["app"])} · {e(q["day"])}</span>'
-            + (f' <span style="color:{GREY}">(+{n - 1} more in the report)</span>' if n > 1 else "") + "</div>")
+    return (f'<div style="background:#fdecec;border-left:4px solid {RED};padding:8px 10px;margin:0 0 12px;font-size:13px"><b style="color:{RED}">'
+            f'Unsafe food reported: {d["safety_count"]} in 7 days</b> <span style="color:{GREY}">· latest at {e(q["outlet"])}, {e(q["day"])}</span></div>')
 
 
-def _dishes(d: dict) -> str:
-    if not d["dishes"]:
+def _bars(d: dict, rows: list, title: str) -> str:
+    """A bar per row, complaints then low reviews, with the most common problem under the name."""
+    if not rows:
         return ""
-    rows = ""
-    for x in d["dishes"][:TOP_DISHES]:
-        said = ([f"{x['complaints']} complaint{'' if x['complaints'] == 1 else 's'}"] if x["complaints"] else []) + \
-               ([f"{x['reviews']} low review{'' if x['reviews'] == 1 else 's'}"] if x["reviews"] else [])
-        rows += (f'<tr><td style="padding:6px 4px;border-top:1px solid {LINE};font-size:13px;font-weight:700">{e(x["name"])}</td>'
-                 f'<td align="right" style="padding:6px 4px;border-top:1px solid {LINE};font-size:12px;color:{RED}">{", ".join(said)}</td></tr>')
-    return _card(f'<table {TABLE} width="100%">{rows}</table>', "Food items in trouble", "last 7 days")
+    rows = rows[:TOP_ROWS]
+    top = max(r["complaints"] + r["reviews"] for r in rows)
+    labels, out = dict(d["problems"]), ""
+    for r in rows:
+        worst = max(r["problems"], key=r["problems"].get)
+        said = f'{labels[worst]} {r["problems"][worst]}' if r["problems"][worst] else ""
+        parts = "".join(f'<td width="{max(2, round(100 * n / top))}%" style="background:{c};height:12px;font-size:1px">&nbsp;</td>'
+                        for n, c in ((r["complaints"], RED), (r["reviews"], AMBER)) if n)
+        rest = 100 - round(100 * (r["complaints"] + r["reviews"]) / top)
+        parts += f'<td width="{rest}%"></td>' if rest > 0 else ""
+        out += (f'<tr><td width="48%" style="padding:5px 6px 5px 0;font-size:13px;font-weight:700">{e(r["name"])}'
+                f'<div style="font-size:11px;font-weight:400;color:{GREY}">{said}</div></td>'
+                f'<td width="42%"><table {TABLE} width="100%"><tr>{parts}</tr></table></td>'
+                f'<td width="10%" align="right" style="font-size:15px;font-weight:800">{r["complaints"] + r["reviews"]}</td></tr>')
+    key = (f'<span style="color:{RED}">■</span> complaints &nbsp; ' if d["has_complaints"] else "") + f'<span style="color:{AMBER}">■</span> 1–2★ reviews · 7 days'
+    return _card(f'<table {TABLE} width="100%">{out}</table>', title, key)
 
 
 def html_body(d: dict, when: str, link: str) -> str:
-    """Deliberately short: the figures, the worst dishes, and one button. The reviews and complaints themselves are in the report
-    behind the button, which is what tells us who read it."""
+    """Deliberately short: the figures, the worst dishes and outlets as bars, and one button. The one-page report behind the
+    button is what tells us who read it."""
     title = "low reviews and complaints" if d["has_complaints"] else "low reviews"
     header = (f'<div style="background:{NAVY};border-radius:14px;padding:18px 18px 16px;margin:0 0 12px">'
               f'<div style="font-size:11px;letter-spacing:1px;color:#8fc3ec;font-weight:700">SOCIALSPORK DAILY</div>'
               f'<div style="font-size:23px;font-weight:800;color:#ffffff;margin-top:4px">{e(d["brand"])}</div>'
               f'<div style="font-size:13px;color:#c7d2e5">Yesterday\'s {title} · {when}</div></div>')
-    inside = ["every food item named"]
-    if d["action"]:
-        inside.append("the low reviews")
-    if d["complaints"]:
-        inside.append("each complaint")
-    if d["open_count"]:
-        inside.append(f"<b>{d['open_count']} complaint{'' if d['open_count'] == 1 else 's'} still open</b> from the last 7 days")
     button = (f'<div style="text-align:center;padding:6px 0 4px"><a href="{e(link)}" style="display:inline-block;background:{BLUE};color:#ffffff;text-decoration:none;'
-              f'padding:15px 34px;border-radius:10px;font-size:16px;font-weight:700">View full report →</a>'
-              f'<div style="font-size:12px;color:{GREY};margin-top:12px;line-height:18px">Inside: {", ".join(inside)}.</div></div>')
+              f'padding:15px 34px;border-radius:10px;font-size:16px;font-weight:700">Open the one-page report →</a>'
+              f'</div>')
     return (f'<div style="font-family:Arial,Helvetica,sans-serif;background:#eef1f7;padding:14px 8px;color:{NAVY}">'
-            f'<div style="max-width:600px;margin:0 auto">{header}{_kpis(d)}{_safety(d)}{_dishes(d)}{_card(button)}</div></div>')
+            f'<div style="max-width:600px;margin:0 auto">{header}{_kpis(d)}{_safety(d)}{_bars(d, d["dishes"], "Food in trouble")}{_bars(d, d["outlets"], "Outlets in trouble")}{_card(button)}</div></div>')

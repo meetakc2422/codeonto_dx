@@ -1,5 +1,6 @@
-"""Yesterday's low reviews and complaints, and the dishes they name, as a PDF (A4 portrait), attached to the daily review email. Takes the
-figures review_report.build() collects; draws them, adds nothing of its own."""
+"""Yesterday's low reviews and complaints as a one-page infographic (A4 portrait): big numbers, a 7-day chart, and two coloured
+grids saying which dishes and which outlets had which problem. Takes the figures review_report.build() collects; draws them,
+adds nothing of its own."""
 
 import io
 from xml.sax.saxutils import escape
@@ -9,6 +10,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from apps.metrics.report_pdf import F, FB, FS, GREEN, GREY, NAVY, RED, RUPEE, indian
@@ -42,139 +44,176 @@ def _card(w, h, title=None, fill=CARD):
     return d
 
 
-def _quote(q, color):
-    """The customer's words with who, where and when in small grey type after them: one paragraph, not two."""
-    meta = f'<font size="6.8" color="#6B7585">  <font color="{color}" name="{FB}">{q["stars"]} ★</font> · {escape(q["outlet"])} · {escape(q["app"])} · {q["day"]}</font>'
-    return [Paragraph(f'“{escape(q["text"])}”{meta}', BODY), Spacer(1, 2.5)]
+def _fit(text, width, size, font=F):
+    """The text, cut with … when it is wider than `width`."""
+    if stringWidth(text, font, size) <= width:
+        return text
+    while text and stringWidth(text + "…", font, size) > width:
+        text = text[:-1]
+    return text.rstrip() + "…"
 
 
-def _safety_cards(data):
-    """A review that says the food made someone ill or was unsafe: always on top, in the customer's own words, with how many and where."""
-    qs = data["safety"]
-    if not qs:
-        return []
-    n, outlets = data["safety_count"], data["safety_outlets"]
-    where = ", ".join(outlets[:3]) + (f" and {len(outlets) - 3} more" if len(outlets) > 3 else "")
-    head = f'{n} review{"s" if n != 1 else ""} in the last 7 days {"says" if n == 1 else "say"} the food made someone ill or was unsafe · {escape(where)}'
-    cells = [Paragraph(f'<font color="#C4302B" name="{FB}">Food safety: {head}</font>', _style("fs", 8.5, FB, RED)), Spacer(1, 3)]
-    for q in qs:
-        cells += _quote(q, "#C4302B")
-    tail = (f"+ {n - len(qs)} more on the Reviews page. " if n > len(qs) else "") + "Check the batch and the outlet today, and reply to the customer."
-    cells.append(Paragraph(tail, SMALL))
-    t = Table([[cells]], colWidths=[W])
-    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), RED_BG), ("LINEBEFORE", (0, 0), (0, -1), 4, RED), ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                           ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-    return [t, Spacer(1, GAP)]
-
-
-def _table(rows, widths, extra=()):
-    t = Table(rows, colWidths=widths, repeatRows=1)
-    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                           ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE), ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
-                           *extra]))
+def _row(drawings):
+    """Drawings side by side with a gap between them."""
+    cells, widths = [], []
+    for i, d in enumerate(drawings):
+        if i:
+            cells.append("")
+            widths.append(GAP)
+        cells.append(d)
+        widths.append(d.width)
+    t = Table([cells], colWidths=widths)
+    t.setStyle(TableStyle([(k, (0, 0), (-1, -1), 0) for k in ("LEFTPADDING", "RIGHTPADDING", "TOPPADDING", "BOTTOMPADDING")] + [("VALIGN", (0, 0), (-1, -1), "TOP")]))
     return t
 
 
-def _dish_section(data):
-    """The dishes named in the week's low reviews and complaints, the most mentioned first."""
-    both = data["has_complaints"]
-    out = [Paragraph(f"Food items in trouble, last {data['dish_days']} days", H)]
-    if data["dishes"]:
-        head = ["Dish"] + (["Complaints"] if both else []) + ["1–2★ reviews", "Where"]
-        rows = [[Paragraph(h, HEAD) for h in head]]
-        for x in data["dishes"]:
-            where = ", ".join(x["outlets"][:2]) + (f" +{len(x['outlets']) - 2}" if len(x["outlets"]) > 2 else "")
-            rows.append([Paragraph(escape(x["name"]), BODY)] + ([str(x["complaints"])] if both else []) + [str(x["reviews"]), Paragraph(escape(where), BODY)])
-        widths = [W * 0.44] + ([W * 0.12] if both else []) + [W * 0.14, W * (0.30 if both else 0.42)]
-        out.append(_table(rows, widths, [("FONTNAME", (1, 1), (-2, -1), F), ("FONTSIZE", (1, 1), (-2, -1), 8.5), ("ALIGN", (1, 0), (-2, -1), "CENTER")]))
-    else:
-        out.append(Paragraph("No dish could be named from them.", SMALL))
-    notes = [f"{data['dishes_more']} more dishes were mentioned"] if data["dishes_more"] else []
-    none = ([f"{data['unnamed_reviews']} low review(s)"] if data["unnamed_reviews"] else []) + ([f"{data['unnamed_complaints']} complaint(s)"] if data["unnamed_complaints"] else [])
-    notes += [f"{' and '.join(none)} did not say which dish"] if none else []
-    if notes:
-        out += [Spacer(1, 3), Paragraph(". ".join(notes) + ".", SMALL)]
-    return out
-
-
-def _review_cards(data):
+def _tiles(data):
+    """The numbers that matter today, very large."""
+    before = data["trend"][-2]
+    change = lambda now, was: f"▲ {now - was} vs day before" if now > was else f"▼ {was - now} vs day before" if was > now else "same as day before"
+    cards = [("1–2★ REVIEWS", str(data["low"]), change(data["low"], before["low"]), f"{data['low_unreplied']} not replied" if data["low_unreplied"] else "", data["low"])]
+    if data["has_complaints"]:
+        cards += [("COMPLAINTS", str(data["complaints"]), change(data["complaints"], before["complaints"]), "", data["complaints"]),
+                  ("REFUNDED", f"{RUPEE}{indian(data['refunds'])}", "yesterday", "", data["refunds"]),
+                  ("STILL OPEN", str(data["open_count"]), "last 7 days", f"{data['open_late']} past time to answer" if data["open_late"] else "", data["open_count"])]
+    w = (W - GAP * (len(cards) - 1)) / len(cards)
     out = []
-    for a in data["action"]:
-        state = f'<font color="#12803F">replied</font>' if a["replied"] else f'<font color="#C4302B" name="{FB}">not replied yet</font>'
-        t = Table([[[Paragraph(f'<font color="#C4302B" name="{FB}">{a["stars"]} ★</font>  {escape(a["outlet"])} · {escape(a["app"])} · {escape(a["author"])} · {state}', SMALL),
-                     Paragraph(escape(a["text"]) or "<i>Rating only, no text</i>", BODY),
-                     *([Paragraph(f'<font name="{FB}">Dish:</font> {escape(a["dishes"])}', BODY)] if a["dishes"] else
-                       [Paragraph(f'Ordered: {escape(a["ordered"])}', SMALL)] if a["ordered"] else [])]]], colWidths=[W])
-        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), CARD), ("LINEBEFORE", (0, 0), (0, -1), 3, RED), ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                               ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-        out += [t, Spacer(1, 3)]
-    if data["action_more"]:
-        out.append(Paragraph(f"…and {data['action_more']} more on the Reviews page.", SMALL))
-    return out or [Paragraph("No 1–2★ reviews. Well done.", _style("ok", 9, FS, GREEN))]
+    for label, value, note, alert, n in cards:
+        d = _card(w, 72, fill=RED_BG if n else GREEN_BG)
+        _text(d, w / 2, 59, label, 7.5, FS, GREY, "middle")
+        _text(d, w / 2, 29, value, 28 if len(value) < 7 else 20, FB, RED if n else GREEN, "middle")
+        _text(d, w / 2, 17, note, 7, F, GREY, "middle")
+        _text(d, w / 2, 6, alert, 7, FB, RED, "middle")
+        out.append(d)
+    return _row(out)
 
 
-def _case_table(cases, dated=False):
-    """dated: show when each was raised (the open ones come from several days)."""
-    if not cases:
-        return Paragraph("No complaints. Well done.", _style("ok2", 9, FS, GREEN))
-    rows = [[Paragraph(h, HEAD) for h in ("Outlet", "Problem", "What the customer said", f"Amount ({RUPEE.strip()})", "State")]]
-    for c in cases:
-        state = escape(c["state"] or ("Open" if c["open"] else "Closed"))
-        if c["open"] and c["expires"]:
-            state += (f'<br/><font color="#6B7585">time to answer passed {c["expires"]:%d %b}</font>' if c["late"]
-                      else f'<br/><font color="#C4302B">answer by {c["expires"]:%d %b %H:%M}</font>')
-        if dated:
-            state = f'raised {c["raised"]:%d %b}<br/>{state}'
-        said = escape(c["text"] or "–") + (f'<br/><font color="#6B7585">{escape(c["items"])}</font>' if c["items"] else "")
-        rows.append([Paragraph(f'{escape(c["outlet"])}<br/><font color="#6B7585">{escape(c["app"])} #{escape(c["order"])}</font>', BODY),
-                     Paragraph(escape(c["type"]), BODY), Paragraph(said, BODY), indian(round(c["amount"])) if c["amount"] else "–", Paragraph(state, BODY)])
-    t = _table(rows, [W * 0.21, W * 0.13, W * 0.38, W * 0.11, W * 0.17], [("FONTNAME", (3, 1), (3, -1), F), ("FONTSIZE", (3, 1), (3, -1), 8.5), ("VALIGN", (0, 1), (-1, -1), "TOP")])
-    return t
+def _safety(data):
+    """One red strip: how many reviews say the food made someone ill or was unsafe, and the latest one's words."""
+    q = data["safety"]
+    if not q:
+        return []
+    d = _card(W, 34, fill=RED_BG)
+    d.add(Rect(0, 0, 44, 34, rx=8, ry=8, fillColor=RED, strokeColor=None))
+    _text(d, 22, 11, str(data["safety_count"]), 17, FB, colors.white, "middle")
+    _text(d, 54, 20, "UNSAFE FOOD reported in 7 days", 9, FB, RED)
+    _text(d, 54, 8, _fit(f"“{q['text']}” · {q['outlet']} · {q['day']}", W - 64, 7.5), 7.5, F, NAVY)
+    return [d, Spacer(1, GAP)]
 
 
-def _open_section(data):
-    n, late, above = data["open_count"], data["open_late"], data["open_above"]
-    out = [Paragraph(f"Still open, last 7 days ({n})", H)]
-    if not n:
-        return out + [Paragraph("Nothing is waiting. Well done.", _style("ok3", 9, FS, GREEN))]
-    notes = ([f"{above} of them are in the table above"] if above else []) + ([f"time to answer has passed for {late}"] if late else [])
-    if notes:
-        out += [Paragraph(escape("; ".join(notes).capitalize() + "."), SMALL), Spacer(1, 4)]
-    if data["open_list"]:
-        out.append(_case_table(data["open_list"], dated=True))
-    if data["open_more"]:
-        out.append(Paragraph(f"…and {data['open_more']} more on the Complaints page.", SMALL))
-    return out
+def _legend(d, x, y, both):
+    for label, color in ([("Complaints", RED)] if both else []) + [("1–2★ reviews", AMBER)]:
+        d.add(Rect(x, y, 7, 7, rx=2, ry=2, fillColor=color, strokeColor=None))
+        _text(d, x + 10, y + 1, label, 7, F, GREY)
+        x += 14 + stringWidth(label, F, 7) + 8
+
+
+def _trend(w, data):
+    """Seven days, low reviews and complaints stacked."""
+    h, both = 112, data["has_complaints"]
+    d = _card(w, h, "Last 7 days")
+    _legend(d, w - (135 if both else 75), h - 16, both)
+    top = max([x["low"] + x["complaints"] for x in data["trend"]] + [1])
+    slot, base, room = (w - 20) / len(data["trend"]), 18, h - 56
+    for i, x in enumerate(data["trend"]):
+        left, y = 10 + i * slot + slot * 0.2, base
+        for n, color in ((x["complaints"], RED), (x["low"], AMBER)):
+            if n:
+                d.add(Rect(left, y, slot * 0.6, room * n / top, fillColor=color, strokeColor=None))
+                y += room * n / top
+        mid, last = left + slot * 0.3, i == len(data["trend"]) - 1
+        _text(d, mid, y + 3, str(x["low"] + x["complaints"]), 8, FB, NAVY, "middle")
+        _text(d, mid, 7, f"{x['day']:%a} {x['day'].day}", 7, FB if last else F, NAVY if last else GREY, "middle")
+    return d
+
+
+def _apps(w, data):
+    """Which app the week's trouble came from."""
+    h, both = 112, data["has_complaints"]
+    d = _card(w, h, "By app, 7 days")
+    top = max([a["low"] + a["complaints"] for a in data["apps"]] + [1])
+    for i, a in enumerate(data["apps"][:4]):
+        y = h - 40 - i * 22
+        _text(d, 10, y + 2, a["name"], 8.5, FS)
+        x = 62
+        for n, color in ((a["complaints"], RED), (a["low"], AMBER)):
+            if n:
+                bw = (w - 62 - 36) * n / top
+                d.add(Rect(x, y, bw, 11, fillColor=color, strokeColor=None))
+                x += bw
+        _text(d, x + 5, y + 2, str(a["low"] + a["complaints"]), 9, FB)
+    return d
+
+
+def _heat(n, top):
+    """White to red, the deeper the more."""
+    k = 0.18 + 0.82 * n / top
+    return colors.Color(1 - (1 - RED.red) * k, 1 - (1 - RED.green) * k, 1 - (1 - RED.blue) * k)
+
+
+def _grid(title, rows, data, note):
+    """One row per dish or outlet: a bar of how much, then one coloured cell per kind of problem."""
+    both, problems = data["has_complaints"], data["problems"]
+    name_w, bar_w, line, head = 160, 130, 18, 42
+    cell = (W - 20 - name_w - bar_w) / len(problems)
+    h = head + line * max(len(rows), 1) + (14 if note else 6)
+    d = _card(W, h, title)
+    _legend(d, 10 + name_w, h - head + 6, both)
+    for j, (_, label) in enumerate(problems):
+        x = 10 + name_w + bar_w + j * cell + cell / 2
+        for i, word in enumerate(label.split(" / ")):
+            _text(d, x, h - 16 - i * 9 - (9 if " / " not in label else 0), word + (" /" if i == 0 and " / " in label else ""), 7, FS, GREY, "middle")
+    top = max([r["complaints"] + r["reviews"] for r in rows] + [1])
+    hot = max([r["problems"][k] for r in rows for k, _ in problems] + [1])
+    for i, r in enumerate(rows):
+        y = h - head - (i + 1) * line
+        _text(d, 10, y + 5, _fit(r["name"], name_w - 8, 8), 8, F, NAVY)
+        x = 10 + name_w
+        for n, color in ((r["complaints"], RED), (r["reviews"], AMBER)):
+            if n:
+                bw = (bar_w - 28) * n / top
+                d.add(Rect(x, y + 3, bw, 10, fillColor=color, strokeColor=None))
+                x += bw
+        _text(d, x + 4, y + 5, str(r["complaints"] + r["reviews"]), 8.5, FB)
+        for j, (k, _) in enumerate(problems):
+            n, cx = r["problems"][k], 10 + name_w + bar_w + j * cell
+            d.add(Rect(cx + 1.5, y + 1, cell - 3, line - 2.5, rx=3, ry=3, fillColor=_heat(n, hot) if n else colors.white, strokeColor=None))
+            if n:
+                _text(d, cx + cell / 2, y + 5, str(n), 8.5, FB, colors.white if n / hot > 0.45 else NAVY, "middle")
+    if not rows:
+        _text(d, 10, h - head - 12, "Nothing could be named.", 8, F, GREY)
+    if note:
+        _text(d, 10, 5, note, 6.8, F, GREY)
+    return d
 
 
 def _header(data):
-    d = Drawing(W, 56)
-    d.add(Rect(0, 0, W, 56, rx=10, ry=10, fillColor=NAVY, strokeColor=None))
-    _text(d, 14, 32, data["brand"], 17, FB, colors.white)
-    title = "Low reviews and complaints" if data["has_complaints"] else "Low reviews"
-    _text(d, 14, 14, f"{title} · {data['day']:%A}, {data['day'].day} {data['day']:%b %Y}", 9, F, colors.HexColor("#C7D2E5"))
-    _text(d, W - 14, 24, "SocialSpork", 10, FB, colors.HexColor("#8FC3EC"), "end")
+    d = Drawing(W, 46)
+    d.add(Rect(0, 0, W, 46, rx=10, ry=10, fillColor=NAVY, strokeColor=None))
+    _text(d, 14, 24, data["brand"], 17, FB, colors.white)
+    _text(d, 14, 9, f"What went wrong · {data['day']:%A}, {data['day'].day} {data['day']:%b %Y}", 9, F, colors.HexColor("#C7D2E5"))
+    _text(d, W - 14, 19, "SocialSpork", 10, FB, colors.HexColor("#8FC3EC"), "end")
     return d
 
 
 def build_review_pdf(data: dict) -> bytes:
-    story = [_header(data), Spacer(1, GAP), *_safety_cards(data), *_dish_section(data),
-             Paragraph("Yesterday's 1–2★ reviews", H), *_review_cards(data)]
-    if data["has_complaints"]:
-        story += [Paragraph("Yesterday's complaints", H), _case_table(data["cases"])]
-        if data["cases_more"]:
-            story.append(Paragraph(f"…and {data['cases_more']} more on the Complaints page.", SMALL))
-        story += _open_section(data)
+    left = (W - GAP) * 0.66
+    unnamed = data["unnamed_reviews"] + data["unnamed_complaints"]
+    dish_note = " · ".join(x for x in (f"+ {data['dishes_more']} more dishes" if data["dishes_more"] else "", f"{unnamed} did not say which dish" if unnamed else "") if x)
+    story = [_header(data), Spacer(1, GAP), _tiles(data), Spacer(1, GAP), *_safety(data),
+             _row([_trend(left, data), _apps(W - GAP - left, data)]), Spacer(1, GAP),
+             _grid("Which food, what problem · 7 days", data["dishes"], data, dish_note), Spacer(1, GAP),
+             _grid("Which outlet, what problem · 7 days", data["outlets"], data, f"+ {data['outlets_more']} more outlets" if data["outlets_more"] else "")]
 
     def footer(canvas, doc):
         canvas.saveState()
         canvas.setFont(F, 7)
         canvas.setFillColor(GREY)
         canvas.drawString(MARGIN, 7 * mm, f"{data['brand']} · from the figures SocialSpork had when this was sent")
-        canvas.drawRightString(A4[0] - MARGIN, 7 * mm, f"Page {doc.page}")
+        canvas.drawRightString(A4[0] - MARGIN, 7 * mm, "Full reviews and complaints are in your dashboard")
         canvas.restoreState()
 
     out = io.BytesIO()
-    SimpleDocTemplate(out, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=MARGIN, bottomMargin=14 * mm,
+    SimpleDocTemplate(out, pagesize=A4, leftMargin=MARGIN - 6, rightMargin=MARGIN - 6, topMargin=MARGIN, bottomMargin=12 * mm,
                       title=f"{data['brand']}: low reviews and complaints, {data['day']:%d %b %Y}").build(story, onFirstPage=footer, onLaterPages=footer)
     return out.getvalue()

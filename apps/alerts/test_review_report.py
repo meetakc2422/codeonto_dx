@@ -40,7 +40,7 @@ class ReviewReportTests(TestCase):
         self.review(1, "Terrible", day=self.day - timedelta(days=1))  # the day before: not listed
         d = review_report.build(self.brand, self.day)
         self.assertEqual((d["low"], d["low_unreplied"]), (1, 0))
-        self.assertEqual([a["text"] for a in d["action"]], ["Food was cold and tasteless"])
+        self.assertEqual((d["trend"][-1]["low"], d["trend"][-2]["low"]), (1, 1))
         subject, text, html = review_report.render(d)
         self.assertIn("Greedy's: 1 low review,", subject)
         self.assertIn("View the full report", text)
@@ -83,10 +83,11 @@ class ReviewReportTests(TestCase):
         c.items = "1 x Momos"
         c.save(update_fields=["items"])
         d = review_report.build(self.brand, self.day)
-        self.assertEqual(d["dishes"], [{"name": "Momos", "complaints": 1, "reviews": 2, "outlets": ["Dwarka"]}])
+        self.assertEqual([(x["name"], x["complaints"], x["reviews"]) for x in d["dishes"]], [("Momos", 1, 2)])
+        self.assertEqual({k: n for k, n in d["dishes"][0]["problems"].items() if n}, {"missing": 1, "cold": 1, "taste": 1})
+        self.assertEqual([(x["name"], x["complaints"], x["reviews"]) for x in d["outlets"]], [("Dwarka", 1, 3)])
         self.assertEqual((d["unnamed_reviews"], d["unnamed_complaints"]), (1, 0))
-        self.assertEqual(sorted((a["dishes"], a["ordered"]) for a in d["action"]), [("", "Momos, Coke"), ("Momos", "")])
-        self.assertIn("1 complaint, 2 low reviews", review_report.render(d)[2])
+        self.assertIn("Momos", review_report.render(d)[2])
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
     def complaint(self, n=1):
@@ -109,21 +110,16 @@ class ReviewReportTests(TestCase):
         make("ours", 1, status="resolved")
         make("swiggy-done", 1, platform_resolved_at=self.now)
         d = review_report.build(self.brand, self.day)
-        self.assertEqual((d["open_count"], d["open_late"], d["open_above"]), (3, 1, 1))  # "yesterday" is in the table above
-        self.assertEqual([x["order"] for x in d["open_list"]], ["answerable", "late"])
-        with patch.object(review_report, "MAX_ACTION", 0):  # not shown above, so listed with the open ones
-            self.assertEqual([x["order"] for x in review_report.build(self.brand, self.day)["open_list"]], ["yesterday", "answerable", "late"])
+        self.assertEqual((d["open_count"], d["open_late"]), (3, 1))
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
-        self.assertIn("3 complaints still open", review_report.render(d)[2])
 
     def test_an_illness_is_flagged_first(self):
         self.review(1, "your food made the person sick and made the person vomit", day=self.day - timedelta(days=6))
         self.review(1, "I am sick of waiting, always late")
         self.review(2, "Found a hair in the burger", day=self.day - timedelta(days=1))
         d = review_report.build(self.brand, self.day)
-        self.assertEqual((d["safety_count"], [q["text"] for q in d["safety"]]),
-                         (2, ["Found a hair in the burger", "your food made the person sick and made the person vomit"]))
-        self.assertIn("Food safety, 2 in 7 days:", review_report.render(d)[2])
+        self.assertEqual((d["safety_count"], d["safety"]["text"], d["outlets"][0]["problems"]["safety"]), (2, "Found a hair in the burger", 2))
+        self.assertIn("Unsafe food reported: 2 in 7 days", review_report.render(d)[2])
         self.assertTrue(review_report.build_review_pdf(d).startswith(b"%PDF"))
 
     def test_the_email_is_short_and_links_to_the_full_report(self):
@@ -133,7 +129,7 @@ class ReviewReportTests(TestCase):
         self.assertEqual((d["complaints"], d["refunds"], d["low_unreplied"]), (1, 120, 1))
         subject, _text, html = review_report.render({**d, "link": "https://x.test/r/abc"})
         self.assertIn("1 low review and 1 complaint", subject)
-        for part in ("COMPLAINTS", "View full report", "https://x.test/r/abc"):
+        for part in ("COMPLAINTS", "Open the one-page report", "https://x.test/r/abc"):
             self.assertIn(part, html)
         for part in ("Naan", "Awful meal"):  # those are in the report, not the mail
             self.assertNotIn(part, html)
