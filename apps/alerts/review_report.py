@@ -26,7 +26,7 @@ from apps.reviews.topics import topics_of
 
 from . import opens
 from .models import AlertDelivery
-from .review_dishes import VOCAB_DAYS, key, complaint_dishes, review_dishes, vocabulary
+from .review_dishes import VOCAB_DAYS, key, complaint_dishes, review_dishes, vocabulary, zomato_orders, order_of
 from .review_email import html_body
 from .review_pdf import build_review_pdf
 from .notify import IST, MAX_TRIES, _cfg
@@ -83,14 +83,16 @@ def _problems(found: set, text: str) -> list[str]:
 def _items(brand, start: datetime, end: datetime, with_complaints: bool, names: list[str]) -> list[dict]:
     """Every low review and complaint between two times, in one shape: day, outlet, faults, dishes, refund, the customer's words."""
     out = []
-    for r in _low_reviews(brand, start, end):
+    reviews = _low_reviews(brand, start, end)
+    orders = zomato_orders(reviews)
+    for r in reviews:
         body = " ".join((r.body or "").split())
-        out.append({"kind": "review", "at": r.reviewed_at, "day": r.reviewed_at.astimezone(IST).date(), "outlet": _outlet(r.outlet), "text": body,
-                    "stars": int(r.rating), "app": APP.get(r.platform_id, r.platform_id), "dishes": review_dishes(r, names)[0], "faults": _problems(set(topics_of(body)), body), "refund": 0.0})
+        out.append({"kind": "review", "order": order_of(r, orders), "at": r.reviewed_at, "day": r.reviewed_at.astimezone(IST).date(), "outlet": _outlet(r.outlet), "text": body,
+                    "stars": int(r.rating), "app": APP.get(r.platform_id, r.platform_id), "dishes": review_dishes(r, names, orders)[0], "faults": _problems(set(topics_of(body)), body), "refund": 0.0})
     if with_complaints:
         for c in Complaint.objects.filter(outlet__brand=brand, outlet__is_active=True, raised_at__gte=start, raised_at__lt=end).select_related("outlet"):
             said = f"{c.issue_detail} {c.items}"
-            out.append({"kind": "complaint", "at": c.raised_at, "day": c.raised_at.astimezone(IST).date(), "outlet": _outlet(c.outlet), "text": "",
+            out.append({"kind": "complaint", "order": (c.order_id, ", ".join(map(_shown, complaint_dishes(c.items)))), "at": c.raised_at, "day": c.raised_at.astimezone(IST).date(), "outlet": _outlet(c.outlet), "text": "",
                         "dishes": complaint_dishes(c.items), "faults": _problems({c.issue_type} | (set(topics_of(said)) & {"cold"}), said),
                         "refund": float(c.refund_amount or 0)})
     return out
@@ -105,6 +107,21 @@ def _history(brand, day: date, with_complaints: bool) -> int:
     return (day - max(firsts)).days + 1 if firsts else 0
 
 
+def _shown(dish: str) -> str:
+    """"Fried Chicken 2 Pcs" -> "Fried Chicken (2 pc)", so the number is not read as a count."""
+    return re.sub(r"\s*\(?(\d+)\s*pcs?\)?$", r" (\1 pc)", dish, flags=re.I)
+
+
+def _order_line(x: dict) -> str:
+    """"Order 123 · 6 Dec · Ordered: 1 × Dish" for a review; for a complaint, the items it was about."""
+    number, items = x["order"]
+    if not number and not items:
+        return ""
+    head = f"Order {number} · " if number else ""
+    what = "Ordered" if x["kind"] == "review" else "Complaint about"
+    return f"{head}{x['day'].day} {x['day']:%b}" + (f" · {what}: {items[:160]}" if items else "")
+
+
 def _split(rows: list[dict]) -> str:
     """"7 bad reviews, 4 complaints" """
     reviews = sum(x["kind"] == "review" for x in rows)
@@ -115,7 +132,7 @@ def _written(yesterday: list[dict], used: set) -> list[dict]:
     """Yesterday's bad reviews that have words, unsafe food first then the newest, without those already quoted above."""
     said = sorted((x for x in yesterday if x["kind"] == "review" and len(x["text"]) >= 15 and _cut(x["text"]) not in used),
                   key=lambda x: ("safety" not in x["faults"], -x["at"].timestamp()))
-    return [{"text": _cut(x["text"]), "dishes": ", ".join(x["dishes"]), "stars": x["stars"], "outlet": x["outlet"], "app": x["app"]} for x in said[:MAX_WRITTEN]]
+    return [{"text": _cut(x["text"]), "order": _order_line(x), "dishes": ", ".join(map(_shown, x["dishes"])), "stars": x["stars"], "outlet": x["outlet"], "app": x["app"]} for x in said[:MAX_WRITTEN]]
 
 
 def _cut(text: str) -> str:
@@ -139,11 +156,20 @@ def _actions(week: list[dict], before: list[dict], known: bool) -> list[dict]:
             continue
         title, do = FAULT[fault]
         fact = f"This week: {_split(rows)}" + (f" · usually {round(usual[(outlet, fault)] / USUAL_WEEKS)}" if known else "")
-        said = sorted((x for x in rows if len(x["text"]) >= 15), key=lambda x: (len(x["faults"]), -x["at"].timestamp()))  # words about this fault alone read best
-        quote = said[0]["text"] if said else ""
-        named = ", ".join(f"{d} ({n})" for d, n in Counter(d for x in rows for d in x["dishes"]).most_common(2) if n >= 2 or fault == "safety")  # one mention in many says nothing
-        out.append({"outlet": outlet, "title": title, "dishes": named,
-                    "fact": fact, "quote": _cut(quote), "do": do})
+        dish, n = (Counter(d for x in rows for d in x["dishes"]).most_common(1) or [("", 0)])[0]
+        if n < 2 and fault != "safety":
+            dish = ""  # one mention among many says nothing
+        # the quote has to be about the dish named above it; without one, any words about this fault
+        said = sorted((x for x in rows if len(x["text"]) >= 15 and (not dish or dish in x["dishes"])),
+                      key=lambda x: (len(x["faults"]), -x["at"].timestamp()))  # words about this fault alone read best
+        out.append({"outlet": outlet, "title": title, "fact": fact,
+                    "dish": f"{_shown(dish)}: in {n} of {_counted(len(rows), 'report')}" if dish else "",
+                    "quote": _cut(said[0]["text"]) if said else "",
+                    "quote_dish": ", ".join(map(_shown, said[0]["dishes"])) if said and not dish else ""})
+        out[-1]["do"] = do
+        # the quoted review's order; with no quote, the latest order behind this fault
+        shown = said[:1] or sorted((x for x in rows if not dish or dish in x["dishes"]), key=lambda x: -x["at"].timestamp())[:1]
+        out[-1]["order"] = _order_line(shown[0]) if shown else ""
         outlets.add(outlet)
         if len(out) == MAX_ACTIONS:
             break
@@ -161,7 +187,7 @@ def _dishes(week: list[dict]) -> list[dict]:
         faults = Counter(f for x in rows for f in x["faults"]).most_common(1)
         outlet, n = Counter(x["outlet"] for x in rows).most_common(1)[0]
         said = ([f"{FAULT[faults[0][0]][0].lower()}: {faults[0][1]}"] if faults else []) + ([f"most at {outlet}: {n}"] if n >= 2 else [])
-        out.append({"name": name, "reviews": sum(x["kind"] == "review" for x in rows), "complaints": sum(x["kind"] == "complaint" for x in rows), "note": " · ".join(said)})
+        out.append({"name": _shown(name), "reviews": sum(x["kind"] == "review" for x in rows), "complaints": sum(x["kind"] == "complaint" for x in rows), "note": " · ".join(said)})
     return out
 
 

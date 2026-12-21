@@ -89,9 +89,13 @@ def _action(i, a):
     dot = Drawing(18, 18)
     dot.add(Circle(9, 9, 9, fillColor=INK, strokeColor=None))
     dot.add(String(9, 5.6, str(i), fontName=FB, fontSize=9.5, fillColor=colors.white, textAnchor="middle"))
-    body = [_p(escape(a["outlet"].upper()), 8, FB, SOFT), _p(escape(a["title"]), 13.5, FB), *([_p(f"<font name=\"{FB}\">{escape(a['dishes'])}</font>", 10)] if a["dishes"] else []), _p(escape(a["fact"]), 9.5, FS, BAD)]
+    body = [_p(escape(a["outlet"].upper()), 8, FB, SOFT), _p(escape(a["title"]), 13.5, FB), *([_p(f"<font name=\"{FB}\">{escape(a['dish'])}</font>", 10)] if a["dish"] else []), _p(escape(a["fact"]), 9.5, FS, BAD)]
     if a["quote"]:
         body += [Spacer(1, 4), _p(f"“{escape(a['quote'])}”", 9.5, color=SOFT)]
+    if a["quote_dish"]:
+        body.append(_p(f"Dish: {escape(a['quote_dish'])}", 8.5, FS))
+    if a["order"]:
+        body += [Spacer(1, 2), _p(escape(a["order"]), 8.5, color=SOFT)]
     body += [Spacer(1, 6), _panel(f'<font name="{FB}">Suggested:</font> {escape(a["do"])}', PANEL, width=INNER - 28)]
     return _box([[dot, body]], [28, INNER - 28], ("LINEABOVE", (0, 0), (-1, 0), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 11), ("BOTTOMPADDING", (0, 0), (-1, -1), 11))
 
@@ -99,7 +103,8 @@ def _action(i, a):
 def _written(data):
     rows = [[[_p(f'<font name="{FS}" color="#D92D20">{w["stars"]} ★</font> <font color="#6B7280">{escape(w["outlet"])} · {escape(w["app"])}</font>', 8.5),
               _p(f"“{escape(w['text'])}”", 9.5),
-              *([_p(f"Dish: {escape(w['dishes'])}", 8.5, FS)] if w["dishes"] else [])]] for w in data["wrote"]]
+              *([_p(f"Dish: {escape(w['dishes'])}", 8.5, FS)] if w["dishes"] else []),
+              *([_p(escape(w["order"]), 8.5, color=SOFT)] if w["order"] else [])]] for w in data["wrote"]]
     return _box(rows, [INNER], ("LINEABOVE", (0, 0), (-1, -1), 0.8, RULE), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7))
 
 

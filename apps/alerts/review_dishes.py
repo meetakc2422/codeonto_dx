@@ -2,11 +2,13 @@
 that is unclear the answer is no dish, so the report never blames the wrong one.
 
 A complaint: the items the platform records on it. A 1-2 star review: the dishes the customer rated 1-2 (Zomato), else the
-dishes their words name, else the only dish of the order (Swiggy sends what was ordered)."""
+dishes their words name, else the only dish of the order. What was ordered comes with a Swiggy review; for Zomato it is looked up
+in the order history by the review's order number."""
 
 import re
 
 from apps.complaints.models import Complaint
+from apps.orders.models import OrderLine
 from apps.reviews.models import Review
 from apps.reviews.topics import topics_of
 
@@ -15,7 +17,8 @@ NOT_FOOD = {"service", "price"}  # a review only about these says nothing agains
 # Words that do not tell one dish from another
 GENERIC = {"with", "the", "and", "add", "addon", "regular", "large", "small", "medium", "half", "full", "combo", "meal", "box", "food", "extra", "pcs",
            "piece", "pc", "fresh", "classic", "special", "signature", "new", "good", "bad", "hot", "cold", "taste", "serve", "single", "double",
-           "side", "dish", "style", "house", "original", "from", "for", "your", "own", "make", "of", "in"}
+           "side", "dish", "style", "house", "original", "from", "for", "your", "own", "make", "of", "in",
+           "spicy", "crispy", "fried", "sweet"}  # these say how it tasted more often than which dish
 REASON = re.compile(r"(food|spilled)$", re.I)  # Swiggy writes "Cold food | Dish name"
 
 
@@ -59,6 +62,33 @@ def _ordered(raw: dict) -> list[str]:
     return _unique(_tidy(i.get("name") or "") for i in raw.get("itemsInfo") or [])
 
 
+def zomato_orders(reviews) -> dict[str, dict[str, int]]:
+    """{order number: {dish: quantity}} for the Zomato reviews that carry an order number we hold."""
+    ids = {str((r.raw or {}).get("order_id") or "") for r in reviews if r.platform_id == "zomato"} - {"", "0"}
+    out = {}
+    for order_id, name, n in OrderLine.objects.filter(platform_id="zomato", order_id__in=ids).order_by("id").values_list("order_id", "item_name", "quantity"):
+        items = out.setdefault(order_id, {})
+        items[_tidy(name)] = items.get(_tidy(name), 0) + n
+    return out
+
+
+def order_of(review, orders: dict) -> tuple[str, str]:
+    """(order number, "1 × Dish, 2 × Other") for a review; either is "" when the app did not say and we do not hold it."""
+    raw = review.raw or {}
+    if review.platform_id == "swiggy" or raw.get("itemsInfo"):
+        items = {}
+        for i in raw.get("itemsInfo") or []:
+            name = _tidy(i.get("name") or "")
+            if name:
+                items[name] = items.get(name, 0) + int(i.get("quantity") or 1)
+        number = str(raw.get("orderID") or "")
+    else:
+        number = str(raw.get("order_id") or "")
+        number = "" if number == "0" else number
+        items = orders.get(number) or {}
+    return number, ", ".join(f"{n} × {name}" for name, n in items.items())
+
+
 def _rated(raw: dict) -> list[tuple[str, float]]:
     out = []
     for f in raw.get("dish_feedbacks") or []:
@@ -98,10 +128,10 @@ def _named_from_order(text: str, ordered: list[str]) -> list[str]:
     return [n for n in ordered if any(w in said and len(w) > 2 and sum(w in other for other in words.values()) == 1 for w in words[n])]
 
 
-def review_dishes(review, names: list[str]) -> tuple[list[str], list[str]]:
+def review_dishes(review, names: list[str], orders: dict | None = None) -> tuple[list[str], list[str]]:
     """(dishes the review is about, everything ordered). The first is empty when it is unclear."""
     raw, body = review.raw or {}, review.body or ""
-    ordered = _ordered(raw)
+    ordered = _ordered(raw) or list((orders or {}).get(str(raw.get("order_id") or ""), []))
     rated = [n for n, r in _rated(raw) if r <= 2]
     if rated:
         return _unique(rated), ordered

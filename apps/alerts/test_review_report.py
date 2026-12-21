@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 from apps.alerts import review_dishes, review_report
 from apps.alerts.models import AlertDelivery, ReportLink, ReportOpen
 from apps.complaints.models import Complaint
+from apps.orders.models import OrderLine
 from apps.masters.models import Industry, Platform
 from apps.outlets.models import Brand, BrandOutlet, Client
 from apps.reviews.models import Review
@@ -64,6 +65,19 @@ class ReviewReportTests(TestCase):
         self.assertEqual(dishes("the paneer tikka was stale", []), ["Paneer Tikka"])
         self.assertEqual(dishes("stale", [], {"dish_feedbacks": [{"title": "Momos", "rating": "1"}, {"title": "Coke", "rating": "5"}]}), ["Momos"])
 
+    def test_a_zomato_review_uses_what_was_ordered(self):
+        r = self.review(1, "Extra spicy tenders were not marinated")
+        r.raw = {"order_id": 555}
+        r.save(update_fields=["raw"])
+        for name in ("Hot & Spicy Tenders", "Peri Peri Fries"):
+            OrderLine.objects.create(outlet=self.outlet, platform=Platform.objects.get(pk="zomato"), order_id="555", item_name=name,
+                                     placed_at=r.reviewed_at, order_date=self.day)
+        d = review_report.build(self.brand, self.day)
+        self.assertEqual([x["name"] for x in d["dishes"]], ["Hot & Spicy Tenders"])
+        self.assertEqual(d["wrote"][0]["dishes"], "Hot & Spicy Tenders")
+        self.assertEqual(d["wrote"][0]["order"], f"Order 555 · {self.day.day} {self.day:%b} · Ordered: 1 × Hot & Spicy Tenders, 1 × Peri Peri Fries")
+        self.assertIn("Order 555", review_report.render(d)[2])
+
     def test_complaint_items_become_dish_names(self):
         for items, names in (("1 x Coke, 2 x Peri Peri Fries", ["Coke", "Peri Peri Fries"]),
                              ("Cold food | Har Gow | Cold food | Truffle Sumai", ["Har Gow", "Truffle Sumai"]),
@@ -77,8 +91,8 @@ class ReviewReportTests(TestCase):
         self.order(2, "Cold food again today", ["Momos"], day=self.day - timedelta(days=5))
         self.order(1, "Cold and old, very bad", ["Momos"], day=self.day - timedelta(days=9))  # before this week: not counted
         d = review_report.build(self.brand, self.day)
-        self.assertEqual(d["actions"], [{"outlet": "Dwarka", "title": "Food arriving cold", "dishes": "Momos (2)", "fact": "This week: 2 bad reviews",  # too little history to say "usually"
-                                         "quote": "The momos were completely cold", "do": "Check how long packed orders wait for the rider."}])
+        self.assertEqual(d["actions"], [{"outlet": "Dwarka", "title": "Food arriving cold", "dish": "Momos: in 2 of 2 reports", "quote_dish": "", "fact": "This week: 2 bad reviews",  # too little history to say "usually"
+                                         "quote": "The momos were completely cold", "order": f"{self.day.day} {self.day:%b} · Ordered: 1 × Momos", "do": "Check how long packed orders wait for the rider."}])
         self.assertEqual([(o["name"], o["reviews"], o["complaints"], o["change"]) for o in d["outlets"]], [("Dwarka", 2, 0, None)])
         self.assertEqual(d["dishes"], [{"name": "Momos", "reviews": 2, "complaints": 0, "note": "food arriving cold: 2 · most at Dwarka: 2"}])
         self.assertIn("Food complained about", review_report.render(d)[2])

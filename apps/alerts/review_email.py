@@ -26,11 +26,15 @@ def _actions(d: dict) -> str:
     out = '<div style="font-size:15px;font-weight:700;margin:6px 0 8px">Needs action today</div>'
     for i, a in enumerate(d["actions"], 1):
         quote = f'<div style="font-size:13px;color:{SOFT};font-style:italic;margin:7px 0 0">“{e(a["quote"])}”</div>' if a["quote"] else ""
+        if a["quote_dish"]:
+            quote += f'<div style="font-size:12px;font-weight:700;margin-top:2px">Dish: {e(a["quote_dish"])}</div>'
+        if a["order"]:
+            quote += f'<div style="font-size:12px;color:{SOFT};margin-top:4px">{e(a["order"])}</div>'
         out += (f'<table {TABLE} width="100%" style="border-top:1px solid {RULE}"><tr><td width="32" valign="top" style="padding:14px 0">'
                 f'<div style="width:22px;height:22px;border-radius:11px;background:{INK};color:#ffffff;font-size:12px;font-weight:700;text-align:center;line-height:22px">{i}</div></td>'
                 f'<td style="padding:14px 0"><div style="font-size:11px;font-weight:700;letter-spacing:.8px;color:{SOFT}">{e(a["outlet"].upper())}</div>'
                 f'<div style="font-size:17px;font-weight:700;margin:2px 0 3px">{e(a["title"])}</div>'
-                + (f'<div style="font-size:14px;font-weight:700;margin-bottom:3px">{e(a["dishes"])}</div>' if a["dishes"] else "") +
+                + (f'<div style="font-size:14px;font-weight:700;margin-bottom:3px">{e(a["dish"])}</div>' if a["dish"] else "") +
                 f'<div style="font-size:13px;color:{BAD};font-weight:700">{e(a["fact"])}</div>{quote}'
                 f'<div style="font-size:13px;background:{PANEL};border-radius:8px;padding:8px 11px;margin-top:8px"><b>Suggested:</b> {e(a["do"])}</div></td></tr></table>')
     return out
@@ -43,7 +47,8 @@ def _written(d: dict) -> str:
     for w in d["wrote"]:
         out += (f'<div style="border-top:1px solid {RULE};padding:8px 0"><div style="font-size:12px;color:{SOFT}"><b style="color:{BAD}">{w["stars"]} ★</b> {e(w["outlet"])} · {e(w["app"])}</div>'
                 f'<div style="font-size:13px;margin-top:3px">“{e(w["text"])}”</div>'
-                + (f'<div style="font-size:12px;font-weight:700;margin-top:2px">Dish: {e(w["dishes"])}</div>' if w["dishes"] else "") + "</div>")
+                + (f'<div style="font-size:12px;font-weight:700;margin-top:2px">Dish: {e(w["dishes"])}</div>' if w["dishes"] else "")
+                + (f'<div style="font-size:12px;color:{SOFT};margin-top:2px">{e(w["order"])}</div>' if w["order"] else "") + "</div>")
     return out
 
 
