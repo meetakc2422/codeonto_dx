@@ -160,7 +160,7 @@ def brand_complaints_xlsx(request, brand_id):
     ws = wb.active
     ws.title = "Complaints"
     ws.append(["Raised", "Outlet", "Platform", "Order ID", "Issue", "Details", "Items", "Customer", "Refund", "Platform status",
-               "Resolution", "Response window ends", "Ticket status", "Assigned to", "Resolved", "Note"])
+               "Resolution", "Response window ends", "Assigned to", "Resolved", "Note"])
     for c in ws[1]:
         c.font = Font(bold=True)
 
@@ -170,14 +170,14 @@ def brand_complaints_xlsx(request, brand_id):
     for c in qs.select_related("outlet__brand", "assigned_to").order_by("-raised_at")[:20000]:
         ws.append([naive(c.raised_at), c.outlet.display_name, c.platform_id, c.order_id, c.issue_type or "", c.issue_detail or "", c.items or "",
                    c.customer_name or "", float(c.refund_amount) if c.refund_amount is not None else None, c.platform_status or "",
-                   c.resolution or "", naive(c.expires_at), c.status, (c.assigned_to.get_full_name() or c.assigned_to.username) if c.assigned_to else "",
+                   c.resolution or "", naive(c.expires_at), (c.assigned_to.get_full_name() or c.assigned_to.username) if c.assigned_to else "",
                    naive(c.resolved_at), c.note or ""])
-    for col, w in zip("ABCDEFGHIJKLMNOP", (18, 42, 10, 18, 16, 60, 40, 22, 10, 16, 20, 18, 12, 18, 18, 40)):
+    for col, w in zip("ABCDEFGHIJKLMNO", (18, 42, 10, 18, 16, 60, 40, 22, 10, 16, 20, 18, 18, 18, 40)):
         ws.column_dimensions[col].width = w
     for row in ws.iter_rows(min_row=2):
-        for i in (0, 11, 14):
+        for i in (0, 11, 13):
             row[i].number_format = "dd mmm yyyy hh:mm"
-        row[5].alignment = row[15].alignment = Alignment(wrap_text=True, vertical="top")
+        row[5].alignment = row[14].alignment = Alignment(wrap_text=True, vertical="top")
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
     buf = io.BytesIO()
