@@ -142,6 +142,19 @@ def audio(request, token: str, lang: str):
     return _headers(FileResponse(open(path, "rb"), content_type="audio/wav"))
 
 
+@require_GET
+def pdf(request, token: str):
+    """The same consultation as a PDF, for the owner to keep or forward; works as long as the page does."""
+    from .pdf import build_consult_pdf
+
+    c = _find(request, token)
+    if not service.is_live(c):
+        return _expired()
+    resp = HttpResponse(build_consult_pdf(c), content_type="application/pdf")
+    resp["Content-Disposition"] = f'inline; filename="SocialSpork-consultation-{c.day:%Y-%m-%d}.pdf"'
+    return _headers(resp)
+
+
 # ---------- the page ----------
 
 def _wa(text: str) -> str:
@@ -231,7 +244,7 @@ def page(request, token: str):
         cards = "<h2>Also today</h2>" + cards
     cards = cards or ("" if c.plan else NOTHING)
     missing = '<p class="muted">Some figures were not in yet: %s.</p>' % escape(c.missing) if c.missing else ""
-    links = "".join('<a href="%s">%s</a>' % (escape(u), t) for u, t in ((ask, "💬 Ask a question"), (call, "📞 Call me")) if u)
+    links = "".join('<a href="%s">%s</a>' % (escape(u), t) for u, t in ((ask, "💬 Ask a question"), (call, "📞 Call me"), (f"/c/{c.token}/pdf", "⬇ Save as PDF")) if u)
     links = '<div class="actions">%s</div>' % links if links else ""
     results = "".join('<div class="advice"><span class="%s">%s</span> · %s: %s <span class="muted">%s</span></div>' % (
         {"worked": "ok", "not_yet": "no"}.get(a.result, ""), escape(dict(a.RESULT).get(a.result, "")), escape(a.outlet.area or a.outlet.outlet_name),

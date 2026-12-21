@@ -534,6 +534,18 @@ class OwnerPageTests(Base):
         self.assertEqual(r["X-Robots-Tag"], "noindex, nofollow")
         self.assertEqual(self.web.get("/c/not-a-real-token").status_code, 404)
 
+    def test_the_page_can_be_saved_as_a_pdf_while_it_is_live(self):
+        self.sent()
+        r = self.web.get(f"/c/{self.c.token}/pdf")
+        self.assertEqual((r.status_code, r["Content-Type"]), (200, "application/pdf"))
+        self.assertTrue(r.content.startswith(b"%PDF"))
+        self.assertContains(self.web.get(f"/c/{self.c.token}"), f"/c/{self.c.token}/pdf")
+        from apps.consult.pdf import build_consult_pdf
+        self.assertIn(self.c.token.encode(), build_consult_pdf(self.c))  # the link back to the page, where the voice note plays
+        self.assertEqual(self.web.get("/c/not-a-real-token/pdf").status_code, 404)
+        self.sent(days_ago=8)
+        self.assertEqual(self.web.get(f"/c/{self.c.token}/pdf").status_code, 410)
+
     def test_expires_after_7_days(self):
         self.sent(days_ago=8)
         r = self.web.get(f"/c/{self.c.token}")

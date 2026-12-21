@@ -222,6 +222,7 @@ urlpatterns = [
     path("r/<str:token>", report.shared_report),  # a shared report link: no login, long random address, expires
     path("c/<str:token>", consult_page.page),  # an owner's daily consultation: no login, long random address, 7 days
     path("c/<str:token>/audio/<str:lang>", consult_page.audio),
+    path("c/<str:token>/pdf", consult_page.pdf),
     re_path(r"^m(?:/(?P<path>.*))?$", mobile_web),
     # Dashboard (static SPA)
     path("", serve, {"path": "index.html", "document_root": settings.FRONTEND_DIR}),
