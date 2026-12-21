@@ -134,7 +134,7 @@ CONSULT_AUDIO_DIR = env("CONSULT_AUDIO_DIR", str(BASE_DIR / "consult_audio"))  #
 CONSULT_TTS = env("CONSULT_TTS", "gemini")  # who speaks the voice notes: gemini, or off (the page then shows text only)
 CONSULT_TTS_MODEL = env("CONSULT_TTS_MODEL", "gemini-3.8-flash-lite-tts")  # Google retires models: on a 404, set a current *-tts model in .env
 CONSULT_TTS_VOICE = env("CONSULT_TTS_VOICE", "Kore")
-WHATSAPP_TEMPLATE_CONSULT = env("WHATSAPP_TEMPLATE_CONSULT", "daily_consultation")  # sent as daily_consultation_0 ... _3 (findings in the message)
+WHATSAPP_TEMPLATE_CONSULT = env("WHATSAPP_TEMPLATE_CONSULT", "daily_account_report")  # sent as daily_account_report_0 ... _3 (findings in the message)
 WHATSAPP_BUSINESS_NUMBER = env("WHATSAPP_BUSINESS_NUMBER", "")  # our WhatsApp number (digits), for the page's "Ask a question" and "Call me" buttons
 
 REST_FRAMEWORK = {

@@ -130,7 +130,7 @@ class BuildTests(Base):
         c.save()
         self.assertIn("Yesterday (Mon 16 Nov): sales ₹18,000. A usual Monday: ₹25,000.", c.text)
         self.assertEqual(c.whatsapp_params, [c.header, "🔴 Fewer orders at Sector 104 (Zomato)"])
-        self.assertEqual(service.template(c), "daily_consultation_1")
+        self.assertEqual(service.template(c), "daily_account_report_1")
         self.assertIn("1. Sector 104 (Zomato): 36 orders yesterday", c.email_text)
         self.assertIn(f"/c/{c.token}", c.email_text)
         self.assertEqual(c.header_hi, "कल (16 Nov) की बिक्री: ₹18,000। आम सोमवार को: ₹25,000।")

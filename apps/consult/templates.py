@@ -7,10 +7,13 @@ line per finding, and the button's {{1}} is the page's token."""
 import requests
 from django.conf import settings
 
-INTRO = "Greetings from Codeonto. Here is your daily update for your restaurants."
-OUTRO = "Tap the button below to listen in English or Hindi and see what to do. Reply here with any question."
-QUIET = "🟢 Nothing needs action today. Everything was in line with a usual day."
-BUTTON = "Listen and see details"  # Meta allows 25 characters
+# Plain account-report wording, so Meta files every count as Utility: daily_consultation_0 to _2 said "see what to do" and
+# "reply here with any question" and were moved to Marketing (dearer, capped per day, and an owner can switch them off).
+INTRO = "Greetings from Codeonto. This is the daily account report for your restaurants on Zomato and Swiggy."
+FLAGGED = "Flagged in your account data:"
+OUTRO = "Open the report for the full figures and an audio summary in English or Hindi."
+QUIET = "🟢 No items were flagged in your account data yesterday."
+BUTTON = "View report"  # Meta allows 25 characters
 
 SAMPLE_HEADER = "Yesterday (Mon 16 Nov): sales ₹60,300. A usual Monday: ₹84,000."
 SAMPLE_LINES = ["🔴 Discounts too high at Khan Market (Zomato) and 4 more outlets",
@@ -20,7 +23,7 @@ SAMPLE_LINES = ["🔴 Discounts too high at Khan Market (Zomato) and 4 more outl
 
 def body(count: int) -> str:
     lines = "\n".join(f"{{{{{i}}}}}" for i in range(2, count + 2))
-    middle = f"What needs your attention:\n{lines}" if count else QUIET
+    middle = f"{FLAGGED}\n{lines}" if count else QUIET
     return f"{INTRO}\n\n{{{{1}}}}\n\n{middle}\n\n{OUTRO}"
 
 

@@ -202,8 +202,8 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
 # ---------- sending ----------
 
 def template(c: Consultation) -> str:
-    """One approved template per number of findings (Meta refuses empty parameters): daily_consultation_0 ... _3."""
-    return f"{_cfg('WHATSAPP_TEMPLATE_CONSULT', 'daily_consultation')}_{len(c.whatsapp_params) - 1}"
+    """One approved template per number of findings (Meta refuses empty parameters): daily_account_report_0 ... _3."""
+    return f"{_cfg('WHATSAPP_TEMPLATE_CONSULT', 'daily_account_report')}_{len(c.whatsapp_params) - 1}"
 
 
 def send(c: Consultation) -> str | None:
