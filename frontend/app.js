@@ -3877,24 +3877,26 @@ async function consultSettings(page) {
 }
 
 // ---------- staff: coupons running on Zomato / Swiggy for our outlets, what should be running, and what changed ----------
-const discountsView = { platform: "", problems: false, all: false };
+const discountsView = { platform: "", problems: false };
 
 // Set the coupons meant to run on many listings at once: every outlet of the brand, or one of them.
-// brands: [{id, name, outlets: [{id, name}]}], the restaurants being checked, so the form doesn't hang on the brand picked at the top
+// brands: [{id, name, outlets: [{id, name}]}], the restaurants being checked; brandId: the brand picked at the top of the page
 function bulkCouponsHtml(brands, brandId) {
-  const brand = brands.find((x) => x.id === brandId) || brands[0];
+  const brand = brands.find((x) => x.id === brandId);
+  if (!brand) return `<div class="card" style="margin-top:14px"><p class="muted">To change the coupons meant to run for many outlets at once, pick a brand above.</p></div>`;
   return `<div class="card" style="margin-top:14px"><div class="card-head"><h3>Update coupons for many outlets</h3></div>
     <p class="muted">Changes the list of coupons meant to run, which ops are alerted about. It doesn't change anything on Zomato or Swiggy.</p>
-    <form id="dscBulk"><div class="act-pick"><select id="dscBrand" aria-label="Brand">${brands.map((x) => `<option value="${x.id}" ${x === brand ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select><select id="dscScope" aria-label="Outlet">${scopeOptions(brand)}</select>
+    <form id="dscBulk"><div class="act-pick"><select id="dscScope" aria-label="Outlet">${scopeOptions(brand)}</select>
       <label><input type="checkbox" name="dscOn" value="zomato" checked> Zomato</label><label><input type="checkbox" name="dscOn" value="swiggy" checked> Swiggy</label></div>
       <textarea id="dscCodes" rows="4" style="width:100%;max-width:520px" placeholder="One per line: 50% (any 50% off offer), a code such as WELCOME50, or an offer's text such as Items starting at ₹99" aria-label="Coupons"></textarea>
       <div class="act-pick"><button class="btn blue" name="mode" value="add">Add these</button><button class="btn light" name="mode" value="replace">Replace the list</button><button class="btn light" name="mode" value="remove">Remove these</button></div></form></div>`;
 }
 const scopeOptions = (brand) => `<option value="">All outlets of ${esc(brand.name)} (${brand.outlets.length})</option>${brand.outlets.map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}`;
 async function renderDiscounts(page) {
-  const brand = state.brands.find((x) => x.id === state.brandId), only = brand && !discountsView.all;
-  const d = await api("/staff/discounts", only ? { brand: brand.id } : {});
-  const kept = { codes: $("#dscCodes")?.value || "", scope: $("#dscScope")?.value || "", brand: Number($("#dscBrand")?.value) || state.brandId };  // typing survives a redraw
+  const d = await api("/staff/discounts", menuPage.brand ? { brand: menuPage.brand } : {});
+  brandPicker(d.brands);
+  const brand = d.brands.find((x) => x.id === menuPage.brand);
+  const kept = { codes: $("#dscCodes")?.value || "", scope: $("#dscScope")?.value || "" };  // typing survives a redraw
   const PN = { zomato: "Zomato", swiggy: "Swiggy" };
   const offerLine = (o) => `<div>${o.code ? `<b>${esc(o.code)}</b> ` : ""}<span class="muted">${esc(o.text)}</span></div>`;
   const rows = d.rows.filter((r) => (!discountsView.platform || r.platform === discountsView.platform) && (!discountsView.problems || r.missing));
@@ -3903,9 +3905,9 @@ async function renderDiscounts(page) {
     <div class="act-tiles"><div class="act-tile"><span class="muted">Outlets read</span><b>${s.outlets_checked} / ${s.outlets_listed}</b></div>
       <div class="act-tile"><span class="muted">Coupons missing</span><b style="${s.missing ? "color:var(--red)" : ""}">${s.missing}</b></div>
       <div class="act-tile"><span class="muted">Last check</span><b>${s.last_check ? timeAgo(s.last_check) : "never"}</b></div></div>
-    ${d.brands.length ? bulkCouponsHtml(d.brands, kept.brand) : ""}
+    ${bulkCouponsHtml(d.brands, menuPage.brand)}
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Outlets</h3>
-      <div>${brand ? `<select id="dscWho"><option value="one">${esc(state.config?.brand?.name || "This brand")}</option><option value="all">All brands</option></select> ` : ""}<select id="dscPlatform"><option value="">Both platforms</option><option value="zomato">Zomato</option><option value="swiggy">Swiggy</option></select>
+      <div><select id="dscPlatform"><option value="">Both platforms</option><option value="zomato">Zomato</option><option value="swiggy">Swiggy</option></select>
       <label style="margin-left:10px"><input type="checkbox" id="dscProblems"> Only outlets with a missing coupon</label></div></div>
       ${rows.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th>Running now</th><th>Meant to run</th><th>Checked</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td><b>${esc(r.outlet)}</b><div class="muted">${PN[r.platform]}</div></td>
@@ -3916,7 +3918,7 @@ async function renderDiscounts(page) {
             <button class="btn light" data-del="${e.id}" style="padding:0 6px" title="Remove from the list">✕</button></div>`).join("") || '<span class="muted">nothing listed: no alerts</span>'}
           <div style="margin-top:6px">${r.offers.length ? `<button class="btn light" data-running="${r.outlet_id}|${r.platform}">Add all running</button> ` : ""}<button class="btn light" data-add="${r.outlet_id}|${r.platform}">Add a coupon</button></div></td>
         <td class="nowrap">${r.checked_at ? timeAgo(r.checked_at) : "—"}${r.changed_at ? `<div class="muted">changed ${timeAgo(r.changed_at)}</div>` : ""}</td></tr>`).join("")}
-      </tbody></table></div>` : '<p class="muted" style="margin:12px 0">Nothing to show. Offers appear once the collector has run: <code>python run.py all offers --every 120</code>.</p>'}</div>
+      </tbody></table></div>` : `<p class="muted" style="margin:12px 0">${brand || d.brands.length ? "Nothing to show for this brand." : "No restaurant is being watched. Press Choose restaurants to pick them."}</p>`}</div>
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Recent changes</h3></div>
       ${d.changes.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>When</th><th>Outlet</th><th></th><th>Offer</th></tr></thead><tbody>
       ${d.changes.map((c) => `<tr><td class="nowrap">${timeAgo(c.seen_at)}</td><td>${esc(c.outlet)} <span class="muted">${PN[c.platform]}</span></td>
@@ -3925,12 +3927,6 @@ async function renderDiscounts(page) {
   const again = () => renderDiscounts(page);
   const fail = (err) => toast(`Couldn't save: ${userMessage(err)}`);
   if (brand) {
-    page.querySelector("#dscWho").value = discountsView.all ? "all" : "one";
-    page.querySelector("#dscWho").addEventListener("change", (e) => { discountsView.all = e.target.value === "all"; again(); });
-  }
-  if (d.brands.length) {
-    const pick = page.querySelector("#dscBrand"), picked = () => d.brands.find((x) => x.id === Number(pick.value));
-    pick.addEventListener("change", () => { page.querySelector("#dscScope").innerHTML = scopeOptions(picked()); });
     page.querySelector("#dscCodes").value = kept.codes;
     page.querySelector("#dscScope").value = kept.scope;
     if (page.querySelector("#dscScope").selectedIndex < 0) page.querySelector("#dscScope").value = "";
@@ -3943,7 +3939,7 @@ async function renderDiscounts(page) {
       const where = scope.options[scope.selectedIndex].text;
       if (mode !== "add" && !confirm(`${mode === "replace" ? "Replace the whole list with" : "Remove"} ${coupons.length} coupon(s) for ${where}, on ${platforms.join(" and ")}?`)) return;
       try {
-        const r = await apiJSON("/staff/discounts/bulk", "POST", { ...(scope.value ? { outlet_id: Number(scope.value) } : { brand_id: picked().id }), platforms, coupons, mode });
+        const r = await apiJSON("/staff/discounts/bulk", "POST", { ...(scope.value ? { outlet_id: Number(scope.value) } : { brand_id: brand.id }), platforms, coupons, mode });
         toast(`${r.listings} listing(s): ${r.added} coupon(s) added, ${r.removed} removed`);
         page.querySelector("#dscCodes").value = "";
         again();
@@ -3975,7 +3971,17 @@ async function renderDiscounts(page) {
 }
 
 // ---------- staff: menu damage found by the collector ----------
-const menuPage = { all: true, brand: 0, outlet: 0, choosing: false, tab: "menu" };  // brand, outlet: what has been opened
+const menuPage = { brand: 0, outlet: 0, choosing: false, tab: "menu" };  // brand: 0 is all brands; outlet: the one opened
+
+// the one brand picker of the page, for the Menu and Discounts tabs. brands: [{id, name}] being watched
+function brandPicker(brands) {
+  const el = $("#brandPick");
+  if (!el) return;
+  if (menuPage.brand && !brands.some((b) => b.id === menuPage.brand)) menuPage.brand = 0;
+  el.innerHTML = `<select id="brandSel" aria-label="Brand"><option value="0">All brands</option>${brands.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join("")}</select>`;
+  el.querySelector("select").value = String(menuPage.brand);
+  el.querySelector("select").onchange = (e) => { Object.assign(menuPage, { brand: Number(e.target.value), outlet: 0 }); render(); };
+}
 const LOST = { photo: "Photo removed", desc: "Description removed", addon: "Add-ons removed", gone: "Dish not showing", price: "Price changed" };
 
 // an outlet's name without the brand in it, however the brand is spelled there
@@ -4004,7 +4010,7 @@ async function renderInternal(page) {
   const tabs = [["menu", "Menu"], ["discounts", "Discounts"], ["team", "Team alerts"]];
   page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy. Menus are checked at 8 am and 8 pm, coupons every 2 hours. For the SocialSpork team only.</p></div>
     <div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${menuPage.tab === k && !menuPage.choosing ? "blue" : "light"}" data-tab="${k}">${l}</button>`).join("")}</div>
-      <button class="btn ${menuPage.choosing ? "blue" : "light"}" id="menuChoose">Choose restaurants</button></div><div id="internalBody"><p class="muted">Loading…</p></div>`;
+      <span id="brandPick"></span><button class="btn ${menuPage.choosing ? "blue" : "light"}" id="menuChoose">Choose restaurants</button></div><div id="internalBody"><p class="muted">Loading…</p></div>`;
   page.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { Object.assign(menuPage, { tab: b.dataset.tab, choosing: false }); render(); }));
   page.querySelector("#menuChoose").onclick = () => { menuPage.choosing = true; render(); };
   const body = page.querySelector("#internalBody");
@@ -4051,14 +4057,13 @@ async function renderMenuPage(page) {
   if (menuPage.choosing) return menuChoose();
   const d = await api("/staff/menu-changes");
   if (!$("#menuBody")) return;
-  const picked = state.brands.find((x) => x.id === state.brandId);
-  const brandId = menuPage.all ? menuPage.brand : picked?.id || 0;
+  brandPicker([...new Map(d.outlets.map((o) => [o.brand_id, { id: o.brand_id, name: o.brand }])).values()]);
+  const brandId = menuPage.brand;
   const outlets = d.outlets.filter((o) => !brandId || o.brand_id === brandId);
   const outlet = outlets.find((o) => o.id === menuPage.outlet);
   const red = (r) => r.no_photo || r.no_desc || r.changes;
-  const back = outlet ? `<button class="btn light" id="menuBack">← ${esc(outlet.brand)} outlets</button>` : menuPage.all && brandId ? '<button class="btn light" id="menuBack">← All brands</button>' : "";
-  $("#menuPick").innerHTML = (picked ? `<select id="menuWho"><option value="all" ${menuPage.all ? "selected" : ""}>All brands</option><option value="one" ${menuPage.all ? "" : "selected"}>${esc(state.config?.brand?.name || "This brand")}</option></select>` : "") + back;
-  if ($("#menuWho")) $("#menuWho").onchange = (e) => { Object.assign(menuPage, { all: e.target.value === "all", brand: 0, outlet: 0 }); render(); };
+  const back = outlet ? `<button class="btn light" id="menuBack">← ${esc(outlet.brand)} outlets</button>` : brandId ? '<button class="btn light" id="menuBack">← All brands</button>' : "";
+  $("#menuPick").innerHTML = back;
   if ($("#menuBack")) $("#menuBack").onclick = () => { if (outlet) menuPage.outlet = 0; else menuPage.brand = 0; render(); };
   const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? `Last checked ${timeAgo(d.last_check)}.` : "No menu has been read yet. They turn red or green after the next menu check, at 8 am or 8 pm.";
   if (outlet) return menuOutlet(outlet);
