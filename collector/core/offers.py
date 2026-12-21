@@ -228,26 +228,31 @@ def _on_now(slots: list[dict], when: datetime) -> bool | None:
 
 def partner_missing(platform: str, target: dict, offers: list[dict], now: datetime) -> list[dict]:
     """Discounts the outlet has set up on the partner dashboard, that should be on right now, and are not on the customer app. Same
-    reminder rule as `missing`. Only plain percentage discounts for every customer are judged; anything else is left alone."""
+    reminder rule as `missing`. Judged: a percentage (1 to 100) and a flat amount (Swiggy sends it in paise: 15000 = Rs 150), for all users,
+    on all items. It counts as showing when the customer app has the partner's code, or an offer of that size. Anything else is left alone."""
     local = now.astimezone(timezone(timedelta(minutes=cfg.timezone_offset_minutes())))
     running, due = running_keys(offers), []
+    texts = " ".join((o.get("text") or "") for o in offers).lower()
     with db.transaction() as cur:
-        cur.execute("""SELECT id, discount_pct, discount_cap, min_order, start_date, end_date, slots, user_segment, status, for_items, last_alerted_at
+        cur.execute("""SELECT id, tag, discount_pct, discount_cap, min_order, start_date, end_date, slots, user_segment, status, for_items, last_alerted_at
                        FROM partner_offers WHERE outlet_id = %s AND platform = %s AND is_active""", (target["outlet_id"], platform))
         for p in cur.fetchall():
             pct = float(p["discount_pct"]) if p["discount_pct"] is not None else None
-            live = (p["status"] or "ACTIVE").upper() == "ACTIVE" and (p["user_segment"] or "ALL").upper().replace("_", " ") in ("ALL", "ALL USERS") \
-                and pct is not None and 0 < pct <= 100 and pct == int(pct) and not p["for_items"] \
+            flat = pct is not None and pct > 100 and not p["discount_cap"] and pct % 100 == 0  # paise, a whole rupee amount
+            size = f"{int(pct)}%" if pct is not None and 0 < pct <= 100 and pct == int(pct) else f"flat ₹{int(pct // 100)}" if flat else None
+            live = size is not None and (p["status"] or "ACTIVE").upper() == "ACTIVE" and not p["for_items"] \
+                and (p["user_segment"] or "ALL").upper().replace("_", " ") in ("ALL", "ALL USERS") \
                 and not (p["start_date"] and local.date() < p["start_date"]) and not (p["end_date"] and local.date() > p["end_date"]) \
                 and _on_now(p["slots"] or [], local) is True
             if not live:
                 continue
-            if f"{int(pct)}%" in running:
+            shown = (p["tag"] or "").strip().upper() in running or (size in running if size.endswith("%") else bool(re.search(rf"flat\s*₹\s*{int(pct // 100)}\s*off", texts)))
+            if shown:
                 if p["last_alerted_at"]:
                     cur.execute("UPDATE partner_offers SET last_alerted_at = NULL WHERE id = %s", (p["id"],))
             elif not p["last_alerted_at"] or (now - p["last_alerted_at"]).total_seconds() >= REMIND_HOURS * 3600:
-                label = f"{int(pct)}% OFF" + (f" UPTO ₹{p['discount_cap']}" if p["discount_cap"] else "") + (f" ABOVE ₹{p['min_order']}" if p["min_order"] else "")
-                due.append({"code": "", "text": f"{label} (set on the partner dashboard)"})
+                label = (f"{int(pct)}% OFF" if size.endswith("%") else f"FLAT ₹{int(pct // 100)} OFF") + (f" UPTO ₹{p['discount_cap']}" if p["discount_cap"] else "") + (f" ABOVE ₹{p['min_order']}" if p["min_order"] else "")
+                due.append({"code": (p["tag"] or "").strip(), "text": f"{label} (set on the partner dashboard)"})
                 cur.execute("UPDATE partner_offers SET last_alerted_at = %s WHERE id = %s", (now, p["id"]))
     return due
 
