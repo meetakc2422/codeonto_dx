@@ -56,6 +56,19 @@ class DiscountsApi(TestCase):
         self.assertEqual(({r["outlet_id"] for r in d["rows"]}, [c["code"] for c in d["changes"]]), ({self.outlet.id}, [f"C{self.outlet.id}"]))
         self.assertEqual(len(self.api(self.staff).get("/api/staff/discounts").json()["changes"]), 2)
 
+    def test_coupons_are_set_for_every_outlet_of_a_brand_at_once(self):
+        second = BrandOutlet.objects.create(brand=self.outlet.brand, outlet_name="Second")
+        OutletOffers.objects.create(outlet=second, platform="swiggy", res_id="3", checked_at=timezone.now(), offers=[])
+        send = lambda mode, coupons, **kw: self.api(self.staff).post("/api/staff/discounts/bulk", {
+            "brand_id": self.outlet.brand_id, "platforms": ["zomato", "swiggy"], "coupons": coupons, "mode": mode, **kw}, format="json").json()
+        codes = lambda: sorted(ExpectedOffer.objects.values_list("key", flat=True))
+        got = send("add", ["welcome50", "Items starting at 99", "welcome50"])
+        self.assertEqual((got["listings"], got["added"]), (2, 4))  # each outlet only on the app it is on
+        self.assertEqual(send("replace", ["NEW10"]), {"listings": 2, "added": 2, "removed": 4})
+        self.assertEqual(send("remove", ["new10"], outlet_id=second.id)["removed"], 1)
+        self.assertEqual(codes(), ["NEW10"])
+        self.assertEqual(self.api(self.other).post("/api/staff/discounts/bulk", {}, format="json").status_code, 403)
+
     def test_changes_are_listed(self):
         OfferChange.objects.create(outlet=self.outlet, platform="zomato", kind="removed", code="SAVE100", seen_at=timezone.now() - timedelta(hours=1))
         self.assertEqual(self.api(self.staff).get("/api/staff/discounts").json()["changes"][0]["code"], "SAVE100")

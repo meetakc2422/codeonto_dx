@@ -53,7 +53,7 @@ def discounts(request):
                     "missing": bool(r) and e.is_active and e.key not in running} for e in expected.get((o.id, code), [])]
             missing = sum(1 for e in exp if e["missing"])
             missing_total += missing
-            rows.append({"outlet_id": o.id, "outlet": _outlet_name(o), "brand": o.brand.name, "platform": code,
+            rows.append({"outlet_id": o.id, "outlet": _outlet_name(o), "brand": o.brand.name, "brand_id": o.brand_id, "platform": code,
                          "offers": (r.offers if r else []), "checked_at": r.checked_at if r else None,
                          "changed_at": r.changed_at if r else None, "expected": exp, "missing": missing})
     names = {o.id: _outlet_name(o) for o in BrandOutlet.objects.filter(id__in={c.outlet_id for c in log}).select_related("brand")}
@@ -63,6 +63,50 @@ def discounts(request):
     return Response({"rows": rows, "changes": changes,
                      "summary": {"outlets_checked": len(checked), "outlets_listed": len(rows), "missing": missing_total,
                                  "last_check": max(checked) if checked else None}})
+
+
+@api_view(["POST"])
+def bulk_expected(request):
+    """The coupons meant to run, set for many listings at once: {brand_id} (all its outlets) or {outlet_id}, platforms [..],
+    coupons [code or offer text, ..], mode "add" | "replace" (the list becomes exactly these) | "remove". Only the list we
+    check against changes; nothing is changed on Zomato or Swiggy."""
+    _staff(request)
+    data = request.data
+    mode = data.get("mode")
+    platforms = [p for p, _ in PLATFORMS if p in (data.get("platforms") or [])]
+    wanted = {}
+    for line in data.get("coupons") or []:
+        line = " ".join(str(line).split())
+        if line:  # one word is a code; a sentence is an offer with no code
+            code, text = ("", line[:300]) if " " in line else (line.upper()[:60], "")
+            wanted[offer_key(code, text)[:300]] = (code, text)
+    if mode not in ("add", "replace", "remove") or not platforms or not wanted:
+        return Response({"detail": "Choose a platform and enter at least one coupon."}, status=400)
+    one, brand = str(data.get("outlet_id") or ""), str(data.get("brand_id") or "")
+    if one.isdigit():
+        outlets = BrandOutlet.objects.filter(pk=one)
+    elif brand.isdigit():
+        outlets = BrandOutlet.objects.filter(brand_id=brand, is_active=True)
+    else:
+        return Response({"detail": "Pick a brand or an outlet."}, status=400)
+    read = set(OutletOffers.objects.filter(outlet__in=outlets).values_list("outlet_id", "platform"))
+    listings = added = removed = 0
+    for o in outlets:
+        for platform in platforms:
+            if not getattr(o, f"{platform}_id", None) and (o.id, platform) not in read:
+                continue  # the outlet isn't on this app
+            listings += 1
+            mine = ExpectedOffer.objects.filter(outlet=o, platform=platform)
+            if mode == "remove":
+                removed += mine.filter(key__in=wanted).delete()[0]
+                continue
+            if mode == "replace":
+                removed += mine.exclude(key__in=wanted).delete()[0]
+            for key, (code, text) in wanted.items():
+                _, made = ExpectedOffer.objects.update_or_create(outlet=o, platform=platform, key=key,
+                                                                 defaults={"is_active": True}, create_defaults={"code": code, "text": text})
+                added += made
+    return Response({"listings": listings, "added": added, "removed": removed})
 
 
 def _add_expected(request):
