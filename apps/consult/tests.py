@@ -13,7 +13,7 @@ from apps.insights.models import ItemSalesDaily
 from apps.stockouts.models import StockOut
 from apps.uptime.models import OfflineEpisode, UptimeDaily
 
-from . import plans, rules, service
+from . import funnel, plans, rules, service
 from .models import Advice, Consultation, ConsultPlan, ConsultSetting
 
 DAY = date(2026, 11, 16)  # a Monday
@@ -560,3 +560,81 @@ class OwnerPageTests(Base):
     def test_amounts_are_spoken(self):
         from . import page
         self.assertEqual(page.speakable("sales ₹1.84 L, usually ₹6,400", "en"), "sales 1.84 lakh rupees, usually 6,400 rupees")
+
+
+class FunnelTests(Base):
+    """Five ordinary outlets and one that loses customers."""
+
+    def flow(self, outlet, imp=1000, mv=30, orders=2, first=DAY - timedelta(days=27), last=DAY, platform="zomato", **more):
+        for i in range((last - first).days + 1):
+            d = first + timedelta(days=i)
+            for code, v in (("impressions", imp), ("menu_views", mv), ("delivered_orders", orders)) + tuple(more.items()):
+                self.put(outlet, code, d, v, platform)
+
+    def setUp(self):
+        self.peers = [self.o1, self.o2] + [BrandOutlet.objects.create(brand=self.brand, outlet_name=f"Peer {i}", area=f"Peer area {i}") for i in range(3)]
+        for o in self.peers:
+            self.flow(o)
+        self.weak = BrandOutlet.objects.create(brand=self.brand, outlet_name="Weak", area="Weak area")
+
+    def compute(self):
+        outlets = self.peers + [self.weak]
+        return funnel.compute(rules.Data(outlets, DAY), DAY)
+
+    def test_numbers_are_said_plainly(self):
+        self.assertEqual((funnel.big(1344202), funnel.big(38211), funnel.big(920)), ("1.34 million", "38,200", "920"))
+
+    def test_leak_at_the_ordering_step_with_what_our_checks_found(self):
+        self.flow(self.weak, orders=1)
+        for i in (0, 3, 6):
+            self.outage(self.weak, DAY - timedelta(days=i))
+        f = self.compute()
+        self.assertEqual([(x["outlet"], x["stage"]) for x in f["leaks"]], [("Weak area", "order")])
+        leak = f["leaks"][0]
+        self.assertIn("of every 100 people who opened your menu, 3.3 ordered. Your typical outlet: 6.7. At that rate, about 28 more orders in 4 weeks.", leak["line"])
+        self.assertEqual(leak["evidence"], ["Offline at lunch or dinner on 3 of the last 14 days."])
+        self.assertEqual(f["short"], "🔴 Fewer orders from menu opens than your typical outlet at Weak area (Zomato)")
+        self.assertEqual(f["focus"], [self.weak.id])
+        self.assertIn("Zomato, last 4 weeks: 168,000 views, 5,040 menu opens (3 of every 100 views), 308 orders (6.1 of every 100 menu opens).", f["lines"][0])
+
+    def test_leak_at_the_menu_opening_step(self):
+        self.flow(self.weak, mv=12, orders=1)
+        leak = self.compute()["leaks"][0]
+        self.assertEqual(leak["stage"], "open")
+        self.assertIn("of every 100 people who saw you, 1.2 opened your menu. Your typical outlet: 3.", leak["line"])
+
+    def test_fewer_people_saw_you_is_judged_against_its_own_past(self):
+        self.flow(self.weak, imp=2000, mv=60, orders=4, first=DAY - timedelta(days=55), last=DAY - timedelta(days=28))
+        self.flow(self.weak, imp=1000, mv=30, orders=2)
+        leak = self.compute()["leaks"][0]
+        self.assertEqual(leak["stage"], "seen")
+        self.assertIn("1,000 views a day, 2,000 a day in the 3 weeks before.", leak["line"])
+
+    def test_nothing_is_flagged_when_outlets_are_alike_or_there_are_too_few_to_compare(self):
+        self.flow(self.weak)
+        self.assertEqual(self.compute()["leaks"], [])
+        f = funnel.compute(rules.Data(self.peers[:3], DAY), DAY)
+        self.assertEqual(f["leaks"], [])
+
+    def test_ads_and_organic_are_split_only_when_the_figures_add_up(self):
+        for o in self.peers + [self.weak]:
+            self.flow(o, ad_impressions=800, ad_orders=1.5, ad_spend=100, ad_sales=500, gross_revenue=1000)
+        line = self.compute()["lines"][1]
+        self.assertIn("ads paid for 80 of every 100 views", line)
+        self.assertIn("credited to ads", line)
+        self.assertIn("₹67 for each credited order", line)
+        for o in self.peers + [self.weak]:
+            for i in range(28):  # more credited to ads than the outlet sold in all
+                self.put(o, "ad_sales", DAY - timedelta(days=i), 5000)
+        self.assertIn("so we can't split ads from organic here", self.compute()["lines"][1])
+
+    def test_the_message_leads_with_the_funnel_and_the_plan_follows_it(self):
+        self.flow(self.weak, orders=1)
+        for i in (0, 3, 6):
+            self.outage(self.weak, DAY - timedelta(days=i))
+        c = service.build(self.client_row, DAY)
+        self.assertEqual(c.whatsapp_params[1], "🔴 Fewer orders from menu opens than your typical outlet at Weak area (Zomato)")
+        self.assertEqual(c.whatsapp_params[2], "🔴 Offline at mealtimes at Weak area (Zomato)")  # the plan is aimed at the weak outlet
+        self.assertLess(c.email_text.index("YOUR FUNNEL"), c.email_text.index("WHERE CUSTOMERS ARE LOST"))
+        self.assertLess(c.email_text.index("WHERE CUSTOMERS ARE LOST"), c.email_text.index("SUGGESTED PLAN"))
+        self.assertIn("   - Offline at lunch or dinner on 3 of the last 14 days.", c.email_text)

@@ -53,9 +53,12 @@ def script(c: Consultation, lang: str) -> str:
     top = [f for f in c.findings if f.get("top")]
     if lang == "hi":
         out = ["Codeonto की ओर से नमस्कार।", c.header_hi or c.header]
+        out += (c.funnel or {}).get("hi", [])
+        if (c.funnel or {}).get("leaks"):
+            out.append(c.funnel["leaks"][0]["hi"])
         if c.plan:
             out.append(c.plan.get("hi", ""))
-        elif not top:
+        elif not top and not (c.funnel or {}).get("leaks"):
             out.append("बंद रहने, बिक्री वाली चीज़ खत्म होने या फोटो की कोई दिक्कत नहीं मिली।")
         for i, f in enumerate(top):
             also = f" यही बात {f['more']} और आउटलेट पर भी है।" if f.get("more") else ""
@@ -63,9 +66,13 @@ def script(c: Consultation, lang: str) -> str:
         out.append("बस इतना ही। कोई सवाल हो तो WhatsApp पर पूछें।")
     else:
         out = ["Greetings from Codeonto.", c.header]
+        out += (c.funnel or {}).get("voice", [])
+        if (c.funnel or {}).get("leaks"):
+            first = c.funnel["leaks"][0]
+            out.append("Where customers are lost: " + first["line"] + " " + " ".join(first["evidence"]))
         if c.plan:
             out.append(f"{c.plan['title']}. " + " ".join(c.plan["lines"]))
-        elif not top:
+        elif not top and not (c.funnel or {}).get("leaks"):
             out.append("No outages, sold-out best sellers or missing menu photos to flag.")
         for i, f in enumerate(top):
             also = f" The same is happening at {f['more']} more outlet{'s' if f['more'] > 1 else ''}." if f.get("more") else ""
@@ -152,6 +159,20 @@ def _card(f: dict, top: bool) -> str:
     <p class="do"><b>{escape(f['when'])}:</b> {escape(f['action'][0].upper() + f['action'][1:])}</p></div></div>"""
 
 
+def _funnel(f: dict) -> str:
+    if not f or not f.get("lines"):
+        return ""
+    lines = "".join("<p>%s</p>" % escape(x) for x in f["lines"])
+    note = '<p class="muted">%s</p>' % escape(f["note"]) if f.get("note") else ""
+    out = '<h2>Your customers, last 4 weeks</h2><div class="card good"><div class="mark">🔻</div><div class="body">%s%s</div></div>' % (lines, note)
+    if f.get("leaks"):
+        cards = "".join('<div class="card"><div class="mark">📉</div><div class="body"><div class="where">%s</div>%s</div></div>' % (
+            escape(x["line"]), "".join("<p>%s</p>" % escape(e) for e in x["evidence"]) or '<p class="muted">Nothing in our checks explains it yet: we can see where, not why.</p>')
+            for x in f["leaks"])
+        out += "<h2>Where customers are lost</h2>" + cards
+    return out
+
+
 def _plan(plan: dict) -> str:
     if not plan:
         return ""
@@ -220,7 +241,7 @@ def page(request, token: str):
 <h1>Greetings from Codeonto.</h1><p>{escape(c.header)}</p>
 <div class="listen"><b>Listen to today's advice</b><div class="play">{buttons}</div>
 <audio id="voice" controls preload="none"></audio><p class="muted" id="voiceMsg"></p></div>
-{_plan(c.plan)}{cards}{missing}{links}{results}
+{_funnel(c.funnel)}{_plan(c.plan)}{cards}{missing}{links}{results}
 <footer>Worked out from your Zomato and Swiggy figures. This page works until {until.day} {until:%b}, {until:%-I:%M %p}.</footer>
 <script>
 const audio = document.getElementById("voice"), msg = document.getElementById("voiceMsg");

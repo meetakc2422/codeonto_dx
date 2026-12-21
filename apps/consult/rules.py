@@ -26,8 +26,8 @@ PLATFORM_NAME = {"zomato": "Zomato", "swiggy": "Swiggy"}
 SALES_KPI = {"zomato": "gross_revenue", "swiggy": "net_revenue"}  # each app's own sales figure, as the report uses them
 KPIS = ["delivered_orders", "gross_revenue", "net_revenue", "avg_order_value", "impressions", "menu_views", "add_to_cart",
         "funnel_orders", "menu_to_order_pct", "discount_given", "ad_spend", "ad_sales", "cancellation_loss", "avg_prep_time",
-        "listing_rating"]
-HISTORY_DAYS = 49  # enough for 7 days plus the 6 weeks weekly rules compare with
+        "listing_rating", "ad_impressions", "ad_orders"]
+HISTORY_DAYS = 56  # two 4-week funnel windows, and more than the 6 weeks the weekly rules compare with
 
 # Rules with no rupee figure are ranked as if they were worth this much (₹), so a top seller running out at dinner still
 # outranks a small discount finding. Tune with the team.

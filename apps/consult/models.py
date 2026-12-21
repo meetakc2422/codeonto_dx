@@ -38,6 +38,7 @@ class Consultation(models.Model):
     whatsapp_params = models.JSONField(default=list, help_text="The template's parameters: header, then one line per top finding")
     text = models.TextField(help_text="The short message as the owner reads it")
     email_text = models.TextField(blank=True)
+    funnel = models.JSONField(default=dict, blank=True, help_text="The funnel for the 4 weeks and where customers are lost (see funnel.py)")
     plan = models.JSONField(default=dict, blank=True, help_text="What this consultation says about the client's plan: {id, state, title, lines}")
     missing = models.CharField(max_length=300, blank=True, help_text="Data that was still missing when it was built")
     created_at = models.DateTimeField(auto_now_add=True)

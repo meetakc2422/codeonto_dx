@@ -17,7 +17,7 @@ from .models import Advice, Consultation, ConsultPlan, ConsultSetting
 def _c(c: Consultation) -> dict:
     return {"id": c.id, "client_id": c.client_id, "client": c.client.name, "day": c.day.isoformat(), "status": c.status,
             "header": c.header, "text": c.text, "email_text": c.email_text, "findings": c.findings, "missing": c.missing,
-            "plan": c.plan, "plan_status": ConsultPlan.objects.filter(id=c.plan.get("id")).values_list("status", flat=True).first() if c.plan else None,
+            "funnel": c.funnel, "plan": c.plan, "plan_status": ConsultPlan.objects.filter(id=c.plan.get("id")).values_list("status", flat=True).first() if c.plan else None,
             "created_at": c.created_at, "sent_at": c.sent_at, "error": c.error, "tries": c.tries,
             "link": f"/c/{c.token}" if c.token else "", "link_live": bool(c.token) and service.is_live(c)}
 

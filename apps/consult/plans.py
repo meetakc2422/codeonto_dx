@@ -93,8 +93,8 @@ class Kind:
     holds = ()  # finding rules not to show for the plan's outlets while it is open
     problem, hi = "", ""  # the problem in a few words, and the plan in spoken Hindi
 
-    def suggest(self, by_id, day, data, skip) -> tuple[float, dict] | None:
-        """(how much it matters, {platform, outlets, compare}) or None."""
+    def suggest(self, by_id, day, data, skip, focus=None) -> tuple[float, dict] | None:
+        """(how much it matters, {platform, outlets, compare}) or None. With `focus`, only those outlets are changed."""
         raise NotImplementedError
 
 
@@ -103,11 +103,11 @@ class Open(Kind):
     holds = ("O1", "O7")
     problem, hi = "Offline at mealtimes", "लंच और डिनर के समय ऑनलाइन रहें"
 
-    def suggest(self, by_id, day, data, skip):
+    def suggest(self, by_id, day, data, skip, focus=None):
         best = None
         for platform in rules.PLATFORMS:
             bad = _offline_days(by_id, platform, day - timedelta(days=6), day)
-            picked = sorted(((len(v), o) for o, v in bad.items() if len(v) >= OFF_DAYS and o not in skip), reverse=True)[:OUTLETS]
+            picked = sorted(((len(v), o) for o, v in bad.items() if len(v) >= OFF_DAYS and o not in skip and (focus is None or o in focus)), reverse=True)[:OUTLETS]
             score = sum(n for n, _ in picked)
             if picked and (best is None or score > best[0]):
                 best = (score, {"platform": platform, "compare": [], "outlets": [{"id": o, "name": rules.label(by_id[o], data), "days": n} for n, o in picked]})
@@ -149,7 +149,7 @@ class Stock(Kind):
     holds = ("O2",)
     problem, hi = "Best sellers running out", "सबसे ज़्यादा बिकने वाली चीज़ें खत्म न होने दें"
 
-    def suggest(self, by_id, day, data, skip):
+    def suggest(self, by_id, day, data, skip, focus=None):
         best = None
         for platform in rules.PLATFORMS:
             out = _out_days(by_id, platform, day - timedelta(days=6), day)
@@ -158,7 +158,7 @@ class Stock(Kind):
             top = rules.top_dishes(by_id.values(), day)
             picked, seen = [], set()
             for n, o, item in sorted(((len(v), o, i) for (o, i), v in out.items()), reverse=True):
-                if n >= OUT_DAYS and o not in skip and o not in seen and item in top.get((o, platform), []):
+                if n >= OUT_DAYS and o not in skip and (focus is None or o in focus) and o not in seen and item in top.get((o, platform), []):
                     name = StockOut.objects.filter(outlet_id=o, platform_id=platform).order_by("-log_date").values_list("item_name", flat=True)
                     real = next((x for x in name if rules._norm(x) == item), item)
                     picked.append({"id": o, "name": rules.label(by_id[o], data), "days": n, "item": item, "dish": real})
@@ -201,12 +201,12 @@ class Photos(Kind):
     holds = ("P1",)
     problem, hi = "Menu photos missing", "मेन्यू में बची हुई फोटो जोड़ें"
 
-    def suggest(self, by_id, day, data, skip):
+    def suggest(self, by_id, day, data, skip, focus=None):
         best = None
         for platform in rules.PLATFORMS:
             share = rules.latest_photos(by_id, platform, day)
             good = [o for o, v in share.items() if v >= rules.PHOTOS_GOOD]
-            low = sorted((v, o) for o, v in share.items() if v < rules.PHOTOS_LOW and o not in skip)[:OUTLETS]
+            low = sorted((v, o) for o, v in share.items() if v < rules.PHOTOS_LOW and o not in skip and (focus is None or o in focus))[:OUTLETS]
             if not good or not low:
                 continue
             score = sum(100 - v for v, _ in low)
@@ -242,7 +242,7 @@ class Ads(Kind):
     holds = ("A1", "A3")
     problem, hi = "Ads not paying back", "जहाँ ऐड से कम बिक्री आती है वहाँ ऐड का बजट घटाएँ"
 
-    def suggest(self, by_id, day, data, skip):
+    def suggest(self, by_id, day, data, skip, focus=None):
         best = None
         for platform in rules.PLATFORMS:
             figures = _ad_figures(by_id, platform, day - timedelta(days=LOOKBACK - 1), day)
@@ -253,7 +253,7 @@ class Ads(Kind):
                     sales = sum(f["ad_sales"].values())
                     eligible.append((sales / spend, oid, spend, sales, sum(f["delivered_orders"].values())))
             eligible.sort()
-            change = [x for x in eligible if x[0] < WEAK and x[1] not in skip][:OUTLETS]
+            change = [x for x in eligible if x[0] < WEAK and x[1] not in skip and (focus is None or x[1] in focus)][:OUTLETS]
             compare = [x for x in eligible if x not in change][:OUTLETS]
             share = DAYS / LOOKBACK
             if not change or not compare or sum(x[4] for x in change) * share < MIN_ORDERS or sum(x[4] for x in compare) * share < MIN_ORDERS / 2:
@@ -325,8 +325,9 @@ def open_plan(client) -> ConsultPlan | None:
     return ConsultPlan.objects.filter(client=client, status__in=("proposed", "running")).order_by("-id").first()
 
 
-def current(client, day: date, outlets) -> ConsultPlan | None:
-    """The plan the consultation for `day` talks about: the open one, else one that just finished, else a new suggestion."""
+def current(client, day: date, outlets, focus=None) -> ConsultPlan | None:
+    """The plan the consultation for `day` talks about: the open one, else one that just finished, else a new suggestion.
+    A new one is looked for first at the outlets where the funnel is losing customers (`focus`), then anywhere."""
     plan = open_plan(client)
     if plan:
         return plan
@@ -335,14 +336,15 @@ def current(client, day: date, outlets) -> ConsultPlan | None:
         return done
     data = rules.Data(outlets, day)  # only for the outlets' names
     by_id = {o.id: o for o in outlets}
-    for kind in KINDS:
-        past = ConsultPlan.objects.filter(client=client, kind=kind.code)
-        if past.filter(status="dismissed", finished_on__gt=day - timedelta(days=STALE)).exists():
-            continue
-        skip = {x["id"] for p in past.filter(status="done", finished_on__gt=day - timedelta(days=COOL)) for x in p.outlets}
-        found = kind.suggest(by_id, day, data, skip)
-        if found:
-            return ConsultPlan.objects.create(client=client, kind=kind.code, proposed_on=day, **found[1])
+    for scope in ([set(focus), None] if focus else [None]):
+        for kind in KINDS:
+            past = ConsultPlan.objects.filter(client=client, kind=kind.code)
+            if past.filter(status="dismissed", finished_on__gt=day - timedelta(days=STALE)).exists():
+                continue
+            skip = {x["id"] for p in past.filter(status="done", finished_on__gt=day - timedelta(days=COOL)) for x in p.outlets}
+            found = kind.suggest(by_id, day, data, skip, scope)
+            if found:
+                return ConsultPlan.objects.create(client=client, kind=kind.code, proposed_on=day, **found[1])
     return None
 
 

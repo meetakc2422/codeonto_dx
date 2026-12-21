@@ -3463,6 +3463,8 @@ function consultCard(c) {
       <span class="muted">${c.sent_at ? `sent ${timeAgo(c.sent_at)}` : `built ${timeAgo(c.created_at)}`}${c.status === "failed" ? ` · tried ${c.tries} time${c.tries === 1 ? "" : "s"}` : ""}</span>
       ${c.link ? (c.link_live ? `<a class="btn light" href="${esc(c.link)}" target="_blank" rel="noopener">Open owner's page</a>` : '<span class="muted">Owner\'s page expired</span>') : ""}</div>
     ${c.error ? `<p class="ov-bad">${esc(c.error)}</p>` : ""}${c.missing ? `<p class="muted">Figures still missing when built: ${esc(c.missing)}</p>` : ""}
+    ${c.funnel?.lines?.length ? `<div class="cons-plan cons-funnel"><h4 class="act-sub">Funnel, last 4 weeks</h4><ul>${c.funnel.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+      ${c.funnel.leaks.length ? `<h4 class="act-sub">Where customers are lost</h4><ul>${c.funnel.leaks.map((x) => `<li>${esc(x.line)}${x.evidence.map((e) => `<br><span class="muted">${esc(e)}</span>`).join("") || '<br><span class="muted">Nothing in our checks explains it yet.</span>'}</li>`).join("")}</ul>` : ""}</div>` : ""}
     ${c.plan?.title ? `<div class="cons-plan"><h4 class="act-sub">${esc(c.plan.title)}</h4><ul>${c.plan.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
       ${c.plan_status === "proposed" ? `<button class="btn blue" data-plan="${c.plan.id}" data-act="start">Owner started it today</button> <button class="btn light" data-plan="${c.plan.id}" data-act="dismiss">Dismiss</button>`
         : c.plan_status === "running" ? `<span class="muted">Running.</span> <button class="btn light" data-plan="${c.plan.id}" data-act="dismiss">Stop the plan</button>` : ""}</div>` : ""}

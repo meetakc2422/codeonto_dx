@@ -24,7 +24,7 @@ from apps.outlets.models import BrandOutlet
 from apps.stockouts.models import StockOut
 from apps.uptime.models import OfflineEpisode
 
-from . import plans, rules, templates
+from . import funnel, plans, rules, templates
 from .models import Advice, Consultation, ConsultSetting
 
 log = logging.getLogger(__name__)
@@ -103,11 +103,19 @@ def email_text(c: Consultation, top: list[dict], earlier: list[Advice]) -> str:
     out = [GREETING, c.header, "", f"Listen and see the details: {link(c)} (this link works for {LINK_DAYS} days)", ""]
     if c.missing:
         out += [f"Some figures were not in yet: {c.missing}.", ""]
+    if c.funnel.get("lines"):
+        out += ["YOUR FUNNEL, LAST 4 WEEKS"] + [f"- {x}" for x in c.funnel["lines"]] + ([c.funnel["note"]] if c.funnel.get("note") else []) + [""]
+    if c.funnel.get("leaks"):
+        out.append("WHERE CUSTOMERS ARE LOST")
+        for i, x in enumerate(c.funnel["leaks"], 1):
+            out.append(f"{i}. {x['line']}")
+            out += [f"   - {e}" for e in x["evidence"]] or ["   - Nothing in our checks explains it yet: we can see where, not why."]
+        out.append("")
     if c.plan:
         out += [c.plan["title"].upper()] + [f"- {x}" for x in c.plan["lines"]] + [""]
     if top:
         out += ["ALSO TODAY" if c.plan else "MOST IMPORTANT TODAY"] + [f"{i}. {f['line']}" for i, f in enumerate(top, 1)] + [""]
-    elif not c.plan:
+    elif not c.plan and not c.funnel.get("leaks"):
         out += ["No outages, sold-out best sellers or missing menu photos to flag.", ""]
     if earlier:
         out.append("EARLIER ADVICE: DID IT WORK?")
@@ -165,7 +173,8 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
     found, data = rules.findings(outlets, day)
     if not data.has_day():
         return None
-    plan = plans.current(client, day, outlets)
+    flow = funnel.compute(data, day)
+    plan = plans.current(client, day, outlets, focus=flow["focus"])
     found = [f for f in found if not plans.held(plan, f)]
     told = _told_recently(client, day)
     everything, owner = [], []
@@ -177,7 +186,7 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
     # worst first within a kind: longest offline, fewest photos
     owner.sort(key=lambda x: (OWNER_RULES[x[0].rule], -x[0].facts.get("minutes", 0), x[0].facts.get("photos", 0)))
     section = plans.section(plan, day)
-    slots = TOP - bool(section)
+    slots = TOP - bool(section) - bool(flow["short"])
     top = []
     for f, d in owner:
         # one line per kind of problem
@@ -187,12 +196,12 @@ def build(client, day: date, missing: str = "") -> Consultation | None:
     for f, d in top:
         more[f.key] = len({g.outlet.id for g, _ in owner if OWNER_RULES[g.rule] == OWNER_RULES[f.rule]} - {f.outlet.id})
         d["top"], d["more"], d["line"] = True, more[f.key], line(f, data, more[f.key])
-    shorts = [section["short"]] if section else []
+    shorts = ([flow["short"]] if flow["short"] else []) + ([section["short"]] if section else [])
     shorts += [short(f, data, more[f.key]) for f, _ in top]
     c = existing or Consultation(client=client, day=day, token=secrets.token_urlsafe(24))
     c.header, c.header_hi = headlines(data)
     c.findings, c.missing = everything, missing
-    c.plan = section
+    c.plan, c.funnel = section, flow
     c.whatsapp_params = [c.header] + shorts if shorts else [c.header]
     c.text = templates.render(c.whatsapp_params)  # exactly what the owner sees on WhatsApp
     c.email_text = email_text(c, [d for _, d in top], earlier_advice(client, day))
