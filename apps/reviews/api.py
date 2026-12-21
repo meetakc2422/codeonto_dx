@@ -45,8 +45,8 @@ def _review_json(r: Review, allowed: bool = False, modes=None, complaints=None) 
             else "manual" if r.platform_id == "google" and r.reply_status != "replied" else None}
 
 
-@api_view(["GET"])
-def brand_reviews(request, brand_id):
+def _filtered(request, brand_id):
+    """The reviews the list shows for these filters (the page and the Excel download share this)."""
     require_module(request.user, get_brand(request.user, brand_id), "reviews")
     qp = request.query_params
     qs = (in_scope(Review.objects.filter(outlet__brand_id=brand_id), request.user)
@@ -66,9 +66,15 @@ def brand_reviews(request, brand_id):
         qs = qs.filter(body__icontains=qp["q"])
     if qp.get("topic"):
         qs = topic_filter(qs, qp["topic"])  # sorted exactly as the counts above are, denials included
-    offset, limit = int(qp.get("offset", 0)), min(int(qp.get("limit", 25)), 200)
     if qp.get("contact") == "shared":
         qs = qs.filter(contact__shared=True)
+    return qs, qp
+
+
+@api_view(["GET"])
+def brand_reviews(request, brand_id):
+    qs, qp = _filtered(request, brand_id)
+    offset, limit = int(qp.get("offset", 0)), min(int(qp.get("limit", 25)), 200)
     allowed = can_contact(request.user)
     page = list(qs[offset:offset + limit])
     modes = modes_for({r.outlet.zomato_id for r in page if r.platform_id == "zomato"})
@@ -191,3 +197,42 @@ def reveal_contact(request, review_id):
     action = request.data.get("action") if request.data.get("action") in ("view", "whatsapp") else "view"
     ReviewContactView.objects.create(contact=contact, user=request.user, action=action)
     return Response({"phone": decrypt(contact.phone_enc)})
+
+
+@api_view(["GET"])
+def brand_reviews_xlsx(request, brand_id):
+    """Every review matching the filters on the Reviews page (no paging), as Excel."""
+    import io
+
+    from django.http import HttpResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+
+    qs, _ = _filtered(request, brand_id)
+    brand = get_brand(request.user, brand_id)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Reviews"
+    heads = ["Date", "Outlet", "Platform", "Type", "Rating", "Title", "Review", "Customer", "Reply status", "Latest reply", "Order ID"]
+    ws.append(heads)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    allowed = can_contact(request.user)
+    for r in qs.order_by("-reviewed_at")[:20000]:
+        latest = r.replies.all()[0].body if r.replies.all() else ""
+        raw = r.raw if isinstance(r.raw, dict) else {}
+        ws.append([r.reviewed_at.replace(tzinfo=None) if r.reviewed_at else None, r.outlet.display_name, r.platform_id,
+                   "Dine-in" if is_dine_in(r) else "Delivery", float(r.rating) if r.rating is not None else None, r.title or "",
+                   r.body or "", r.author_name or "", r.reply_status, latest, (raw.get("order_id") or "") if allowed else ""])
+    for col, w in zip("ABCDEFGHIJK", (18, 42, 10, 10, 8, 20, 70, 22, 14, 60, 18)):
+        ws.column_dimensions[col].width = w
+    for row in ws.iter_rows(min_row=2):
+        row[0].number_format = "dd mmm yyyy hh:mm"
+        row[6].alignment = row[9].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="{brand.name} reviews.xlsx"'.replace("/", "-")
+    return resp

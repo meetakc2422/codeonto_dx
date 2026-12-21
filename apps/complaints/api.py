@@ -44,8 +44,8 @@ def _filtered(request, brand_id, prior=False):
     return qs, qp
 
 
-@api_view(["GET"])
-def brand_complaints(request, brand_id):
+def _listed(request, brand_id):
+    """The complaints the list shows for these filters (the page and the Excel download share this)."""
     qs, qp = _filtered(request, brand_id)
     if qp.get("status"):
         qs = qs.filter(status=qp["status"])
@@ -54,6 +54,12 @@ def brand_complaints(request, brand_id):
     if qp.get("q"):
         q = qp["q"]
         qs = qs.filter(Q(issue_detail__icontains=q) | Q(items__icontains=q) | Q(order_id__icontains=q) | Q(customer_name__icontains=q))
+    return qs, qp
+
+
+@api_view(["GET"])
+def brand_complaints(request, brand_id):
+    qs, qp = _listed(request, brand_id)
     offset, limit = int(qp.get("offset", 0)), min(int(qp.get("limit", 25)), 200)
     page = list(qs.select_related("outlet__brand", "assigned_to")[offset:offset + limit])
     reviews = reviews_for_complaints(request.user, get_brand(request.user, brand_id), page)  # the review of the same order, if the client has that page
@@ -137,3 +143,45 @@ def zomato_complaint_action(request, complaint_id):
     except zomato_actions.Refused as e:
         return Response({"detail": str(e)}, status=409)
     return Response(result)
+
+
+@api_view(["GET"])
+def brand_complaints_xlsx(request, brand_id):
+    """Every complaint matching the filters on the Complaints page (no paging), as Excel."""
+    import io
+
+    from django.http import HttpResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+
+    qs, _ = _listed(request, brand_id)
+    brand = get_brand(request.user, brand_id)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Complaints"
+    ws.append(["Raised", "Outlet", "Platform", "Order ID", "Issue", "Details", "Items", "Customer", "Refund", "Platform status",
+               "Resolution", "Response window ends", "Ticket status", "Assigned to", "Resolved", "Note"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+
+    def naive(d):
+        return d.replace(tzinfo=None) if d else None
+
+    for c in qs.select_related("outlet__brand", "assigned_to").order_by("-raised_at")[:20000]:
+        ws.append([naive(c.raised_at), c.outlet.display_name, c.platform_id, c.order_id, c.issue_type or "", c.issue_detail or "", c.items or "",
+                   c.customer_name or "", float(c.refund_amount) if c.refund_amount is not None else None, c.platform_status or "",
+                   c.resolution or "", naive(c.expires_at), c.status, (c.assigned_to.get_full_name() or c.assigned_to.username) if c.assigned_to else "",
+                   naive(c.resolved_at), c.note or ""])
+    for col, w in zip("ABCDEFGHIJKLMNOP", (18, 42, 10, 18, 16, 60, 40, 22, 10, 16, 20, 18, 12, 18, 18, 40)):
+        ws.column_dimensions[col].width = w
+    for row in ws.iter_rows(min_row=2):
+        for i in (0, 11, 14):
+            row[i].number_format = "dd mmm yyyy hh:mm"
+        row[5].alignment = row[15].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="{brand.name} complaints.xlsx"'.replace("/", "-")
+    return resp

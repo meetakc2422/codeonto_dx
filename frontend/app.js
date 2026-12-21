@@ -1714,6 +1714,14 @@ function ratingsXlsxUrl() {
   return url.pathname + url.search;
 }
 
+// the file for exactly what the list shows now: the same filters the list sends, no paging
+function downloadXlsx(path, params) {
+  const url = new URL(`${API}${path}`, location.origin);
+  Object.entries(params).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
+  const a = document.createElement("a");
+  a.href = url.pathname + url.search; a.click();
+}
+
 async function renderReviews(page) {
   const [s, kp] = await Promise.all([api(`/brands/${state.brandId}/reviews/summary`, filterParams()),
     api(`/brands/${state.brandId}/kpis`, filterParams()).catch(() => null)]);
@@ -1781,7 +1789,8 @@ async function renderReviews(page) {
         <select id="rStatus"><option value="">Any status</option>${Object.entries(REPLY_LABELS).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
         <label class="check nowrap" title="Customers who chose on Zomato to share their number with the restaurant"><input type="checkbox" id="rContact" ${reviewFilters.contact ? "checked" : ""}> Number shared</label>
         <span class="muted">${[reviewFilters.platform && (reviewFilters.platform === "zomato" ? "Zomato" : reviewFilters.platform === "swiggy" ? "Swiggy" : reviewFilters.platform), reviewFilters.outlet && short(names.get(Number(reviewFilters.outlet)) || `Outlet ${reviewFilters.outlet}`), reviewFilters.topic && (allTopics.find((x) => x.slug === reviewFilters.topic)?.label || reviewFilters.topic)].filter(Boolean).map(esc).join(" · ") || "click a row to read it and reply"}</span>
-        <button class="btn light" id="closeList" style="margin-left:auto">Hide list ✕</button>
+        <button class="btn light" id="dlReviews" style="margin-left:auto" title="Every review matching the filters above, not only the ones loaded">Download Excel</button>
+        <button class="btn light" id="closeList">Hide list ✕</button>
       </div>
       <div class="table-wrap"><table class="cp-table cp-list"><thead><tr>
         <th>When</th><th>Outlet</th><th></th><th>Rating</th><th>Review</th><th>Customer</th><th>Reply</th></tr></thead>
@@ -1794,6 +1803,9 @@ async function renderReviews(page) {
   let timer;
   $("#showAll")?.addEventListener("click", () => { reviewUi.listOpen = true; render(); });
   $("#closeList")?.addEventListener("click", () => { Object.assign(reviewFilters, { rating: "", status: "", q: "", contact: "", topic: "", platform: "", outlet: "" }); reviewSel.type = ""; reviewSel.key = ""; reviewUi.listOpen = false; render(); });
+  $("#dlReviews")?.addEventListener("click", () => downloadXlsx(`/brands/${state.brandId}/reviews/xlsx`, {
+    ...range(), outlet_id: reviewFilters.outlet || state.locationId, platform: reviewFilters.platform || state.platform, reply_status: reviewFilters.status,
+    q: reviewFilters.q, rating: reviewFilters.rating, contact: reviewFilters.contact, topic: reviewFilters.topic }));
   $("#rq")?.addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { reviewFilters.q = e.target.value; loadReviews(true); }, 300); });
   $("#rRating")?.addEventListener("change", (e) => { reviewFilters.rating = e.target.value; render(); });
   $("#rStatus")?.addEventListener("change", (e) => { reviewFilters.status = e.target.value; loadReviews(true); });
@@ -2182,7 +2194,8 @@ async function renderComplaints(page) {
         <select id="cStatus"><option value="">Any status</option>${TICKET_STATUS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
         ${complaintFilters.issue ? `<button class="btn light" id="cClear">${esc(ISSUE_LABELS[complaintFilters.issue] || complaintFilters.issue)} ✕</button>` : ""}
         <span class="muted">click a row for details and notes</span>
-        <button class="btn light" id="closeList" style="margin-left:auto">Hide list ✕</button>
+        <button class="btn light" id="dlComplaints" style="margin-left:auto" title="Every complaint matching the filters above, not only the ones loaded">Download Excel</button>
+        <button class="btn light" id="closeList">Hide list ✕</button>
       </div>
       <div class="table-wrap"><table class="cp-table cp-list"><thead><tr>
         <th>Raised</th><th>Outlet</th><th></th><th>Issue</th><th>Items</th><th>Customer</th><th class="num">Refund</th>
@@ -2199,6 +2212,8 @@ async function renderComplaints(page) {
     complaintFilters.status = complaintFilters.status === b.dataset.status ? "" : b.dataset.status; render();
   }));
   let timer;
+  $("#dlComplaints")?.addEventListener("click", () => downloadXlsx(`/brands/${state.brandId}/complaints/xlsx`, filterParams({
+    status: complaintFilters.status, issue_type: complaintFilters.issue, q: complaintFilters.q, outlet_id: complaintFilters.outlet || state.locationId })));
   $("#cq")?.addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { complaintFilters.q = e.target.value; loadComplaints(true); }, 300); });
   $("#cStatus")?.addEventListener("change", (e) => { complaintFilters.status = e.target.value; loadComplaints(true); });
   $("#cClear")?.addEventListener("click", () => { complaintFilters.issue = ""; render(); });
