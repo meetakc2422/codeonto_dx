@@ -3910,7 +3910,7 @@ async function renderDiscounts(page) {
       <div><select id="dscPlatform"><option value="">Both platforms</option><option value="zomato">Zomato</option><option value="swiggy">Swiggy</option></select>
       <label style="margin-left:10px"><input type="checkbox" id="dscProblems"> Only outlets with a missing coupon</label></div></div>
       ${rows.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th>Running now</th><th>Meant to run (▸ set on the partner dashboard)</th><th>Checked</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td><b>${esc(r.outlet)}</b><div class="muted">${PN[r.platform]}</div></td>
+      ${rows.map((r) => `<tr><td><b>${esc(r.outlet)}</b><div class="muted">${PN[r.platform]}${r.res_id ? ` · ID ${esc(r.res_id)}` : ""}</div></td>
         <td>${r.checked_at ? (r.offers.length ? r.offers.map(offerLine).join("") : '<span class="muted">No offers shown</span>') : '<span class="muted">not read yet</span>'}</td>
         <td>${(r.partner || []).map((x) => `<div class="muted" title="Set on the partner dashboard${x.end ? `, until ${x.end}` : ""}">▸ ${esc(x.text)}${x.tag ? ` · ${esc(x.tag)}` : ""}</div>`).join("")}
           ${r.expected.map((e) => `<div style="${e.missing ? "color:var(--red);font-weight:600" : e.is_active ? "" : "opacity:.5"}">

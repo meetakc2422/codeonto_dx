@@ -101,7 +101,7 @@ def discounts(request):
                    if not is_bank(e.code, e.text)]
             missing = sum(1 for e in exp if e["missing"])
             missing_total += missing
-            rows.append({"outlet_id": o.id, "outlet": _outlet_name(o), "brand": o.brand.name, "brand_id": o.brand_id, "platform": code,
+            rows.append({"outlet_id": o.id, "outlet": _outlet_name(o), "res_id": str(getattr(o, f"{code}_id", None) or (r.res_id if r else "") or ""), "brand": o.brand.name, "brand_id": o.brand_id, "platform": code,
                          "offers": shown, "checked_at": r.checked_at if r else None,
                          "changed_at": r.changed_at if r else None, "expected": exp, "missing": missing,
                          "partner": partner.get((o.id, code), [])})

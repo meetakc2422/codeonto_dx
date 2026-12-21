@@ -64,6 +64,10 @@ class DiscountsApi(TestCase):
         self.assertEqual(row["missing"], 0)
         self.assertEqual(d["changes"], [])
 
+    def test_each_row_carries_the_platform_id_of_the_listing(self):
+        row = next(r for r in self.api(self.staff).get("/api/staff/discounts").json()["rows"] if r["platform"] == "zomato")
+        self.assertEqual(row["res_id"], "1")  # the listing the collector read (OutletOffers.res_id), when the outlet has no id of its own
+
     def test_discounts_set_on_the_partner_dashboard_are_listed_with_the_outlet(self):
         PartnerOffer.objects.create(outlet=self.outlet, platform="zomato", subscription_id="s1", tag="FEAST", discount_pct=70, discount_cap=130, min_order=179)
         PartnerOffer.objects.create(outlet=self.outlet, platform="zomato", subscription_id="s2", discount_pct=10, is_active=False)  # ended: not shown
