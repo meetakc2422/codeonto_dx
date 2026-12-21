@@ -248,7 +248,7 @@ def main() -> int:
     parser.add_argument("--end", "--to", dest="end", metavar="YYYY-MM-DD", help="end of the dates to fetch (default: the job's usual end)")
     parser.add_argument("--seed", action="store_true", help="offers: save what is running now as each outlet's expected coupons (adds only, sends no alert)")
     parser.add_argument("--dry-run", action="store_true", help="swiggy business_yesterday: ask for a few outlets and print what came back; save nothing")
-    parser.add_argument("--show-raw", action="store_true", help="swiggy offers: read the outlets given by --res-id and print the shape of the offers in the reply (no values from your login); saves nothing")
+    parser.add_argument("--show-raw", action="store_true", help="swiggy or zomato offers: read the outlets given by --res-id and print the shape of the offers in the reply (no values from your login); saves nothing")
     parser.add_argument("--res-id", action="append", help="only these outlets (repeatable or comma separated)")
     args = parser.parse_args()
     setup_logging()

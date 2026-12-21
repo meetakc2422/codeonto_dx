@@ -3,6 +3,7 @@
 Asks Zomato's menu API the way menu_proxy.py does (this machine's IP is not a datacenter's, so Zomato answers), with the
 token of the app login saved on the site's Sessions page (Zomato · customer app). Parsing mirrors apps/competition/zomato.py."""
 
+import os
 import re
 import uuid
 
@@ -94,6 +95,32 @@ def parse(resp: dict) -> list[dict]:
     return out
 
 
+def show_raw(token: str, find) -> bool:
+    """--show-raw: read the outlets picked with --res-id and print what the reply holds about offers, and what parse() makes of it.
+    Saves and alerts on nothing."""
+    for t in core_offers.targets("zomato", find):
+        status, data = menu_proxy.fetch_menu(int(t["res_id"]), t["lat"], t["lng"], str(t["city_id"] or "1"), token)
+        print(f"\n===== {t['name']} · {t['res_id']}: HTTP {status} =====")
+        if not isinstance(data, dict):
+            print("no JSON reply:", str(data)[:200])
+            continue
+        print("top-level fields:", sorted(data))
+        promo = data.get("promo")
+        print("promo:", "missing" if promo is None else f"{type(promo).__name__}, fields {sorted(promo) if isinstance(promo, dict) else len(promo)}")
+        lines = list(dict.fromkeys(_texts(promo)))
+        print(f"every text inside promo ({len(lines)}):")
+        for x in lines:
+            print("  -", x[:140])
+        others = [x for x in dict.fromkeys(_texts({k: v for k, v in data.items() if k != "promo"}))
+                  if re.search(r"(?i)\boff\b|offer|coupon|use code|% ?off|free delivery|cashback", x)]
+        print(f"offer-looking texts elsewhere in the reply ({len(others)}):")
+        for x in others[:40]:
+            print("  -", x[:140])
+        kept = parse(data)
+        print(f"parse() keeps {len(kept)}:", [f"{o['code'] or '(no code)'}: {o['text']}" for o in kept])
+    return True
+
+
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     headers = ((db.load_platform_session("zomato", "customer_app") or {}).get("headers")) or {}
     token = headers.get("x-zomato-access-token") or headers.get("x-access-token") or ""
@@ -110,6 +137,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
 
     try:
         find = lambda row: core_offers.locate("zomato", row, lambda *a: spot_from_pin(headers, *a), lambda q: spot_from_text(headers, q))
+        if os.getenv("SHOW_RAW") == "1":
+            return show_raw(token, find)
         return core_offers.run("zomato", read, find)
     except PermissionError as e:
         log.error("zomato offers: %s", e)
