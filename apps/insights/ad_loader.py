@@ -50,3 +50,13 @@ def ad_days_for(outlets: list[BrandOutlet], end, history: int = 180) -> dict:
             if days:
                 out[(o, p)] = days
     return out
+
+
+def daily_for(outlet_ids: list[int], platform: str, start, end, kpis: dict) -> dict:
+    """{name: {outlet_id: {day: value}}} for the given {name: kpi code} (read only)."""
+    out = {name: defaultdict(dict) for name in kpis}
+    by_code = {code: name for name, code in kpis.items()}
+    rows = MetricDaily.objects.filter(outlet_id__in=outlet_ids, platform_id=platform, kpi__code__in=list(kpis.values()), metric_date__range=(start, end))
+    for o, k, d, val in rows.values_list("outlet_id", "kpi__code", "metric_date", "value"):
+        out[by_code[k]][o][d] = float(val)
+    return out
