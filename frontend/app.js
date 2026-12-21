@@ -6574,7 +6574,7 @@ async function renderClients(page) {
       </form>
       <div class="table-wrap"><table class="clients-table">
         <thead><tr><th>Client</th><th>Contact</th><th class="num">Brands</th><th class="num">Logins</th>
-          ${ID_TABS.map((t) => `<th class="num">${platformPill(t.code)}</th>`).join("")}<th title="Read this client's live menus every few minutes for out-of-stock items. Untick to stop the requests">Stock-out tracking</th><th>Status</th></tr></thead>
+          ${ID_TABS.map((t) => `<th class="num">${platformPill(t.code)}</th>`).join("")}<th title="Read this client's live menus every few minutes for out-of-stock items. Untick to stop the requests"><label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="oosAll" title="Select or unselect all clients shown"> Stock-out tracking</label></th><th>Status</th></tr></thead>
         <tbody id="clientRows"></tbody>
       </table></div>
     </div>`;
@@ -6587,7 +6587,11 @@ async function renderClients(page) {
         <td style="text-align:center"><input type="checkbox" class="oosToggle" data-oos="${c.id}" ${c.stockout_tracking ? "checked" : ""} title="Stock-out tracking on or off"></td>
         <td>${c.is_active ? '<span class="status replied">active</span>' : '<span class="status pending">inactive</span>'}</td></tr>`).join("")
       : `<tr><td colspan="9" class="muted" style="text-align:center;padding:24px">${data.clients.length ? "No clients match" : "No clients yet. Click Add client."}</td></tr>`;
+    shown = rows;
+    syncAll();
   };
+  let shown = [];
+  const syncAll = () => { const all = $("#oosAll"); if (all) { all.checked = shown.length > 0 && shown.every((c) => c.stockout_tracking); all.indeterminate = shown.some((c) => c.stockout_tracking) && !all.checked; } };
   draw();
   $("#clientSearch").addEventListener("input", (e) => draw(e.target.value.toLowerCase()));
   $("#clientRows").addEventListener("change", async (e) => {
@@ -6598,7 +6602,19 @@ async function renderClients(page) {
       await apiJSON(`/staff/clients/${c.id}`, "PATCH", { stockout_tracking: box.checked });
       c.stockout_tracking = box.checked;
       toast(`${c.name}: stock-out tracking ${box.checked ? "on" : "off"}`);
+      syncAll();
     } catch (err) { box.checked = !box.checked; toast(userMessage(err)); }
+  });
+  $("#oosAll").addEventListener("change", async (e) => {  // every client the list shows (the search narrows it), in one go
+    const on = e.target.checked;
+    const todo = shown.filter((c) => c.stockout_tracking !== on);
+    if (todo.length && !confirm(`Switch stock-out tracking ${on ? "ON" : "OFF"} for ${todo.length} client${todo.length === 1 ? "" : "s"}?`)) { syncAll(); return; }
+    let failed = 0;
+    for (const c of todo) {
+      try { await apiJSON(`/staff/clients/${c.id}`, "PATCH", { stockout_tracking: on }); c.stockout_tracking = on; } catch { failed += 1; }
+    }
+    draw($("#clientSearch").value.toLowerCase());
+    toast(failed ? `${todo.length - failed} changed, ${failed} failed` : `Stock-out tracking ${on ? "on" : "off"} for ${todo.length} client${todo.length === 1 ? "" : "s"}`);
   });
   $("#clientRows").addEventListener("click", (e) => { if (e.target.closest(".oosToggle")) return; const tr = e.target.closest("[data-id]"); if (tr) location.hash = `#/clients/${tr.dataset.id}`; });
   $("#addClientBtn").addEventListener("click", () => { $("#addClientForm").hidden = !$("#addClientForm").hidden; $("#addClientForm [name=name]").focus(); });
