@@ -68,6 +68,11 @@ class MenuChangesApi(TestCase):
         self.assertEqual(post("123").status_code, 400)
         self.assertEqual(len(self.api.get(url).data["numbers"]), 2)
         self.assertEqual(post().data["numbers"], [])
+        one = lambda **kw: self.api.post(url, {"numbers": [{"phone": "9000000001", **kw}]}, format="json")
+        self.assertEqual(one(all_brands=False, brand_ids=[]).status_code, 400)
+        got = one(all_brands=False, brand_ids=[self.outlet.brand_id]).data
+        self.assertEqual((got["numbers"][0]["all_brands"], got["numbers"][0]["brand_ids"]), (False, [self.outlet.brand_id]))
+        self.assertEqual([b["id"] for b in got["brands"]], [self.outlet.brand_id])
 
     def test_only_staff_see_anything(self):
         self.api.force_authenticate(get_user_model().objects.create_user("o", password="x"))

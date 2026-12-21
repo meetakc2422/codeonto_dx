@@ -64,17 +64,17 @@ class Quiet(unittest.TestCase):
 
 
 class Team(unittest.TestCase):
-    def test_whatsapp_goes_to_each_number_and_to_none_when_unset(self):
-        lines = ["Kendo · Sector 29: Dal (photo removed)"]
-        with mock.patch.object(notify, "_whatsapp", return_value=None) as send:
+    def test_each_number_gets_the_lines_of_its_brands(self):
+        lines = [(1, "Kendo: Dal (photo removed)"), (2, "Danny: Wings (photo removed)")]
+        numbers = [{"phone": "9000000001", "brands": None}, {"phone": "9000000002", "brands": {20}}, {"phone": "9000000003", "brands": {99}}]
+        with mock.patch.object(notify, "_whatsapp", return_value=None) as send, mock.patch.object(alerts, "outlet_brands", return_value={1: 10, 2: 20}):
             with mock.patch.object(alerts, "team_numbers", return_value=[]):
                 alerts.ops_whatsapp("Menu damage", "Zomato", lines)
             self.assertEqual(send.call_count, 0)
-            with mock.patch.object(alerts, "team_numbers", return_value=["9000000001", "9000000002"]):
+            with mock.patch.object(alerts, "team_numbers", return_value=numbers):
                 alerts.ops_whatsapp("Menu damage", "Zomato", lines)
-        self.assertEqual([c.args[0] for c in send.call_args_list], ["9000000001", "9000000002"])
-        params = send.call_args.args[2]
-        self.assertEqual((params[0], params[1], params[3], params[4]), ("Menu damage (1)", "SocialSpork team", "Zomato", lines[0]))
+        self.assertEqual([(c.args[0], c.args[2][0]) for c in send.call_args_list], [("9000000001", "Menu damage (2)"), ("9000000002", "Menu damage (1)")])
+        self.assertEqual(send.call_args.args[2][4], lines[1][1])
 
 
 class Shapes(unittest.TestCase):

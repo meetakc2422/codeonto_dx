@@ -55,15 +55,29 @@ def send_email(to: list[str], subject: str, body_html: str) -> bool:
         return False
 
 
-def team_numbers() -> list[str]:
+def team_numbers() -> list[dict]:
+    """[{phone, brands}]: brands is the set of brand ids a number hears about, or None for every brand."""
     with db.transaction() as cur:
-        cur.execute("SELECT phone FROM team_alert_numbers ORDER BY id")
-        return [r["phone"] for r in cur.fetchall()]
+        cur.execute("""SELECT t.phone, t.all_brands, b.brand_id FROM team_alert_numbers t
+                       LEFT JOIN team_alert_numbers_brands b ON b.teamnumber_id = t.id ORDER BY t.id""")
+        out: dict = {}
+        for r in cur.fetchall():
+            brands = out.setdefault(r["phone"], None if r["all_brands"] else set())
+            if brands is not None and r["brand_id"] is not None:
+                brands.add(r["brand_id"])
+    return [{"phone": p, "brands": b} for p, b in out.items()]
 
 
-def ops_whatsapp(title: str, platform: str, lines: list[str]) -> None:
-    """The team's own WhatsApp copy of a menu or discount alert, to the numbers saved on the site under Menu & Discounts, Team
-    alerts (none saved means email only). Uses the approved general alert template: title, who, when, app, details. Never raises."""
+def outlet_brands(outlet_ids: set[int]) -> dict[int, int]:
+    with db.transaction() as cur:
+        cur.execute("SELECT id, brand_id FROM brand_outlets WHERE id = ANY(%s)", (list(outlet_ids),))
+        return {r["id"]: r["brand_id"] for r in cur.fetchall()}
+
+
+def ops_whatsapp(title: str, platform: str, lines: list[tuple[int, str]]) -> None:
+    """The team's own WhatsApp copy of a menu or discount alert. lines = (outlet_id, what happened). Each number saved on the site
+    (Menu & Discounts, Team alerts) gets the lines of its brands; with no number saved it is email only. Uses the approved general
+    alert template: title, who, when, app, details. Never raises."""
     from datetime import datetime, timedelta, timezone
 
     if not lines:
@@ -71,18 +85,22 @@ def ops_whatsapp(title: str, platform: str, lines: list[str]) -> None:
     try:
         from .notify import _fit, _whatsapp
 
-        to = team_numbers()
-        if not to:
+        numbers = team_numbers()
+        if not numbers:
             return
+        brand_of = outlet_brands({outlet_id for outlet_id, _ in lines}) if any(n["brands"] is not None for n in numbers) else {}
         when = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %I:%M %p")
-        params = [f"{title} ({len(lines)})", "SocialSpork team", when, platform, _fit(lines, cfg.integer("WHATSAPP_GENERIC_DETAILS_MAX", 420))]
         template = cfg.text("WHATSAPP_TEMPLATE_OPS", cfg.text("WHATSAPP_TEMPLATE_GENERIC", "restaurant_offline_alert"))
-        for n in to:
-            error = _whatsapp(n, template, params)
+        for n in numbers:
+            mine = [text for outlet_id, text in lines if n["brands"] is None or brand_of.get(outlet_id) in n["brands"]]
+            if not mine:
+                continue
+            params = [f"{title} ({len(mine)})", "SocialSpork team", when, platform, _fit(mine, cfg.integer("WHATSAPP_GENERIC_DETAILS_MAX", 420))]
+            error = _whatsapp(n["phone"], template, params)
             if error:
-                log.warning("WhatsApp to ...%s not sent: %s", n[-4:], error)
+                log.warning("WhatsApp to ...%s not sent: %s", n["phone"][-4:], error)
             else:
-                log.info("WhatsApp sent to ...%s: %s", n[-4:], title)
+                log.info("WhatsApp sent to ...%s: %s", n["phone"][-4:], title)
     except Exception as e:  # noqa: BLE001  the email has gone already; this must not stop the job
         log.warning("team WhatsApp failed: %s", e)
 

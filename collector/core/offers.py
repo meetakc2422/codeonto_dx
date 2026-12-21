@@ -230,7 +230,7 @@ def alert(platform: str, changes: list[dict]) -> None:
     subject = f"[SocialSpork] {platform.title()}: {gone} offer(s) missing or removed" if gone else f"[SocialSpork] {platform.title()}: {new} new offer(s)"
     alerts.send_email(to, subject, page)
     # WhatsApp only for what is missing or gone; new offers stay in the mail
-    alerts.ops_whatsapp("Offers missing", platform.title(), [f"{c['name']}: {_label(o)} ({how})" for c in changes
+    alerts.ops_whatsapp("Offers missing", platform.title(), [(c.get("outlet_id"), f"{c['name']}: {_label(o)} ({how})") for c in changes
                         for how, offers in (("not running", c.get("missing", [])), ("removed", c["removed"])) for o in offers])
 
 
@@ -262,7 +262,7 @@ def run(platform: str, read, find_spot=None) -> bool:
             gone = missing(platform, t, offers, now)
             if added or removed or gone:
                 log.info("%s offers %s: +%s -%s missing %s", platform, t["name"], [_label(o) for o in added], [_label(o) for o in removed], [_label(o) for o in gone])
-                changes.append({"name": t["name"], "added": added, "removed": removed, "missing": gone})
+                changes.append({"outlet_id": t["outlet_id"], "name": t["name"], "added": added, "removed": removed, "missing": gone})
         except PermissionError:
             raise
         except Exception as e:  # one outlet failing must not stop the rest

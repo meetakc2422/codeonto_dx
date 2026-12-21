@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from apps.outlets.models import BrandOutlet
+from apps.outlets.models import Brand, BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
 from .models import PLATFORMS, MenuChange, MenuNote, MenuWatch, OutletMenu, TeamNumber
@@ -147,11 +147,14 @@ def menu_note(request):
 @api_view(["GET", "POST"])
 @permission_classes([IsStaff])
 def team_numbers(request):
-    """GET: the team's WhatsApp numbers. POST {numbers: [{phone, name}]}: the list becomes exactly these."""
+    """GET: the team's WhatsApp numbers and the brands to pick from. POST {numbers: [{phone, name, all_brands, brand_ids}]}: the
+    list becomes exactly these."""
+    brands = Brand.objects.filter(outlets__is_active=True).distinct().order_by("name")
     if request.method == "POST":
         rows = request.data.get("numbers")
         if not isinstance(rows, list):
             return Response({"detail": "Send the list of numbers"}, status=400)
+        known = set(brands.values_list("id", flat=True))
         wanted = {}
         for row in rows:
             phone = "".join(ch for ch in str(row.get("phone") or "") if ch.isdigit())
@@ -159,8 +162,15 @@ def team_numbers(request):
                 phone = "91" + phone
             if not 11 <= len(phone) <= 15:
                 return Response({"detail": f"'{row.get('phone')}' isn't a WhatsApp number. Use 10 digits, or add the country code."}, status=400)
-            wanted[phone] = str(row.get("name") or "").strip()[:80]
+            every = row.get("all_brands", True) is not False
+            picked = [] if every else [i for i in row.get("brand_ids") or [] if i in known]
+            if not every and not picked:
+                return Response({"detail": f"Tick at least one brand for {row.get('phone')}, or choose All brands."}, status=400)
+            wanted[phone] = (str(row.get("name") or "").strip()[:80], every, picked)
         with transaction.atomic():
             TeamNumber.objects.all().delete()
-            TeamNumber.objects.bulk_create([TeamNumber(phone=p, name=n) for p, n in wanted.items()])
-    return Response({"numbers": list(TeamNumber.objects.values("phone", "name"))})
+            for phone, (name, every, picked) in wanted.items():
+                TeamNumber.objects.create(phone=phone, name=name, all_brands=every).brands.set(picked)
+    return Response({"brands": [{"id": b.id, "name": b.name} for b in brands],
+                     "numbers": [{"phone": n.phone, "name": n.name, "all_brands": n.all_brands, "brand_ids": [b.id for b in n.brands.all()]}
+                                 for n in TeamNumber.objects.prefetch_related("brands")]})

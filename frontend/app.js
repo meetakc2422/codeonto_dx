@@ -4016,16 +4016,32 @@ async function renderInternal(page) {
 // our own team's WhatsApp numbers; clients never see these (their recipients are under Alerts settings)
 async function renderTeamNumbers(body) {
   const d = await api("/staff/team-numbers");
-  const row = (n) => `<div class="mn-noterow mn-team"><input type="tel" name="phone" placeholder="WhatsApp number" aria-label="WhatsApp number" value="${esc(n.phone)}">
-    <input type="text" name="name" maxlength="80" placeholder="Name" aria-label="Name" value="${esc(n.name)}"><button class="btn light" data-drop title="Remove">✕</button></div>`;
-  body.innerHTML = `<div class="card"><p class="muted">These numbers get a WhatsApp message when a menu loses something or a coupon goes missing. For the SocialSpork team only.</p>
-    <div id="teamRows">${(d.numbers.length ? d.numbers : [{ phone: "", name: "" }]).map(row).join("")}</div>
+  const blank = { phone: "", name: "", all_brands: true, brand_ids: [] };
+  const summary = (row) => {
+    const on = row.querySelectorAll("[data-brand]:checked").length;
+    row.querySelector("summary").textContent = row.querySelector("[data-all]").checked ? "All brands" : on ? `${on} brand${on === 1 ? "" : "s"}` : "No brand ticked";
+  };
+  const row = (n) => `<div class="mn-team"><div class="mn-noterow"><input type="tel" name="phone" placeholder="WhatsApp number" aria-label="WhatsApp number" value="${esc(n.phone)}">
+    <input type="text" name="name" maxlength="80" placeholder="Name" aria-label="Name" value="${esc(n.name)}"><button class="btn light" data-drop title="Remove">✕</button></div>
+    <details class="mn-pick"><summary></summary><div class="mn-outs"><label><input type="checkbox" data-all ${n.all_brands ? "checked" : ""}> <b>All brands</b></label>
+    ${d.brands.map((b) => `<label><input type="checkbox" data-brand="${b.id}" ${!n.all_brands && n.brand_ids.includes(b.id) ? "checked" : ""}> ${esc(b.name)}</label>`).join("")}</div></details></div>`;
+  body.innerHTML = `<div class="card"><p class="muted">These numbers get a WhatsApp message when a menu loses something or a coupon goes missing, for the brands chosen under each. For the SocialSpork team only.</p>
+    <div id="teamRows">${(d.numbers.length ? d.numbers : [blank]).map(row).join("")}</div>
     <div class="btn-row"><button class="btn light" id="teamAdd">+ Add number</button><button class="btn blue" id="teamSave">Save</button></div></div>`;
   const rows = body.querySelector("#teamRows");
-  body.querySelector("#teamAdd").onclick = () => rows.insertAdjacentHTML("beforeend", row({ phone: "", name: "" }));
-  rows.onclick = (e) => e.target.closest("[data-drop]")?.parentElement.remove();
+  [...rows.children].forEach(summary);
+  body.querySelector("#teamAdd").onclick = () => { rows.insertAdjacentHTML("beforeend", row(blank)); summary(rows.lastElementChild); };
+  rows.onclick = (e) => e.target.closest("[data-drop]")?.closest(".mn-team").remove();
+  // "All brands" and ticking brands one by one switch each other off
+  rows.onchange = (e) => {
+    const box = e.target.closest(".mn-team");
+    if (e.target.matches("[data-all]") && e.target.checked) box.querySelectorAll("[data-brand]").forEach((i) => { i.checked = false; });
+    if (e.target.matches("[data-brand]") && e.target.checked) box.querySelector("[data-all]").checked = false;
+    if (e.target.matches("[data-all], [data-brand]")) summary(box);
+  };
   body.querySelector("#teamSave").onclick = async () => {
-    const numbers = [...rows.children].map((r) => ({ phone: r.querySelector('[name="phone"]').value.trim(), name: r.querySelector('[name="name"]').value })).filter((n) => n.phone);
+    const numbers = [...rows.children].map((r) => ({ phone: r.querySelector('[name="phone"]').value.trim(), name: r.querySelector('[name="name"]').value,
+      all_brands: r.querySelector("[data-all]").checked, brand_ids: [...r.querySelectorAll("[data-brand]:checked")].map((i) => Number(i.dataset.brand)) })).filter((n) => n.phone);
     try { await apiJSON("/staff/team-numbers", "POST", { numbers }); toast("Saved"); renderTeamNumbers(body); } catch (err) { toast(userMessage(err)); }
   };
 }

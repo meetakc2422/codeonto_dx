@@ -2068,4 +2068,4 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .mn-pick { border-bottom: 1px solid var(--border); padding: 8px 0; } .mn-pick summary { cursor: pointer; }
 .mn-outs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; padding: 8px 0 2px 24px; }
 .mn-noterow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .mn-note { flex: 1; min-width: 200px; }
-.mn-team { margin-bottom: 8px; max-width: 520px; flex-wrap: nowrap; } .mn-team input { flex: 1; min-width: 0; }
+.mn-team { margin-bottom: 14px; } .mn-team .mn-noterow { max-width: 520px; flex-wrap: nowrap; } .mn-team .mn-noterow input { flex: 1; min-width: 0; }

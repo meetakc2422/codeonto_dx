@@ -249,6 +249,8 @@ class TeamNumber(models.Model):
 
     phone = models.CharField(max_length=15, unique=True)
     name = models.CharField(max_length=80, blank=True)
+    all_brands = models.BooleanField(default=True)
+    brands = models.ManyToManyField("outlets.Brand", blank=True, related_name="+", help_text="Used when all_brands is off")
 
     class Meta:
         db_table = "team_alert_numbers"

@@ -195,7 +195,7 @@ def alert(platform: str, found: list[tuple[str, dict]]) -> None:
             f'<table style="border-collapse:collapse;font-size:13px;width:100%">{rows}</table>{more}'
             f'<p style="color:#57606a">Open SocialSpork → Internal → Menu to see them, with copies of removed photos and descriptions.</p></div>')
     alerts.send_email(to, f"[SocialSpork] {platform.title()} menus: {len(found)} thing(s) lost", page)
-    alerts.ops_whatsapp("Menu damage", platform.title(), [f"{name}: {c['dish']} ({MAILED[c['kind']].lower()})" for name, c in found])
+    alerts.ops_whatsapp("Menu damage", platform.title(), [(c["outlet_id"], f"{name}: {c['dish']} ({MAILED[c['kind']].lower()})") for name, c in found])
 
 
 def _watched() -> set[int]:
@@ -236,7 +236,7 @@ def run(platform: str, read, find_spot=None) -> bool:
                 log.warning("%s menus %s (%s): the page came back with no dishes", platform, t["name"], t["res_id"])
                 return False
             fresh, unsure = save(platform, t["outlet_id"], items, datetime.now(timezone.utc))
-            found.extend((t["outlet_id"], t["name"], c) for c in fresh)
+            found.extend((t["outlet_id"], t["name"], {**c, "outlet_id": t["outlet_id"]}) for c in fresh)
             done.add(t["outlet_id"])
             return unsure
         except PermissionError:
