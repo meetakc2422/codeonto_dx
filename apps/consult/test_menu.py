@@ -19,9 +19,14 @@ class ScoreTests(SimpleTestCase):
     def full(self):
         return [dish(i, price=p, tags=["Bestseller"] if i == 0 else []) for i, p in enumerate([100, 200, 200, 300, 200])]
 
-    def test_a_complete_menu_scores_100_and_has_nothing_to_fix(self):
+    def test_a_complete_menu_has_nothing_to_fix(self):
         got = menu.score(self.full(), [{"name": "Meal"}])
-        self.assertEqual((got["score"], got["fixes"]), (100, []))
+        self.assertEqual((got["score"], got["fixes"]), (90, []))  # no kind of dish in these names, so no variety points
+
+    def test_the_score_is_the_start_plus_the_fitted_points(self):
+        names = ["Biryani", "Burger", "Pizza", "Roll", "Momo"]
+        items = [{**dish(i), "name": names[i % 5], "addon": i < 5, "desc": "x" if i < 5 else ""} for i in range(10)]
+        self.assertEqual(menu.score(items)["score"], round(18 + 28 + 24 * .5 + 22 * .5 + 5 * len(menu_facts.kinds(items)) / 15))
 
     def test_the_biggest_gaps_come_first_and_name_the_dishes(self):
         items = [dish(i, photo=i < 2, desc="" if i < 1 else "x", price=200) for i in range(10)]
@@ -32,10 +37,10 @@ class ScoreTests(SimpleTestCase):
         self.assertEqual(len(got["fixes"]), 3)
         self.assertLess(got["score"], 70)
 
-    def test_swiggy_is_not_marked_down_for_bestseller_marks(self):
+    def test_swiggy_is_not_asked_to_mark_bestsellers(self):
         items = [dish(i, price=p) for i, p in enumerate([100, 200, 200, 300])]
-        self.assertEqual(menu.score(items, [{"name": "Meal"}], "swiggy")["score"], 100)
-        self.assertLess(menu.score(items, [{"name": "Meal"}], "zomato")["score"], 100)
+        self.assertEqual(menu.score(items, [{"name": "Meal"}], "swiggy")["fixes"], [])
+        self.assertEqual([f["key"] for f in menu.score(items, [{"name": "Meal"}], "zomato")["fixes"]], ["marked"])
 
     def test_an_empty_menu_has_no_score(self):
         self.assertIsNone(menu.score([]))

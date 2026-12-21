@@ -3424,18 +3424,20 @@ async function renderActivityUser(page, id) {
 
 // ---------- Consultations (staff): the daily advice each client gets on WhatsApp and email ----------
 const consultState = { tab: "menu", day: "", all: false, outlet: 0, app: "zomato" };
+const leadState = { area: "", cuisine: "", places: [], spot: null, found: [], rows: {}, failed: 0, note: "", busy: false };
 const CONSULT_STATUS = { preview: "Preview, not sent", sent: "Sent", failed: "Failed" };
 const CONSULT_RESULT = { pending: "Waiting", worked: "Worked", not_yet: "Not yet", unclear: "No clear result" };
 const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Going well" };
 
 async function renderConsult(page) {
-  const tabs = [["menu", "Menu report"], ["messages", "Messages"], ["advice", "Did it work?"], ["settings", "Who gets it"]];
+  const tabs = [["menu", "Menu report"], ["leads", "Find new clients"], ["messages", "Messages"], ["advice", "Did it work?"], ["settings", "Who gets it"]];
   page.innerHTML = `<div class="page-head"><h2>Consultations</h2>
       <p class="muted">Each switched-on client gets a short daily message on WhatsApp and a full one by email: the 3 things most worth acting on, worked out from their figures by the playbook's rules, with a link to a page where they can listen in English or Hindi (the link works for 7 days). It goes out on its own each morning once yesterday's figures are in; a failed send is retried. Every number comes from the database; nothing is written by AI. Staff only.</p></div>
     <div class="card"><div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${consultState.tab === k ? "blue" : "light"}" data-cons-tab="${k}">${l}</button>`).join("")}</div><span id="consPick"></span></div>
     <div id="consBody"><p class="muted">Loading…</p></div></div>`;
   page.querySelectorAll("[data-cons-tab]").forEach((b) => b.addEventListener("click", () => { consultState.tab = b.dataset.consTab; renderConsult(page); }));
   if (consultState.tab === "menu") return consultMenu();
+  if (consultState.tab === "leads") return consultLeads();
   if (consultState.tab === "settings") return consultSettings(page);
   if (consultState.tab === "advice") return consultAdvice();
   const cur = state.brands.find((x) => x.id === state.brandId);
@@ -3711,6 +3713,73 @@ function menuCompareHtml(c) {
   return `<div class="table-wrap"><table class="heat"><thead><tr><th>Restaurant</th><th>Dishes</th><th>With add-ons</th><th>With description</th><th>With photo</th><th>Middle price</th><th>Rating</th></tr></thead>
     <tbody>${c.us ? row(c.us, true) : ""}${c.rivals.map((r) => row(r)).join("")}</tbody></table></div>${missing}
     <p class="muted">Counted from each menu as the app shows it.${c.waiting ? ` ${c.waiting} more menus to read: press Compare again.` : ""}</p>`;
+}
+
+// Find new clients: restaurants of a cuisine around a place, weak menus and big order totals first. For our team only.
+function leadRowsHtml(found, rows) {
+  const list = found.map((f) => ({ ...f, ...(rows[f.res_id] || {}) }));
+  const rank = (r) => (r.client ? 3 : r.flag === "weak" ? 0 : r.flag === "fine" ? 1 : 2);
+  list.sort((a, b) => rank(a) - rank(b) || (b.orders || 0) - (a.orders || 0));
+  const flag = (r) => r.client ? '<span class="muted">Already a client</span>' : r.flag === "weak" ? '<b class="ld-weak">Needs work</b>' : r.flag === "fine" ? '<span class="ld-fine">Looks fine</span>'
+    : r.dishes === null ? '<span class="muted">Menu too short</span>' : '<span class="muted">Not read yet</span>';
+  return `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Restaurant</th><th>Menu</th><th class="num">Orders, 12 months</th><th class="num">Rating</th><th class="num">Dishes</th><th class="num">Middle price</th><th>Missing</th><th class="num">km</th></tr></thead><tbody>
+    ${list.map((r) => `<tr><td><b>${esc(r.name)}</b><br><span class="muted">ID ${esc(r.res_id)}</span></td><td>${flag(r)}</td>
+      <td class="num">${esc(r.orders_12m || "–")}</td><td class="num">${r.rating ?? "–"}</td><td class="num">${r.dishes ?? "–"}</td><td class="num">${r.price != null ? `₹${r.price}` : "–"}</td>
+      <td>${esc((r.gaps || []).join(", ") || "–")}</td><td class="num">${r.distance_km ?? "–"}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+async function consultLeads() {
+  const body = $("#consBody"), st = leadState;
+  $("#consPick").innerHTML = "";
+  body.innerHTML = `<p class="muted">Restaurants on Zomato that could use our help. <b>For our team only:</b> the menu flag is our estimate, and about 1 "Needs work" in 4 is wrong. Don't show it to the restaurant.</p>
+    <form id="ldFind" class="act-pick"><input id="ldArea" placeholder="Area, e.g. Hauz Khas" value="${esc(st.area)}" aria-label="Area"><input id="ldCuisine" placeholder="Cuisine, e.g. biryani" value="${esc(st.cuisine)}" aria-label="Cuisine"><button class="btn blue">Find area</button></form>
+    <div id="ldPlaces" class="act-pick">${st.places.map((p, i) => `<button class="btn light" data-place="${i}" title="${esc(p.address)}">${esc(p.title)}</button>`).join("")}</div>
+    <p class="muted" id="ldNote">${esc(st.note)}</p>
+    <div id="ldRows">${st.found.length ? leadRowsHtml(st.found, st.rows) : ""}</div>`;
+  const draw = () => {
+    if (consultState.tab !== "leads" || !$("#ldRows")) return;
+    $("#ldNote").textContent = st.note;
+    $("#ldRows").innerHTML = st.found.length ? leadRowsHtml(st.found, st.rows) : "";
+  };
+  const readAll = async () => {
+    let left = st.found.filter((f) => !f.client).map((f) => f.res_id);
+    const total = left.length;
+    while (left.length && consultState.tab === "leads") {
+      st.note = `Reading menus: ${total - left.length} of ${total}. Stay on this page.`; draw();
+      const got = await apiJSON("/staff/consultations/leads", "POST", { spot: st.spot, res_ids: left });
+      got.rows.forEach((r) => { st.rows[r.res_id] = r; });
+      st.failed += got.failed.length; left = got.left;
+    }
+    st.note = `${total - left.length} of ${total} menus read${st.failed ? `, ${st.failed} couldn't be read` : ""}. Weak menus with the most orders are first.`;
+  };
+  const run = async (work) => {
+    if (st.busy) return;
+    st.busy = true;
+    try { await work(); } catch (err) { st.note = userMessage(err); }
+    st.busy = false; draw();
+  };
+  $("#ldFind").onsubmit = (e) => {
+    e.preventDefault();
+    st.area = $("#ldArea").value.trim(); st.cuisine = $("#ldCuisine").value.trim();
+    if (st.area.length < 3 || !st.cuisine) { st.note = "Type an area and a cuisine."; return draw(); }
+    run(async () => {
+      st.places = (await api("/staff/consultations/leads", { q: st.area })).places.slice(0, 6);
+      st.note = st.places.length ? "Pick the place." : "Zomato found no such place.";
+      if (consultState.tab === "leads") consultLeads();
+    });
+  };
+  $("#ldPlaces").onclick = (e) => {
+    const b = e.target.closest("[data-place]");
+    if (!b) return;
+    st.cuisine = $("#ldCuisine").value.trim();
+    run(async () => {
+      st.note = "Searching…"; st.found = []; st.rows = {}; st.failed = 0; draw();
+      const got = await apiJSON("/staff/consultations/leads", "POST", { pick: st.places[Number(b.dataset.place)].pick, cuisine: st.cuisine });
+      st.spot = got.spot; st.found = got.restaurants;
+      if (!st.found.length) { st.note = "No restaurants found for that cuisine there."; return; }
+      await readAll();
+    });
+  };
 }
 
 async function consultSettings(page) {

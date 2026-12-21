@@ -1,15 +1,21 @@
-"""The menu report: a score out of 100 for one outlet's menu on one delivery app, the three fixes worth the most points, and whether
-the outlet should spend more on ads before making them. Pure functions: the menu is the list of dishes as the app shows it.
+"""The menu report: a score out of 100 for one outlet's menu on one delivery app, the things most worth fixing, and whether the
+outlet should spend more on ads before making them. Pure functions: the menu is the list of dishes as the app shows it.
 
-The weights are our judgement, not a measured link to orders, so the report never promises a sales gain. Price against similar
-restaurants is not scored yet, so the other parts are scaled to 100."""
+The score is START plus points for the share of dishes with photos, descriptions and add-ons, and for variety. The points were
+set against Zomato's own menu scores for 274 outlets (16 Dec 2026): on brands left out of the fit it is about 6 points off on
+average. It is what goes with a higher score, not Zomato's formula and not a link to orders, so the report never promises a gain.
+The best it gives is 97."""
 
 from statistics import median
+
+from . import menu_facts
 
 GOOD_SCORE = 70   # under this, the menu needs work before more ad money
 LOW_CART = 0.85   # adding to cart under this share of the comparison is "low"
 SHOWN = 50        # dish names listed under a fix
-WEIGHTS = {"photos": 30, "desc": 20, "addon": 25, "stock": 15, "marked": 5, "combos": 5, "prices": 5}
+START = 18
+WEIGHTS = {"photos": 28, "desc": 24, "addon": 22, "variety": 5}
+FULL_VARIETY = 15  # kinds of dish that earn all the variety points
 
 
 def score(items: list, combos: list | None = None, platform: str = "zomato") -> dict | None:
@@ -29,19 +35,15 @@ def score(items: list, combos: list | None = None, platform: str = "zomato") -> 
     mid = median(prices) if prices else 0
     spread = bool(mid) and min(prices) <= 0.7 * mid and max(prices) >= 1.3 * mid
 
-    share = {"photos": 1 - len(no_photo) / n, "desc": 1 - len(no_desc) / n, "stock": 1 - len(out) / n,
-             "addon": 1 - len(no_addon) / n, "marked": 1.0 if marked else 0.0, "combos": 1.0 if has_combo else 0.0,
-             "prices": 1.0 if spread else 0.0}
+    share = {"photos": 1 - len(no_photo) / n, "desc": 1 - len(no_desc) / n, "addon": 1 - len(no_addon) / n,
+             "variety": min(len(menu_facts.kinds(items)), FULL_VARIETY) / FULL_VARIETY}
     weights = dict(WEIGHTS)
-    if platform != "zomato":  # the Swiggy app does not tell us about bestseller marks reliably, so it is not held against the menu
-        weights.pop("marked")
     if not knows_addons:
         weights.pop("addon")
-    total = sum(weights.values())
-    got = {k: share[k] * w * 100 / total for k, w in weights.items()}
-    label = {"photos": "Dish photos", "desc": "Descriptions", "stock": "Dishes available", "addon": "Add-ons",
-             "marked": "Bestsellers marked", "combos": "Meal combos", "prices": "Range of prices"}
-    s = round(sum(got.values()))
+    scale = sum(WEIGHTS.values()) / sum(weights.values())  # an unknown part counts as the others do, not as missing
+    got = {k: share[k] * w * scale for k, w in weights.items()}
+    label = {"photos": "Dish photos", "desc": "Descriptions", "addon": "Add-ons", "variety": "Variety"}
+    s = round(START + sum(got.values()))
     text = {
         "photos": (f"Add photos to {len(no_photo)} dish{'es' if len(no_photo) != 1 else ''}", "Start with your best-selling dishes.", names(no_photo)),
         "desc": (f"Describe {len(no_desc)} dish{'es' if len(no_desc) != 1 else ''}", "One line each: what is in it and how much.", names(no_desc)),
@@ -51,10 +53,15 @@ def score(items: list, combos: list | None = None, platform: str = "zomato") -> 
         "combos": ("Add meal combos", "A main with a side and a drink at one price.", []),
         "prices": ("Offer a low and a high priced choice", "Add something affordable and something special around your usual price.", []),
     }
-    fixes = [{"key": k, "points": round(weights[k] * 100 / total - got[k]), "title": text[k][0], "why": text[k][1], "dishes": text[k][2]} for k in weights]
-    fixes = sorted([f for f in fixes if f["points"] >= 1], key=lambda f: -f["points"])[:3]
-    return {"score": s, "dishes": n, "parts": [{"key": k, "name": label[k], "got": round(got[k]), "of": round(w * 100 / total)} for k, w in weights.items()],
-            "fixes": fixes}
+    fix = lambda k, points: {"key": k, "points": points, "title": text[k][0], "why": text[k][1], "dishes": text[k][2]}
+    # first what the score was fitted on, by the points it would add; variety is not asked for, a specialist need not sell everything
+    fixes = [fix(k, round(weights[k] * scale - got[k])) for k in weights if k != "variety"]
+    fixes = sorted([f for f in fixes if f["points"] >= 1], key=lambda f: -f["points"])
+    # then plain good practice, which the score does not count
+    other = {"stock": bool(out), "combos": not has_combo, "marked": not marked and platform == "zomato", "prices": not spread}
+    fixes += [fix(k, 0) for k, wanted in other.items() if wanted]
+    return {"score": s, "dishes": n, "parts": [{"key": k, "name": label[k], "got": round(got[k]), "of": round(w * scale)} for k, w in weights.items()],
+            "fixes": fixes[:3]}
 
 
 def ad_advice(menu_score: int, cart: float | None, usual: float | None, fixes: int) -> dict:

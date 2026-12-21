@@ -41,6 +41,7 @@ from apps.competition import head_to_head, market_api, market_export, offers_api
 from apps.activity import api as activity
 from apps.consult import api as consult
 from apps.consult import menu_api as consult_menu
+from apps.consult import leads_api as consult_leads
 from apps.consult import page as consult_page
 
 def mobile_web(request, path=""):
@@ -74,6 +75,7 @@ api = [
     path("staff/consultations/build", consult.build),
     path("staff/consultations/plan", consult.plan_action),
     path("staff/consultations/menu", consult_menu.menu_report),
+    path("staff/consultations/leads", consult_leads.leads),
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
     path("staff/report-opens", report_opens.report_opens),
