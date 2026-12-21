@@ -1,6 +1,9 @@
 """Excel workbook comparing an outlet's menu on a delivery app (Zomato or Swiggy) with competitors', in every aspect we read."""
 
+import logging
+import os
 import re
+import time
 from functools import lru_cache
 from io import BytesIO
 from zoneinfo import ZoneInfo
@@ -18,6 +21,10 @@ from .market_api import _area, _insights, _market, load_menu, our_res_id
 from .errors import upstream_error
 
 IST = ZoneInfo("Asia/Kolkata")
+log = logging.getLogger(__name__)
+# The export reads menus and addresses live for restaurants that lack them, one after another, each call up to a minute. Past this many seconds it
+# stops making new calls and uses what is stored, so the file still comes out before the server's request time limit.
+EXPORT_BUDGET = float(os.getenv("EXPORT_LIVE_BUDGET_SEC", "20"))
 MATCH_AT = 0.6  # share of the dishes' distinctive words they must have in common to count as the same dish
 NOISE = re.compile(r"\(.*?\)|\[.*?\]|regular packaging|serves? \d+|\d+\s*(pcs|pc|pieces|ml|gm|g|kg)\b|[^a-z0-9 ]")
 PROTEINS = {"chicken", "mutton", "lamb", "fish", "prawn", "prawns", "egg", "paneer", "tofu", "pork", "beef", "crab", "veg", "mushroom"}
@@ -67,9 +74,13 @@ def _match(item: dict, menu: list[dict]) -> tuple[dict | None, float]:
     return (best, score) if score >= MATCH_AT else (None, score)
 
 
-def _restaurants(mk, outlet, res_ids, with_us=True):
+def _restaurants(mk, outlet, res_ids, with_us=True, budget=None, skipped=None):
     """[(label, MarketRestaurant, is_us)]: ours first when with_us and known, then the asked-for (default: every tracked)
-    competitors. A restaurant whose menu was never read is read now."""
+    competitors. A restaurant whose menu was never read is read now. With a budget (seconds), live reads stop once it is spent:
+    a restaurant with a stored menu is used as it is, one with none is left out; what was not loaded is added to `skipped`."""
+    deadline = time.monotonic() + budget if budget is not None else None
+    over = lambda: deadline is not None and time.monotonic() > deadline
+    skipped = skipped if skipped is not None else []
     place = _area(outlet, mk)
     ours = our_res_id(outlet, mk, find=with_us)[0]
     wanted = [r for r in res_ids if r and r != ours] or list(
@@ -78,8 +89,15 @@ def _restaurants(mk, outlet, res_ids, with_us=True):
     for rid, is_us in ([(ours, True)] if ours and with_us else []) + [(r, False) for r in wanted]:
         r = MarketRestaurant.objects.filter(platform=mk.code, res_id=rid).first()
         if (not r or not r.items or (mk.code == "swiggy" and "address" not in (r.info or {}))) and place:
-            r = load_menu(mk, rid, place, force=bool(r and r.items))  # a Swiggy menu read before addresses were kept is read again once
-        if r and place and hasattr(mk, "profile") and not (r.info or {}).get("address"):
+            if over():
+                if not r or not r.items:
+                    skipped.append((rid, "its menu was not read in time"))
+                    continue
+            else:
+                r = load_menu(mk, rid, place, force=bool(r and r.items))  # a Swiggy menu read before addresses were kept is read again once
+        if r and place and hasattr(mk, "profile") and not (r.info or {}).get("address") and over():
+            skipped.append((rid, "its address was not looked up in time"))
+        elif r and place and hasattr(mk, "profile") and not (r.info or {}).get("address"):
             try:  # the restaurant's info page carries its address and hours: one light call, kept on the restaurant
                 p = mk.profile(place, rid)
                 r.info = {**(r.info or {}), "cuisines": p["cuisines"], "cost_text": p["cost_text"], "address": p["address"],
@@ -105,12 +123,15 @@ def export(request, brand_id, outlet_id, platform):
     mk = _market(platform)
     outlet = _outlet(request, brand_id, outlet_id)
     ids = [x.strip() for x in (request.query_params.get("res_ids") or "").split(",") if x.strip()]
+    skipped: list = []
+    started = time.monotonic()
     try:
-        rows = _restaurants(mk, outlet, ids, with_us=request.query_params.get("us", "1") != "0")
+        rows = _restaurants(mk, outlet, ids, with_us=request.query_params.get("us", "1") != "0", budget=EXPORT_BUDGET, skipped=skipped)
     except mk.Error as e:
         return upstream_error(e)
     if not rows:
         return Response({"detail": f"Nothing to export yet: compare with at least one {mk.name} restaurant first."}, status=400)
+    loaded_at = time.monotonic()
     ins = {r.res_id: _insights(r) for _, r, _ in rows}
     us = next((r for _, r, is_us in rows if is_us), None)
 
@@ -258,10 +279,17 @@ def export(request, brand_id, outlet_id, platform):
     read_at = read.astimezone(IST).strftime("%d %b %Y %H:%M") if read else ""
     add_dashboard(wb, mk.name, outlet.display_name, spot, read_at, rows, ins, kinds)
     add_notes(wb, mk.name, outlet.display_name, spot, read_at, rows, ins)
+    if skipped:  # say what was left out, so a short file is not mistaken for a full one
+        names = {r.res_id: r.name for _, r, _ in rows}
+        sheet("Not loaded", ["Restaurant id", "What is missing"],
+              [[rid, why] for rid, why in skipped] + [["", "The export stops making live calls after a time limit so that it finishes. Export again in a minute: what was read this time is kept."]],
+              {1: 22, 2: 90})
     wb.properties.title, wb.properties.creator = f"{mk.name} competition · {outlet.display_name}", "Codeonto"
 
     buf = BytesIO()
     wb.save(buf)
+    log.info("competition export %s outlet %s: %s restaurants; loading %.1fs, building %.1fs, %s left out for time", mk.code, outlet_id, len(rows),
+             loaded_at - started, time.monotonic() - loaded_at, len(skipped))
     name = f"{mk.code}-competition-{(outlet.area or outlet.outlet_name).lower().replace(' ', '-')}-{timezone.localdate():%Y-%m-%d}.xlsx"
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     resp["Content-Disposition"] = f'attachment; filename="{name}"'
