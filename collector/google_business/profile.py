@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from core import config as cfg, db
 from core.common import ConfigError, log, require_env
 
-from .session import credentials_from
+from .session import known_accounts, open_sessions
 
 INFO_URL = cfg.text("GOOGLE_BUSINFO_URL", "https://mybusinessbusinessinformation.googleapis.com/v1/locations/{location_id}")
 MEDIA_URL = cfg.text("GOOGLE_MEDIA_URL", "https://mybusiness.googleapis.com/v4/{business_account}/locations/{location_id}/media")
@@ -77,10 +77,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     except ConfigError as e:
         log.error("google profile: %s", e)
         return False
-    from google.auth.transport.requests import AuthorizedSession
-
+    accs = known_accounts("google profile", accounts)
     with db.transaction() as cur:
-        accs = {a: db.get_account(cur, "google", a) for a in accounts}
         cur.execute("""SELECT bo.id AS outlet_id, bo.google_location_id AS location_id, g.business_account, g.account_id,
                               b.name AS brand, bo.outlet_name
                        FROM brand_outlets bo JOIN google_locations g ON g.location_id = bo.google_location_id
@@ -90,21 +88,17 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if not stores:
         log.info("google profile: no Google locations are mapped to stores yet")
         return True
-    by_id = {a["id"]: a for a in accs.values()}
-    sessions = {}
-    for a in accs.values():
-        try:
-            sessions[a["id"]] = AuthorizedSession(credentials_from(db.load_credentials(a)))
-        except (PermissionError, ConfigError) as e:
-            log.error("google profile: account %s: %s", a["label"], e)
-            return False
-    default = next(iter(by_id))
+    sessions, logins_ok = open_sessions("google profile", accs)
+    if not sessions:
+        log.error("google profile: no Google login can be used")
+        return False
+    default = next(iter(sessions))
     # a location is only readable by the login that owns it: skip the others instead of trying them (404s)
-    stores = [s for s in stores if s["account_id"] is None or s["account_id"] in by_id]
-    ok = True
+    stores = [s for s in stores if s["account_id"] is None or s["account_id"] in sessions]
+    ok = logins_ok
     for s in stores:
         try:
-            p = _profile(sessions[s["account_id"] if s["account_id"] in by_id else default], s)
+            p = _profile(sessions[s["account_id"] if s["account_id"] in sessions else default], s)
             with db.transaction() as cur:
                 cur.execute(
                     """INSERT INTO listing_profiles (outlet_id, platform, title, phone, website, primary_category, extra_categories,
@@ -121,8 +115,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                     {**p, "o": s["outlet_id"], "issues": json.dumps(p["issues"])})
             log.info("google profile %s · %s: health %s/100, %s to fix", s["brand"], s["outlet_name"], p["health_score"], len(p["issues"]))
         except PermissionError as e:
-            log.error("google profile: %s", e)
-            return False
+            log.error("google profile %s · %s: %s", s["brand"], s["outlet_name"], e)
+            ok = False
         except Exception as e:
             log.exception("google profile %s failed: %s", s["location_id"], e)
             ok = False

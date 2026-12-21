@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from core import config as cfg, db
 from core.common import ConfigError, log, require_env
 
-from .session import credentials_from
+from .session import known_accounts, open_sessions
 
 REVIEWS_URL = cfg.text("GOOGLE_REVIEWS_URL", "https://mybusiness.googleapis.com/v4/{business_account}/locations/{location_id}/reviews")
 STARS = cfg.mapping("google_star_rating")  # mappings/google_star_rating.json
@@ -84,11 +84,9 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     except ConfigError as e:
         log.error("google reviews: %s", e)
         return False
-    from google.auth.transport.requests import AuthorizedSession
-
     max_pages = cfg.integer("GOOGLE_REVIEW_PAGES", 10)
+    accs = known_accounts("google reviews", accounts)
     with db.transaction() as cur:
-        accs = {a: db.get_account(cur, "google", a) for a in accounts}
         cur.execute("""SELECT bo.id AS outlet_id, bo.google_location_id AS location_id, g.business_account, g.account_id,
                               b.name AS brand, bo.outlet_name
                        FROM brand_outlets bo JOIN google_locations g ON g.location_id = bo.google_location_id
@@ -99,20 +97,16 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         log.info("google reviews: no Google locations are mapped to stores yet")
         return True
 
-    by_id = {a["id"]: a for a in accs.values()}
-    sessions = {}
-    for a in accs.values():
-        try:
-            sessions[a["id"]] = AuthorizedSession(credentials_from(db.load_credentials(a)))
-        except (PermissionError, ConfigError) as e:
-            log.error("google reviews: account %s: %s", a["label"], e)
-            return False
-    default = next(iter(by_id))
+    sessions, logins_ok = open_sessions("google reviews", accs)
+    if not sessions:
+        log.error("google reviews: no Google login can be used")
+        return False
+    default = next(iter(sessions))
     # a location is only readable by the login that owns it: skip the others instead of trying them (404s)
-    stores = [s for s in stores if s["account_id"] is None or s["account_id"] in by_id]
-    ok, total = True, 0
+    stores = [s for s in stores if s["account_id"] is None or s["account_id"] in sessions]
+    ok, total = logins_ok, 0
     for s in stores:
-        session = sessions[s["account_id"] if s["account_id"] in by_id else default]
+        session = sessions[s["account_id"] if s["account_id"] in sessions else default]
         url = REVIEWS_URL.format(business_account=s["business_account"], location_id=s["location_id"])
         try:
             new, token = 0, None
@@ -135,8 +129,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             total += new
             log.info("google reviews %s · %s: %s new", s["brand"], s["outlet_name"], new)
         except PermissionError as e:
-            log.error("google reviews: %s", e)
-            return False
+            log.error("google reviews %s · %s: %s", s["brand"], s["outlet_name"], e)
+            ok = False
         except Exception as e:
             log.exception("google reviews %s failed: %s", s["location_id"], e)
             ok = False

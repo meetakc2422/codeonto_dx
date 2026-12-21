@@ -204,7 +204,19 @@ def check(jobs: list[tuple[str, str]], task: str) -> bool:
     return ok
 
 
-def run_daily(at: str, jobs, task: str, headless: bool) -> None:
+def _current(jobs: list[tuple[str, str]], reread) -> list[tuple[str, str]]:
+    """The jobs for this pass: accounts listed as platform:* are read again, so one connected or switched off since the
+    last pass is picked up without a restart. The previous list when they cannot be read."""
+    if not reread:
+        return jobs
+    try:
+        return reread() or jobs
+    except Exception as e:  # noqa: BLE001  e.g. the database is briefly away
+        log.warning("could not read the account list again, using the last one: %s", e)
+        return jobs
+
+
+def run_daily(at: str, jobs, task: str, headless: bool, reread=None) -> None:
     hour, minute = (int(x) for x in at.split(":"))
     while True:
         now = datetime.now()
@@ -213,6 +225,7 @@ def run_daily(at: str, jobs, task: str, headless: bool) -> None:
             nxt += timedelta(days=1)
         log.info("Next %s run at %s", task, nxt.strftime("%Y-%m-%d %H:%M"))
         time.sleep((nxt - now).total_seconds())
+        jobs = _current(jobs, reread)
         run_jobs(jobs, task, headless)
 
 
@@ -259,20 +272,25 @@ def main() -> int:
         from core import worker
         return worker.main(headless=args.headless, once=args.once)
 
+    reread = None  # how to list the accounts again before a repeat (not for --account or alerts)
     try:
         if args.platform == "alerts":  # not tied to a platform login
             if args.task not in TASKS["alerts"]:
                 parser.error("alerts has one task: send (e.g. `python run.py alerts send --every 15`)")
             jobs = [("alerts", "-")]
         elif args.platform == "all":
-            jobs = [(p, a) for p, a in configured_accounts() if args.task in TASKS[p]]
+            def reread():
+                return [(p, a) for p, a in configured_accounts() if args.task in TASKS[p]]
+            jobs = reread()
         else:
             if args.task not in TASKS[args.platform]:
                 parser.error(f"{args.platform} has no '{args.task}' task (has: {', '.join(TASKS[args.platform])})")
-            accounts = args.account or [a for p, a in configured_accounts() if p == args.platform]
-            if not accounts:
+            def listed():
+                return [(args.platform, a) for p, a in configured_accounts() if p == args.platform]
+            jobs = [(args.platform, a) for a in args.account] if args.account else listed()
+            if not jobs:
                 parser.error(f"No {args.platform} account: pass --account or add {args.platform}:<name> to ACCOUNTS")
-            jobs = [(args.platform, a) for a in accounts]
+            reread = None if args.account else listed
     except ConfigError as e:
         log.error("%s", e)
         return 2
@@ -304,12 +322,13 @@ def main() -> int:
         time.sleep(wait)
         started = time.time()
         try:
+            jobs = _current(jobs, reread)
             run_jobs(jobs, args.task, args.headless, args.force)
         except Exception as e:
             log.exception("%s run crashed, will retry next cycle: %s", args.task, e)
             _crash_alert(args.task, e)
     if args.daily_at:
-        run_daily(args.daily_at, jobs, args.task, args.headless)
+        run_daily(args.daily_at, jobs, args.task, args.headless, reread)
     return _exit_code(ok, RATE_LIMITED["last_run"])
 
 

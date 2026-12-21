@@ -42,6 +42,37 @@ def credentials_from(data: dict):
     return creds
 
 
+def known_accounts(job: str, accounts: list[str]) -> dict[int, dict]:
+    """{id: platform_accounts row} for the named logins. One that is switched off or gone is left out, not fatal: a job
+    that repeats keeps its list until the next pass, and one client's login must not stop everyone else's data."""
+    from core import db
+    found = {}
+    with db.transaction() as cur:
+        for label in accounts:
+            try:
+                row = db.get_account(cur, "google", label)
+            except ConfigError as e:
+                log.warning("%s: skipping %s: %s", job, label, e)
+                continue
+            found[row["id"]] = row
+    return found
+
+
+def open_sessions(job: str, accs: dict[int, dict]) -> tuple[dict[int, object], bool]:
+    """({id: signed-in session}, every login worked). A login Google refuses is logged and left out."""
+    from google.auth.transport.requests import AuthorizedSession
+
+    from core import db
+    sessions, ok = {}, True
+    for account_id, a in accs.items():
+        try:
+            sessions[account_id] = AuthorizedSession(credentials_from(db.load_credentials(a)))
+        except Exception as e:  # noqa: BLE001  revoked, disconnected, or Google not answering: the others still run
+            log.error("%s: account %s: %s", job, a["label"], e)
+            ok = False
+    return sessions, ok
+
+
 def kept_in_database(account: str) -> bool:
     """A client who connected Google from the dashboard has their login in the database (db:google:<id>), refreshed on every
     use: there is no session file to renew and no browser login to open."""

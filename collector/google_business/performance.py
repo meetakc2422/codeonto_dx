@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from core import config as cfg, db
 from core.common import ConfigError, log, require_env
 
-from .session import credentials_from
+from .session import known_accounts, open_sessions
 
 URL = cfg.text("GOOGLE_PERFORMANCE_URL", "https://businessprofileperformance.googleapis.com/v1/locations/{location_id}:fetchMultiDailyMetricsTimeSeries")
 PUBLISH_LAG_DAYS = cfg.integer("GOOGLE_METRICS_LAG_DAYS", 2)  # the newest days are not published yet
@@ -54,13 +54,11 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     except ConfigError as e:
         log.error("google performance: %s", e)
         return False
-    from google.auth.transport.requests import AuthorizedSession
-
     days = cfg.integer("GOOGLE_METRICS_DAYS", 30)
     end = date.today() - timedelta(days=PUBLISH_LAG_DAYS)
     start = end - timedelta(days=days - 1)
+    accs = known_accounts("google performance", accounts)
     with db.transaction() as cur:
-        accs = {a: db.get_account(cur, "google", a) for a in accounts}
         cur.execute("""SELECT bo.id AS outlet_id, bo.google_location_id AS location_id, g.account_id, b.name AS brand, bo.outlet_name
                        FROM brand_outlets bo JOIN google_locations g ON g.location_id = bo.google_location_id
                        JOIN brands b ON b.id = bo.brand_id WHERE bo.is_active AND g.is_active""")
@@ -74,21 +72,17 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         log.error("google performance: KPIs missing in the database; run `manage.py migrate`")
         return False
 
-    by_id = {a["id"]: a for a in accs.values()}
-    sessions = {}
-    for a in accs.values():
-        try:
-            sessions[a["id"]] = AuthorizedSession(credentials_from(db.load_credentials(a)))
-        except (PermissionError, ConfigError) as e:
-            log.error("google performance: account %s: %s", a["label"], e)
-            return False
-    default = next(iter(by_id))
+    sessions, logins_ok = open_sessions("google performance", accs)
+    if not sessions:
+        log.error("google performance: no Google login can be used")
+        return False
+    default = next(iter(sessions))
     # a location is only readable by the login that owns it: skip the others instead of trying them (404s)
-    stores = [s for s in stores if s["account_id"] is None or s["account_id"] in by_id]
-    ok = True
+    stores = [s for s in stores if s["account_id"] is None or s["account_id"] in sessions]
+    ok = logins_ok
     for s in stores:
         try:
-            data = _fetch(sessions[s["account_id"] if s["account_id"] in by_id else default], s["location_id"], start, end)
+            data = _fetch(sessions[s["account_id"] if s["account_id"] in sessions else default], s["location_id"], start, end)
             with db.transaction() as cur:
                 for (code, day), value in data.items():
                     cur.execute(
@@ -99,8 +93,8 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                         (s["outlet_id"], kpi_id[code], day, value))
             log.info("google performance %s · %s: %s daily values (%s to %s)", s["brand"], s["outlet_name"], len(data), start, end)
         except PermissionError as e:
-            log.error("google performance: %s", e)
-            return False
+            log.error("google performance %s · %s: %s", s["brand"], s["outlet_name"], e)
+            ok = False
         except Exception as e:
             log.exception("google performance %s failed: %s", s["location_id"], e)
             ok = False
