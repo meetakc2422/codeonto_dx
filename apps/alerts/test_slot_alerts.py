@@ -32,6 +32,10 @@ class SlotAlertTests(TestCase):
         slot_alerts.run(self.now + timedelta(minutes=30))
         self.assertEqual([m.to for m in mail.outbox], [["ops@example.com"]])
         self.assertIn("Lunch FLAT 20% OFF, 4 left", mail.outbox[0].body)
+        self.assertEqual(mail.outbox[0].subject, "4 lunch slots left today · Lulu's Pizza, Phase 7")
+        html = mail.outbox[0].alternatives[0][0]
+        for part in ("Flat 20% off", "below 10", "/assets/logo-mark.png", "/assets/email-watermark.png", "/#/dining"):
+            self.assertIn(part, html)
 
     def test_nothing_at_the_limit_out_of_hours_or_for_another_meal(self):
         self.reading(10)
