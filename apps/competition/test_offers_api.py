@@ -46,6 +46,16 @@ class DiscountsApi(TestCase):
         row = next(r for r in self.api(self.staff).get("/api/staff/discounts").json()["rows"] if r["platform"] == "zomato")
         self.assertEqual(row["missing"], 0)
 
+    def test_one_brand_shows_only_its_own_outlets_and_changes(self):
+        other = BrandOutlet.objects.create(brand=Brand.objects.create(client=self.outlet.brand.client, name="Other", industry=self.outlet.brand.industry),
+                                           outlet_name="Elsewhere")
+        OutletOffers.objects.create(outlet=other, platform="zomato", res_id="2", checked_at=timezone.now(), offers=[])
+        for o in (self.outlet, other):
+            OfferChange.objects.create(outlet=o, platform="zomato", kind="added", code=f"C{o.id}", seen_at=timezone.now())
+        d = self.api(self.staff).get(f"/api/staff/discounts?brand={self.outlet.brand_id}").json()
+        self.assertEqual(({r["outlet_id"] for r in d["rows"]}, [c["code"] for c in d["changes"]]), ({self.outlet.id}, [f"C{self.outlet.id}"]))
+        self.assertEqual(len(self.api(self.staff).get("/api/staff/discounts").json()["changes"]), 2)
+
     def test_changes_are_listed(self):
         OfferChange.objects.create(outlet=self.outlet, platform="zomato", kind="removed", code="SAVE100", seen_at=timezone.now() - timedelta(hours=1))
         self.assertEqual(self.api(self.staff).get("/api/staff/discounts").json()["changes"][0]["code"], "SAVE100")

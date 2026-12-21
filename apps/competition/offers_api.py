@@ -38,7 +38,12 @@ def discounts(request):
     for e in ExpectedOffer.objects.all():
         expected.setdefault((e.outlet_id, e.platform), []).append(e)
     rows, missing_total = [], 0
-    for o in BrandOutlet.objects.filter(is_active=True).select_related("brand").order_by("brand__name", "outlet_name"):
+    outlets, log = BrandOutlet.objects.filter(is_active=True), OfferChange.objects.all()
+    brand = request.query_params.get("brand", "")
+    if brand.isdigit():  # one brand; without it, every brand
+        outlets, log = outlets.filter(brand_id=brand), log.filter(outlet__brand_id=brand)
+    log = list(log.order_by("-seen_at")[:CHANGES_SHOWN])
+    for o in outlets.select_related("brand").order_by("brand__name", "outlet_name"):
         for code, _ in PLATFORMS:
             if not getattr(o, f"{code}_id", None) and not live.get((o.id, code)):
                 continue
@@ -51,9 +56,9 @@ def discounts(request):
             rows.append({"outlet_id": o.id, "outlet": _outlet_name(o), "brand": o.brand.name, "platform": code,
                          "offers": (r.offers if r else []), "checked_at": r.checked_at if r else None,
                          "changed_at": r.changed_at if r else None, "expected": exp, "missing": missing})
-    names = {o.id: _outlet_name(o) for o in BrandOutlet.objects.filter(id__in={c.outlet_id for c in OfferChange.objects.order_by("-seen_at")[:CHANGES_SHOWN]}).select_related("brand")}
+    names = {o.id: _outlet_name(o) for o in BrandOutlet.objects.filter(id__in={c.outlet_id for c in log}).select_related("brand")}
     changes = [{"outlet": names.get(c.outlet_id, ""), "platform": c.platform, "kind": c.kind, "code": c.code, "text": c.text, "seen_at": c.seen_at}
-               for c in OfferChange.objects.order_by("-seen_at")[:CHANGES_SHOWN]]
+               for c in log]
     checked = [r["checked_at"] for r in rows if r["checked_at"]]
     return Response({"rows": rows, "changes": changes,
                      "summary": {"outlets_checked": len(checked), "outlets_listed": len(rows), "missing": missing_total,

@@ -3884,9 +3884,10 @@ async function consultSettings(page) {
 }
 
 // ---------- staff: coupons running on Zomato / Swiggy for our outlets, what should be running, and what changed ----------
-const discountsView = { platform: "", problems: false };
+const discountsView = { platform: "", problems: false, all: false };
 async function renderDiscounts(page) {
-  const d = await api("/staff/discounts");
+  const brand = state.brands.find((x) => x.id === state.brandId), only = brand && !discountsView.all;
+  const d = await api("/staff/discounts", only ? { brand: brand.id } : {});
   const PN = { zomato: "Zomato", swiggy: "Swiggy" };
   const offerLine = (o) => `<div>${o.code ? `<b>${esc(o.code)}</b> ` : ""}<span class="muted">${esc(o.text)}</span></div>`;
   const rows = d.rows.filter((r) => (!discountsView.platform || r.platform === discountsView.platform) && (!discountsView.problems || r.missing));
@@ -3896,7 +3897,7 @@ async function renderDiscounts(page) {
       <div class="act-tile"><span class="muted">Coupons missing</span><b style="${s.missing ? "color:var(--red)" : ""}">${s.missing}</b></div>
       <div class="act-tile"><span class="muted">Last check</span><b>${s.last_check ? timeAgo(s.last_check) : "never"}</b></div></div>
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Outlets</h3>
-      <div><select id="dscPlatform"><option value="">Both platforms</option><option value="zomato">Zomato</option><option value="swiggy">Swiggy</option></select>
+      <div>${brand ? `<select id="dscWho"><option value="one">${esc(state.config?.brand?.name || "This brand")}</option><option value="all">All brands</option></select> ` : ""}<select id="dscPlatform"><option value="">Both platforms</option><option value="zomato">Zomato</option><option value="swiggy">Swiggy</option></select>
       <label style="margin-left:10px"><input type="checkbox" id="dscProblems"> Only outlets with a missing coupon</label></div></div>
       ${rows.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Outlet</th><th>Running now</th><th>Meant to run</th><th>Checked</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td><b>${esc(r.outlet)}</b><div class="muted">${PN[r.platform]}</div></td>
@@ -3915,6 +3916,10 @@ async function renderDiscounts(page) {
         <td>${c.code ? `<b>${esc(c.code)}</b> ` : ""}<span class="muted">${esc(c.text)}</span></td></tr>`).join("")}</tbody></table></div>` : '<p class="muted" style="margin:12px 0">No changes seen yet.</p>'}</div>`;
   const again = () => renderDiscounts(page);
   const fail = (err) => toast(`Couldn't save: ${userMessage(err)}`);
+  if (brand) {
+    page.querySelector("#dscWho").value = discountsView.all ? "all" : "one";
+    page.querySelector("#dscWho").addEventListener("change", (e) => { discountsView.all = e.target.value === "all"; again(); });
+  }
   page.querySelector("#dscPlatform").value = discountsView.platform;
   page.querySelector("#dscProblems").checked = discountsView.problems;
   page.querySelector("#dscPlatform").addEventListener("change", (e) => { discountsView.platform = e.target.value; again(); });
