@@ -4093,7 +4093,7 @@ async function shareMenuReport(via, btn) {
   const label = btn.lastChild.textContent; btn.disabled = true; btn.lastChild.textContent = "Preparing…";
   try {
     const r = await apiJSON("/staff/menu-report/share", "POST", {});
-    const link = location.origin + r.path, msg = `${r.text}\n\nFull list (Excel, opens for ${r.expires_days} days): ${link}`;
+    const link = location.origin + r.path, msg = `${r.text}\n\nFull list (Excel): ${link}`;
     if (via === "wa") window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
     else if (via === "mail") location.href = `mailto:?subject=${encodeURIComponent("Menu check report")}&body=${encodeURIComponent(msg)}`;
     else if (via === "file") { const a = document.createElement("a"); a.href = link; document.body.appendChild(a); a.click(); a.remove(); }

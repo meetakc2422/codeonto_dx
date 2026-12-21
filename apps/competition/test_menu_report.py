@@ -34,8 +34,8 @@ class MenuReportShare(TestCase):
             r = self.api.post("/api/staff/menu-report/share")
             self.assertEqual(r.status_code, 200)
             self.assertRegex(r.json()["path"], r"^/r/[A-Za-z0-9_-]{22}$")
-            self.assertIn("1 of 2 watched outlets need attention", r.json()["text"])
-            self.assertIn("Kendo: 1 outlet (1 without photo, 1 changed)", r.json()["text"])
+            self.assertIn("1 of 2 outlets need attention", r.json()["text"])
+            self.assertIn("• Kendo: 1", r.json()["text"])
             f = APIClient().get(r.json()["path"])  # no login
             self.assertEqual(f.status_code, 200)
             self.assertIn("spreadsheetml", f["Content-Type"])

@@ -64,19 +64,14 @@ def build() -> tuple[bytes, str]:
 
     bad = [o for o in ordered if red(o)]
     when = timezone.localtime(d["last_check"]).strftime("%d %b, %I:%M %p").lstrip("0") if d["last_check"] else "not yet"
-    lines = [f"Menu check ({when}): {len(bad)} of {len(outlets)} watched outlets need attention."]
+    lines = [f"Menu check, {when}", f"{len(bad)} of {len(outlets)} outlets need attention"]
     by_brand = {}
     for o in bad:
-        b = by_brand.setdefault(o["brand"], [0, 0, 0, 0])
-        b[0] += 1
-        b[1] += o["no_photo"]
-        b[2] += o["no_desc"]
-        b[3] += o["changes"]
-    for brand, (n, ph, de, ch) in sorted(by_brand.items(), key=lambda kv: -kv[1][0])[:15]:
-        bits = [f"{ph} without photo" if ph else "", f"{de} without description" if de else "", f"{ch} changed" if ch else ""]
-        lines.append(f"• {brand}: {n} outlet{'s' if n != 1 else ''} ({', '.join(b for b in bits if b)})")
-    if len(by_brand) > 15:
-        lines.append(f"…and {len(by_brand) - 15} more brands")
+        by_brand[o["brand"]] = by_brand.get(o["brand"], 0) + 1
+    top = sorted(by_brand.items(), key=lambda kv: -kv[1])
+    lines += [f"• {brand}: {n}" for brand, n in top[:5]]
+    if len(top) > 5:
+        lines.append(f"+ {len(top) - 5} more brands")
     return buf.getvalue(), "\n".join(lines)
 
 
