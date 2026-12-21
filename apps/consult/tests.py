@@ -600,11 +600,12 @@ class FunnelTests(Base):
         f = self.compute()
         self.assertEqual([(x["outlet"], x["stage"]) for x in f["leaks"]], [("Weak area", "order")])
         leak = f["leaks"][0]
-        self.assertIn("of every 100 people who opened your menu, 3.3 ordered. Your typical outlet: 6.7. At that rate, about 28 more orders in 4 weeks.", leak["line"])
+        self.assertIn("3.3% of menu opens became orders, against 6.7% at your typical outlet. At that rate, about 28 more orders in 4 weeks.", leak["line"])
         self.assertEqual(leak["evidence"], ["Offline at lunch or dinner on 3 of the last 14 days."])
         self.assertEqual(f["short"], "🔴 Fewer orders from menu opens than your typical outlet at Weak area (Zomato)")
         self.assertEqual(f["focus"], [self.weak.id])
-        self.assertIn("Zomato: 168,000 views became 308 orders in 4 weeks. Of every 100 people who saw you, 3 opened the menu; of every 100 menu opens, 6.1 became orders.", f["lines"][0])
+        self.assertEqual(f["lines"][0], "Zomato: 168,000 views, 5,040 menu opens (3%), 308 orders (6.1%).")
+        self.assertEqual([x["name"] for x in f["apps"][0]["stages"]], ["Views", "Menu opens", "Orders"])
 
     def test_carts_that_do_not_become_orders_are_a_leak_and_the_discount_is_the_first_reason(self):
         for o in self.peers:
@@ -613,10 +614,10 @@ class FunnelTests(Base):
         f = self.compute()
         leak = f["leaks"][0]
         self.assertEqual((leak["outlet"], leak["stage"]), ("Weak area", "buy"))
-        self.assertIn("of every 100 people who added something to the cart, 5 ordered. Your typical outlet: 17.", leak["line"])
+        self.assertIn("5% of carts became orders, against 17% at your typical outlet.", leak["line"])
         self.assertTrue(leak["evidence"][0].startswith("Discount: this outlet gives 1 off on every ₹100 of orders, your typical outlet gives 9.1."), leak["evidence"][0])
-        self.assertIn("of every 100 menu opens, 40 added to the cart; of every 100 carts, 15 became orders.", f["lines"][0])
-        self.assertTrue(any(x.startswith("→ Discounts are light (7.8 of every 100)") for x in f["lines"]), f["lines"])
+        self.assertEqual(f["lines"][0], "Zomato: 168,000 views, 5,040 menu opens (3%), 2,020 added to cart (40%), 297 orders (15%).")
+        self.assertTrue(any(x.startswith("Zomato: try an offer. Discounts are only 7.8% of order value") for x in f["actions"]), f["actions"])
         self.assertEqual(f["short"], "🔴 Fewer carts turn into orders than your typical outlet at Weak area (Zomato)")
 
     def test_an_outlet_with_no_discount_at_all_is_told_so(self):
@@ -629,14 +630,17 @@ class FunnelTests(Base):
         for o in self.peers + [self.weak]:
             self.flow(o, orders=3, first=DAY - timedelta(days=55), last=DAY - timedelta(days=28))  # before: 3 orders a day
             self.flow(o, orders=2)  # now: 2 a day
-        line = self.compute()["lines"][1]
-        self.assertTrue(line.startswith("→ Of every 100 menu opens, 6.7 became orders, down from 10 in the 4 weeks before. That is the step that slipped."), line)
+        f = self.compute()
+        self.assertEqual(f["apps"][0]["slipped"], "order")
+        self.assertTrue(f["actions"][0].startswith("Zomato: fix this first. Menu opens turning into orders fell from 10% to 6.7%."), f["actions"])
+        self.assertEqual(f["cards"][0], {"app": "Zomato", "kind": "slip", "title": "Fix this first: menu opens turning into orders", "why": "Fell from 10% to 6.7% against the 4 weeks before.",
+                                         "do": "Check delivery time, rating and the offer shown."})
 
     def test_leak_at_the_menu_opening_step(self):
         self.flow(self.weak, mv=12, orders=1)
         leak = self.compute()["leaks"][0]
         self.assertEqual(leak["stage"], "open")
-        self.assertIn("of every 100 people who saw you, 1.2 opened your menu. Your typical outlet: 3.", leak["line"])
+        self.assertIn("1.2% of people who saw you opened the menu, against 3% at your typical outlet.", leak["line"])
 
     def test_fewer_people_saw_you_is_judged_against_its_own_past(self):
         self.flow(self.weak, imp=2000, mv=60, orders=4, first=DAY - timedelta(days=55), last=DAY - timedelta(days=28))
@@ -654,13 +658,13 @@ class FunnelTests(Base):
     def test_ads_and_organic_are_split_only_when_the_figures_add_up(self):
         for o in self.peers + [self.weak]:
             self.flow(o, ad_impressions=800, ad_orders=1.5, ad_spend=100, ad_sales=500, gross_revenue=1000)
-        line = self.compute()["lines"][1]
-        self.assertIn("Ads paid for 80 of every 100 views, and 75 of every 100 orders are credited to them, at ₹67 each", line)
-        self.assertIn("Your visibility depends on ads", line)
+        ads = self.compute()["apps"][0]["ads"]
+        self.assertEqual((ads["split"], round(ads["views"], 2), round(ads["orders"], 2), round(ads["cost"])), (True, 0.8, 0.75, 67))
+        self.assertTrue(any("do not cut ads suddenly. They paid for 80% of your views" in x for x in self.compute()["actions"]))
         for o in self.peers + [self.weak]:
             for i in range(28):  # more credited to ads than the outlet sold in all
                 self.put(o, "ad_sales", DAY - timedelta(days=i), 5000)
-        self.assertIn("so we can't tell how much they brought", self.compute()["lines"][1])
+        self.assertFalse(self.compute()["apps"][0]["ads"]["split"])
 
     def test_the_message_leads_with_the_funnel_and_the_plan_follows_it(self):
         self.flow(self.weak, orders=1)
@@ -669,8 +673,8 @@ class FunnelTests(Base):
         c = service.build(self.client_row, DAY)
         self.assertEqual(c.whatsapp_params[1], "🔴 Fewer orders from menu opens than your typical outlet at Weak area (Zomato)")
         self.assertEqual(c.whatsapp_params[2], "🔴 Offline at mealtimes at Weak area (Zomato)")  # the plan is aimed at the weak outlet
-        self.assertLess(c.email_text.index("YOUR FUNNEL"), c.email_text.index("WHERE CUSTOMERS ARE LOST"))
-        self.assertLess(c.email_text.index("WHERE CUSTOMERS ARE LOST"), c.email_text.index("SUGGESTED PLAN"))
+        self.assertLess(c.email_text.index("WHAT IS HAPPENING"), c.email_text.index("OUTLETS TO FIX FIRST"))
+        self.assertLess(c.email_text.index("OUTLETS TO FIX FIRST"), c.email_text.index("SUGGESTED PLAN"))
         self.assertIn("   - Offline at lunch or dinner on 3 of the last 14 days.", c.email_text)
 
     def test_missing_photos_are_a_possible_reason_at_both_steps(self):

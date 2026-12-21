@@ -21,7 +21,7 @@ from django.views.decorators.http import require_GET
 
 from apps.alerts.notify import IST
 
-from . import rules, service
+from . import funnel, rules, service
 from .models import Consultation, ConsultSetting
 
 log = logging.getLogger(__name__)
@@ -172,17 +172,57 @@ def _card(f: dict, top: bool) -> str:
     <p class="do"><b>{escape(f['when'])}:</b> {escape(f['action'][0].upper() + f['action'][1:])}</p></div></div>"""
 
 
-def _funnel(f: dict) -> str:
-    if not f or not f.get("lines"):
+def _rate_class(rate, before) -> str:
+    if rate is None or not before:
         return ""
-    lines = "".join("<p>%s</p>" % escape(x) for x in f["lines"])
-    note = '<p class="muted">%s</p>' % escape(f["note"]) if f.get("note") else ""
-    out = '<h2>Your customers, last 4 weeks</h2><div class="card good"><div class="mark">🔻</div><div class="body">%s%s</div></div>' % (lines, note)
-    if f.get("leaks"):
-        cards = "".join('<div class="card"><div class="mark">📉</div><div class="body"><div class="where">%s</div>%s</div></div>' % (
+    return "down" if rate <= before * 0.9 else "up" if rate >= before * 1.1 else ""
+
+
+def _picture(f: dict) -> str:
+    """What is happening, drawn: the funnel as boxes with the share that goes on between them, and where each ₹100 of orders goes."""
+    if not f or not f.get("apps"):
+        return ""
+    out = "<h2>What is happening</h2>"
+    for app in f["apps"]:
+        parts = []
+        for i, x in enumerate(app["stages"]):
+            if i:
+                was = '<small>was %s%%</small>' % funnel._pct(x["before"]) if x["before"] else ""
+                parts.append('<div class="link %s"><b>%s%%</b>%s</div>' % (_rate_class(x["rate"], x["before"]), funnel._pct(x["rate"]), was))
+            parts.append('<div class="stage"><b>%s</b><small>%s</small></div>' % (funnel.big(x["count"]), escape(x["name"])))
+        block = '<div class="pic"><div class="pt">%s <small>last 4 weeks, against the 4 weeks before</small></div><div class="stages">%s</div>' % (escape(app["name"]), "".join(parts))
+        c = app["cost"]
+        if c:
+            kept = max(0.0, 1 - c["discount"] - c["ads"])
+            seg = "".join('<span class="%s" style="width:%.1f%%">%s</span>' % (cls, min(share, 1) * 100, funnel._pct(share) if share > 0.08 else "")
+                          for cls, share in (("disc", c["discount"]), ("ad", c["ads"]), ("kept", kept)) if share > 0)
+            block += '<div class="cost"><small>Where each ₹100 of orders goes</small><div class="bar">%s</div><small>Discounts · Ads · Left for you</small></div>' % seg
+        a = app["ads"]
+        if a["split"]:
+            block += ('<div class="cost"><small>How much depends on ads</small>'
+                      '<div class="mini"><span>Views from ads</span><i><u style="width:%.0f%%"></u></i><b>%s%%</b></div>'
+                      '<div class="mini"><span>Orders credited to ads</span><i><u style="width:%.0f%%"></u></i><b>%s%%</b></div></div>'
+                      % (a["views"] * 100, funnel._pct(a["views"]), a["orders"] * 100, funnel._pct(a["orders"])))
+        elif a["spend"] > 0:
+            block += '<p class="muted">Spent %s on ads. %s credits more to ads than it recorded in all, so we cannot split it.</p>' % (escape(rules.rs(a["spend"])), escape(app["name"]))
+        out += block + "</div>"
+    if f.get("note"):
+        out += '<p class="muted">%s</p>' % escape(f["note"])
+    return out
+
+
+def _actions(f: dict) -> str:
+    cards = (f or {}).get("cards") or []
+    leaks = (f or {}).get("leaks") or []
+    if not cards and not leaks:
+        return ""
+    out = "<h2>What to do</h2>" + "".join(
+        '<div class="card todo %s"><div class="num">%d</div><div class="body"><div class="where">%s <span class="app">%s</span></div><p>%s</p><p class="do"><b>Do:</b> %s</p></div></div>'
+        % (escape(x["kind"]), i, escape(x["title"]), escape(x["app"]), escape(x["why"]), escape(x["do"])) for i, x in enumerate(cards, 1))
+    if leaks:
+        out += "<h2>Outlets to fix first</h2>" + "".join('<div class="card"><div class="mark">📉</div><div class="body"><div class="where">%s</div>%s</div></div>' % (
             escape(x["line"]), "".join("<p>%s</p>" % escape(e) for e in x["evidence"]) or '<p class="muted">Nothing in our checks explains it yet: we can see where, not why.</p>')
-            for x in f["leaks"])
-        out += "<h2>Where customers are lost</h2>" + cards
+            for x in leaks)
     return out
 
 
@@ -209,7 +249,12 @@ main{{max-width:560px;margin:0 auto;padding:16px}}header{{display:flex;justify-c
 .card p{{margin:6px 0 0}}.do{{background:#f4f6f8;border-radius:10px;padding:8px 10px}}h2{{font-size:16px;margin:22px 0 4px}}
 .actions{{display:flex;gap:10px;margin:18px 0}}.actions a{{flex:1;text-align:center;padding:14px;border-radius:12px;background:#fff;border:2px solid #1d6b4f;color:#1d6b4f;font-weight:600;text-decoration:none}}
 details summary{{cursor:pointer;color:#1d6b4f;font-weight:600;margin:14px 0}}.advice{{font-size:14px;background:#fff;border-radius:12px;padding:10px 12px;margin:8px 0}}
-.ok{{color:#1f7a45;font-weight:700}}.no{{color:#b42323;font-weight:700}}footer{{margin:24px 0 8px;font-size:13px;color:#6b7684;text-align:center}}
+.pic{{background:#fff;border-radius:16px;padding:12px;margin:10px 0;box-shadow:0 1px 3px rgba(0,0,0,.06)}}.pt{{font-weight:700;margin-bottom:8px}}.pt small{{font-weight:400;color:#6b7684;font-size:12px;margin-left:6px}}
+.stages{{display:flex;align-items:center;gap:0}}.stage{{flex:1;min-width:0;text-align:center;border:1px solid #e3e8f0;border-radius:10px;padding:8px 2px}}.stage b{{display:block;font-size:17px}}.stage small,.link small{{display:block;color:#6b7684;font-size:11px}}
+.link{{flex:0 0 58px;text-align:center;font-size:15px;position:relative}}.link:after{{content:"▶";display:block;font-size:9px;color:#1b2430;line-height:6px}}.link.down{{color:#b42323}}.link.down:after{{color:#b42323}}.link.up{{color:#1f7a45}}.link.up:after{{color:#1f7a45}}
+.cost{{margin-top:10px}}.cost small{{color:#6b7684;font-size:12px}}.bar{{display:flex;height:22px;border-radius:6px;overflow:hidden;margin:3px 0;background:#e3e8f0}}.bar span{{color:#fff;font-size:12px;font-weight:700;text-align:center;line-height:22px}}
+.bar .disc{{background:#e0a400}}.bar .ad{{background:#2f7fd6}}.bar .kept{{background:#2e9e5b}}.mini{{display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0}}.mini span{{flex:0 0 150px}}.mini i{{flex:1;height:8px;background:#e3e8f0;border-radius:4px;overflow:hidden}}.mini u{{display:block;height:8px;background:#2f7fd6}}
+.num{{flex:0 0 30px;height:30px;border-radius:50%;background:#e0a400;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}}.todo.slip{{border-left-color:#d64545}}.todo.slip .num{{background:#d64545}}.todo.ads{{border-left-color:#2f7fd6}}.todo.ads .num{{background:#2f7fd6}}.todo.discount,.todo.cost{{border-left-color:#e0a400}}\n.ok{{color:#1f7a45;font-weight:700}}.no{{color:#b42323;font-weight:700}}footer{{margin:24px 0 8px;font-size:13px;color:#6b7684;text-align:center}}
 </style></head><body><main>{body}</main></body></html>"""
 
 
@@ -254,7 +299,7 @@ def page(request, token: str):
 <h1>Greetings from Codeonto.</h1><p>{escape(c.header)}</p>
 <div class="listen"><b>Listen to today's advice</b><div class="play">{buttons}</div>
 <audio id="voice" controls preload="none"></audio><p class="muted" id="voiceMsg"></p></div>
-{_funnel(c.funnel)}{_plan(c.plan)}{cards}{missing}{links}{results}
+{_picture(c.funnel)}{_actions(c.funnel)}{_plan(c.plan)}{cards}{missing}{links}{results}
 <footer>Worked out from your Zomato and Swiggy figures. This page works until {until.day} {until:%b}, {until:%-I:%M %p}.</footer>
 <script>
 const audio = document.getElementById("voice"), msg = document.getElementById("voiceMsg");

@@ -104,9 +104,11 @@ def email_text(c: Consultation, top: list[dict], earlier: list[Advice]) -> str:
     if c.missing:
         out += [f"Some figures were not in yet: {c.missing}.", ""]
     if c.funnel.get("lines"):
-        out += ["YOUR FUNNEL, LAST 4 WEEKS"] + [(f"  {x}" if x.startswith("→") else f"- {x}") for x in c.funnel["lines"]] + ([c.funnel["note"]] if c.funnel.get("note") else []) + [""]
+        out += ["WHAT IS HAPPENING, LAST 4 WEEKS"] + [f"- {x}" for x in c.funnel["lines"]] + ([c.funnel["note"]] if c.funnel.get("note") else []) + [""]
+    if c.funnel.get("actions"):
+        out += ["WHAT TO DO"] + [f"{i}. {x}" for i, x in enumerate(c.funnel["actions"], 1)] + [""]
     if c.funnel.get("leaks"):
-        out.append("WHERE CUSTOMERS ARE LOST")
+        out.append("OUTLETS TO FIX FIRST")
         for i, x in enumerate(c.funnel["leaks"], 1):
             out.append(f"{i}. {x['line']}")
             out += [f"   - {e}" for e in x["evidence"]] or ["   - Nothing in our checks explains it yet: we can see where, not why."]
