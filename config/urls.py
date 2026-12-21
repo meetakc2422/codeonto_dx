@@ -76,6 +76,7 @@ api = [
     path("staff/consultations/plan", consult.plan_action),
     path("staff/consultations/menu", consult_menu.menu_report),
     path("staff/consultations/leads", consult_leads.leads),
+    path("staff/consultations/pitch", consult_leads.pitch_report),
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
     path("staff/report-opens", report_opens.report_opens),

@@ -3438,7 +3438,7 @@ async function renderActivityUser(page, id) {
 
 // ---------- Consultations (staff): the daily advice each client gets on WhatsApp and email ----------
 const consultState = { tab: "menu", day: "", all: false, outlet: 0, app: "zomato" };
-const leadState = { area: "", cuisine: "", places: [], spot: null, found: [], rows: {}, failed: 0, note: "", busy: false };
+const leadState = { area: "", cuisine: "", places: [], spot: null, found: [], rows: {}, failed: 0, note: "", busy: false, pitch: null };
 const CONSULT_STATUS = { preview: "Preview, not sent", sent: "Sent", failed: "Failed" };
 const CONSULT_RESULT = { pending: "Waiting", worked: "Worked", not_yet: "Not yet", unclear: "No clear result" };
 const CONSULT_LEVEL = { act: "Act today", watch: "Keep an eye on it", good: "Going well" };
@@ -3729,6 +3729,15 @@ function menuCompareHtml(c) {
     <p class="muted">Counted from each menu as the app shows it.${c.waiting ? ` ${c.waiting} more menus to read: press Compare again.` : ""}</p>`;
 }
 
+// The pitch report's choices: which restaurants from the search to set the prospect beside. Wrong matches are unticked here.
+function pitchPickHtml(found, pick) {
+  const us = found.find((f) => f.res_id === pick.id);
+  return `<div class="card"><h4 class="act-sub">Pitch report for ${esc(us.name)}</h4>
+    <p class="muted">A PDF to send them, with no score or flag. Tick up to 9 restaurants to set beside it, and untick any that don't belong.</p>
+    <div class="ld-rivals">${found.filter((f) => f.res_id !== pick.id).map((f) => `<label><input type="checkbox" data-rival="${esc(f.res_id)}" ${pick.rivals.includes(f.res_id) ? "checked" : ""}> ${esc(f.name)}${f.client ? ' <span class="muted">(our client)</span>' : ""} <span class="muted">${f.distance_km != null ? `${f.distance_km} km` : ""}</span></label>`).join("")}</div>
+    <div class="act-pick"><button class="btn blue" id="ldMake">Make the PDF</button><button class="btn light" id="ldCancel">Close</button></div></div>`;
+}
+
 // Find new clients: restaurants of a cuisine around a place, weak menus and big order totals first. For our team only.
 function leadRowsHtml(found, rows) {
   const list = found.map((f) => ({ ...f, ...(rows[f.res_id] || {}) }));
@@ -3736,10 +3745,10 @@ function leadRowsHtml(found, rows) {
   list.sort((a, b) => rank(a) - rank(b) || (b.orders || 0) - (a.orders || 0));
   const flag = (r) => r.client ? '<span class="muted">Already a client</span>' : r.flag === "weak" ? '<b class="ld-weak">Needs work</b>' : r.flag === "fine" ? '<span class="ld-fine">Looks fine</span>'
     : r.dishes === null ? '<span class="muted">Menu too short</span>' : '<span class="muted">Not read yet</span>';
-  return `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Restaurant</th><th>Menu</th><th class="num">Orders, 12 months</th><th class="num">Rating</th><th class="num">Dishes</th><th class="num">Middle price</th><th>Missing</th><th class="num">km</th></tr></thead><tbody>
+  return `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Restaurant</th><th>Menu</th><th class="num">Orders, 12 months</th><th class="num">Rating</th><th class="num">Dishes</th><th class="num">Middle price</th><th>Missing</th><th class="num">km</th><th></th></tr></thead><tbody>
     ${list.map((r) => `<tr><td><b>${esc(r.name)}</b><br><span class="muted">ID ${esc(r.res_id)}</span></td><td>${flag(r)}</td>
       <td class="num">${esc(r.orders_12m || "–")}</td><td class="num">${r.rating ?? "–"}</td><td class="num">${r.dishes ?? "–"}</td><td class="num">${r.price != null ? `₹${r.price}` : "–"}</td>
-      <td>${esc((r.gaps || []).join(", ") || "–")}</td><td class="num">${r.distance_km ?? "–"}</td></tr>`).join("")}</tbody></table></div>`;
+      <td>${esc((r.gaps || []).join(", ") || "–")}</td><td class="num">${r.distance_km ?? "–"}</td><td>${r.client || r.dishes == null ? "" : `<button class="btn light" data-pitch="${esc(r.res_id)}">Pitch report</button>`}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 async function consultLeads() {
@@ -3749,10 +3758,12 @@ async function consultLeads() {
     <form id="ldFind" class="act-pick"><input id="ldArea" placeholder="Area, e.g. Hauz Khas" value="${esc(st.area)}" aria-label="Area"><input id="ldCuisine" placeholder="Cuisine, e.g. biryani" value="${esc(st.cuisine)}" aria-label="Cuisine"><button class="btn blue">Find area</button></form>
     <div id="ldPlaces" class="act-pick">${st.places.map((p, i) => `<button class="btn light" data-place="${i}" title="${esc(p.address)}">${esc(p.title)}</button>`).join("")}</div>
     <p class="muted" id="ldNote">${esc(st.note)}</p>
+    <div id="ldPitch">${st.pitch ? pitchPickHtml(st.found, st.pitch) : ""}</div>
     <div id="ldRows">${st.found.length ? leadRowsHtml(st.found, st.rows) : ""}</div>`;
   const draw = () => {
     if (consultState.tab !== "leads" || !$("#ldRows")) return;
     $("#ldNote").textContent = st.note;
+    $("#ldPitch").innerHTML = st.pitch ? pitchPickHtml(st.found, st.pitch) : "";
     $("#ldRows").innerHTML = st.found.length ? leadRowsHtml(st.found, st.rows) : "";
   };
   const readAll = async () => {
@@ -3787,11 +3798,45 @@ async function consultLeads() {
     if (!b) return;
     st.cuisine = $("#ldCuisine").value.trim();
     run(async () => {
-      st.note = "Searching…"; st.found = []; st.rows = {}; st.failed = 0; draw();
+      st.note = "Searching…"; st.pitch = null; st.found = []; st.rows = {}; st.failed = 0; draw();
       const got = await apiJSON("/staff/consultations/leads", "POST", { pick: st.places[Number(b.dataset.place)].pick, cuisine: st.cuisine });
       st.spot = got.spot; st.found = got.restaurants;
       if (!st.found.length) { st.note = "No restaurants found for that cuisine there."; return; }
       await readAll();
+    });
+  };
+  $("#ldRows").onclick = (e) => {
+    const b = e.target.closest("[data-pitch]");
+    if (!b) return;
+    if (st.busy) { st.note = "Wait for the menus to be read."; return draw(); }
+    const us = st.found.find((f) => f.res_id === b.dataset.pitch);
+    // nearest in the app's order, leaving out our clients and the same restaurant's other listings
+    st.pitch = { id: us.res_id, rivals: st.found.filter((f) => f.res_id !== us.res_id && !f.client && f.name !== us.name).slice(0, 9).map((f) => f.res_id) };
+    draw();
+    $("#ldPitch").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  $("#ldPitch").onchange = (e) => {
+    const box = e.target.closest("[data-rival]");
+    if (!box) return;
+    if (box.checked && st.pitch.rivals.length >= 9) { box.checked = false; st.note = "Nine at most. Untick one first."; $("#ldNote").textContent = st.note; return; }
+    st.pitch.rivals = box.checked ? [...st.pitch.rivals, box.dataset.rival] : st.pitch.rivals.filter((i) => i !== box.dataset.rival);
+  };
+  $("#ldPitch").onclick = (e) => {
+    if (e.target.id === "ldCancel") { st.pitch = null; return draw(); }
+    if (e.target.id !== "ldMake" || st.busy) return;
+    const { id, rivals } = st.pitch;
+    if (!rivals.length) { st.note = "Tick at least one restaurant."; return draw(); }
+    run(async () => {
+      st.note = "Making the report… this can take a minute."; $("#ldNote").textContent = st.note;
+      let left = [id, ...rivals];  // any not read yet, or read over a week ago
+      while (left.length) left = (await apiJSON("/staff/consultations/leads", "POST", { spot: st.spot, res_ids: left })).left;
+      const res = await apiFetch(new URL(`${API}/staff/consultations/pitch`, location.origin), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spot: st.spot, res_id: id, rivals }) });
+      if (!res.ok) throw userError((await res.json().catch(() => ({}))).detail || "The report couldn't be made right now. Please try again.");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await res.blob());
+      a.download = /filename="?([^";]+)"?/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "pitch-report.pdf";
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      st.note = "Report downloaded. Open it and check it before sending.";
     });
   };
 }

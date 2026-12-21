@@ -4,6 +4,7 @@ whom to approach. The flag is our estimate for staff; a prospect is never shown 
 import re
 import time
 
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
@@ -15,7 +16,7 @@ from apps.competition.models import MarketRestaurant
 from apps.outlets.models import BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
-from . import menu, menu_facts
+from . import menu, menu_facts, pitch
 
 NEEDS_WORK = 75   # our score under this is flagged; on 274 outlets it caught 95 of the 99 Zomato scored under 70, and 3 in 4 flags were right
 READS = 5         # menus read in one request, one at a time: more in a hurry gets the server blocked
@@ -81,6 +82,32 @@ def leads(request):
                          "restaurants": [{**{k: r[k] for k in ("res_id", "name", "rating", "distance_km")}, "client": r["res_id"] in clients} for r in found]})
     except m.Error as e:
         return upstream_error(e, staff=True)
+
+
+RIVALS = 9  # restaurants set beside the prospect in a pitch report
+
+
+@api_view(["POST"])
+@permission_classes([IsStaff])
+def pitch_report(request):
+    """POST {spot, res_id, rivals: [ids]}: the PDF for one restaurant beside others nearby, from menus already read through `leads`."""
+    m = MARKETS["zomato"]
+    data = request.data
+    res_id, spot = str(data.get("res_id") or ""), data.get("spot") or {}
+    rivals = [str(i) for i in data.get("rivals") or [] if str(i) != res_id][:RIVALS]
+    saved = {r.res_id: r for r in MarketRestaurant.objects.filter(platform=m.code, res_id__in=[res_id, *rivals])}
+    if not res_id or not rivals:
+        return Response({"detail": "Choose at least one restaurant to compare with."}, status=400)
+    if any(i not in saved or not saved[i].items for i in [res_id, *rivals]):
+        return Response({"detail": "Some menus haven't been read yet. Read them first."}, status=400)
+    try:
+        profile = m.profile({k: spot.get(k) for k in m.SPOT_KEYS}, res_id) if {"lat", "lng", "city_id"} <= spot.keys() else {}
+    except m.Error:
+        profile = {}  # the report only loses the cuisine, price and address lines
+    res = HttpResponse(pitch.build(saved[res_id], [saved[i] for i in rivals], profile), content_type="application/pdf")
+    name = re.sub(r"[^A-Za-z0-9]+", "-", saved[res_id].name).strip("-") or res_id
+    res["Content-Disposition"] = f'attachment; filename="{name}-SocialSpork.pdf"'
+    return res
 
 
 def _read(m, spot: dict, res_ids: list) -> dict:

@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 
 from apps.competition.models import MarketRestaurant
 from apps.competition.zomato import ZomatoAppError
-from apps.consult import leads_api
+from apps.consult import leads_api, pitch
 from apps.consult.tests import Base
 
 URL = "/api/staff/consultations/leads"
@@ -58,3 +58,41 @@ class LeadApiTests(Base):
     def test_only_staff(self):
         self.api.force_authenticate(get_user_model().objects.create_user("owner", password="x"))
         self.assertEqual(self.api.post(URL, {"spot": SPOT, "res_ids": ["1"]}, format="json").status_code, 403)
+
+
+PITCH = "/api/staff/consultations/pitch"
+
+
+class PitchApiTests(LeadApiTests):
+    # the parent's tests run once, above
+    test_menus_are_read_a_few_at_a_time_and_flagged = test_a_short_menu_is_not_judged = test_a_block_stops_the_batch = test_only_staff = None
+
+    def read(self):
+        self.api.post(URL, {"spot": SPOT, "res_ids": ["1", "2", "3"]}, format="json")
+
+    def ask(self, **data):
+        info = {"cuisines": ["Biryani"], "cost_text": "₹400 for two", "address": "Plot 1 <Main> & Co"}
+        with patch.object(leads_api.MARKETS["zomato"], "profile", staticmethod(lambda spot, res_id: info)):
+            return self.api.post(PITCH, {"spot": SPOT, "res_id": "1", "rivals": ["2", "3"], **data}, format="json")
+
+    def test_a_pdf_is_made_from_the_menus_already_read(self):
+        self.read()
+        res = self.ask()
+        self.assertEqual((res.status_code, res["Content-Type"], res.content[:4]), (200, "application/pdf", b"%PDF"))
+        self.assertIn("R1-SocialSpork.pdf", res["Content-Disposition"])
+
+    def test_unread_menus_and_no_rivals_are_refused(self):
+        self.assertEqual(self.ask().status_code, 400)
+        self.read()
+        self.assertEqual(self.ask(rivals=["1"]).status_code, 400)
+
+    def test_the_report_never_says_score_or_needs_work(self):
+        self.read()
+        said = []
+        real = pitch.Paragraph
+        with patch.object(pitch, "Paragraph", lambda text, style: said.append(text) or real(text, style)):
+            self.ask()
+        text = " ".join(said).lower()
+        self.assertIn("gaps on your menu", text)
+        self.assertNotIn("score", text)
+        self.assertNotIn("needs work", text)
