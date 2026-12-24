@@ -22,6 +22,8 @@ $Jobs = @(
     @{ Name = "Login refresh worker";   Args = "run.py worker";                    When = "logon" },
     @{ Name = "Zomato menu proxy";      Args = "menu_proxy.py";                    When = "logon" },
     @{ Name = "Zomato uptime";          Args = "run.py zomato uptime --headless";  When = "logon" },
+    # Zomato's own menu score for every mapped outlet (with what top restaurants nearby score and what it suggests), each morning, about 3 s per outlet
+    @{ Name = "Zomato menu score";      Args = "run.py zomato menu_score";        When = "07:30" },
     @{ Name = "Zomato offline hours";   Args = "run.py zomato offline_hours --headless"; When = "07:00" },
     @{ Name = "Zomato stock-outs";      Args = "run.py zomato stockouts --headless"; When = "logon" },
     @{ Name = "Alerts";                 Args = "run.py alerts send --every 15";    When = "logon" },

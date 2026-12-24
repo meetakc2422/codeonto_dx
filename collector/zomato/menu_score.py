@@ -2,7 +2,7 @@
 
 The partner dashboard's Menu Manager asks `php/online_ordering/menu_score` for one outlet's score (0 to 100), what top restaurants
 nearby score, and what Zomato suggests improving. One call per outlet, with a pause between; a row per outlet and day, so a change
-after a menu fix can be seen. Once a week is plenty.
+after a menu fix can be seen. Runs every morning (Task Scheduler: "Zomato menu score").
 
     python run.py zomato menu_score [--res-id 22728061]
 """
