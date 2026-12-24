@@ -3316,7 +3316,7 @@ function rcBrandPicker(el, brands, all, ids) {
   const picked = new Set(ids);
   const groups = new Map();
   brands.forEach((b) => groups.set(b.client, [...(groups.get(b.client) || []), b]));
-  el.innerHTML = `<label class="rc-check"><input type="checkbox" data-all ${all ? "checked" : ""}> <b>All brands</b> <span class="muted">for the SocialSpork team only</span></label>
+  el.innerHTML = `<label class="rc-check"><input type="checkbox" data-all ${all ? "checked" : ""}> <b>All brands</b> <span class="muted">for the Codeonto team only</span></label>
     <div data-some><input type="search" data-find placeholder="Find a brand or client…" aria-label="Find a brand or client">
       <div class="rc-brands">${[...groups].map(([client, list]) => `<div data-group><small class="muted">${esc(client)}</small>${list.map((b) =>
         `<label class="rc-check" data-text="${esc(`${b.name} ${client}`.toLowerCase())}"><input type="checkbox" value="${b.id}" ${picked.has(b.id) ? "checked" : ""}> ${esc(b.name)}</label>`).join("")}</div>`).join("")}</div>
@@ -4113,7 +4113,7 @@ function menuTable(rowsHtml, withOutlets) {
 
 // one page for both, with one list of restaurants: what the collector checks for coupons and for menus
 async function renderInternal(page) {
-  const tabs = [["menu", "Menu"], ["discounts", "Discounts"], ["team", "Team alerts"]];
+  const tabs = [["menu", "Menu"], ["prices", "Zomato vs Swiggy prices"], ["discounts", "Discounts"], ["team", "Team alerts"]];
   page.innerHTML = `<div class="page-head"><h2>Menu &amp; Discounts</h2><p class="muted">The menus and coupons customers see on Zomato and Swiggy. Menus are checked at 8 am and 8 pm, coupons every 2 hours. For the Codeonto team only.</p>
     <button class="btn light" id="dlMenuScores" title="The latest saved Zomato menu score of every mapped outlet">Download Zomato menu scores (Excel)</button></div>
     <div class="act-pick act-bar"><div class="seg">${tabs.map(([k, l]) => `<button class="btn ${menuPage.tab === k && !menuPage.choosing ? "blue" : "light"}" data-tab="${k}">${l}</button>`).join("")}</div>
@@ -4123,6 +4123,7 @@ async function renderInternal(page) {
   page.querySelector("#menuChoose").onclick = () => { menuPage.choosing = true; render(); };
   const body = page.querySelector("#internalBody");
   if (menuPage.choosing || menuPage.tab === "menu") await renderMenuPage(body);
+  else if (menuPage.tab === "prices") await renderMenuPrices(body);
   else if (menuPage.tab === "discounts") await renderDiscounts(body);
   else await renderTeamNumbers(body);
 }
@@ -4206,6 +4207,50 @@ async function renderMenuPage(page) {
     if (b.dataset.brand) menuPage.brand = Number(b.dataset.brand); else menuPage.outlet = Number(b.dataset.outlet);
     render();
   };
+}
+
+// the same outlet's two menus next to each other: which dishes cost more on one app. A click on an outlet opens its dishes
+async function renderMenuPrices(page) {
+  const d = await api("/staff/menu-prices");
+  if (!page.isConnected) return;
+  brandPicker([...new Map([...d.outlets].sort((a, b) => a.brand.localeCompare(b.brand)).map((o) => [o.brand_id, { id: o.brand_id, name: o.brand }])).values()]);
+  const rows = d.outlets.filter((o) => !menuPage.brand || o.brand_id === menuPage.brand);
+  const read = rows.filter((o) => !Object.keys(o.missing).length), PN = { zomato: "Zomato", swiggy: "Swiggy" };
+  const sum = (k) => read.reduce((n, o) => n + o[k], 0);
+  const money = (v) => `₹${inr.format(v)}`;
+  const state_ = (o) => (Object.keys(o.missing).length || !o.both ? "none" : o.differ ? "bad" : "good");
+  const why = (o) => Object.entries(o.missing).map(([p, t]) => `${PN[p]} ${t}`).join(", ") || "No dish has the same name on both";
+  page.innerHTML = `<p class="muted">Each outlet's Zomato and Swiggy menus, dish by dish. Prices are menu prices before offers; a dish with sizes is compared on its starting price.</p>
+    <div class="act-tiles"><div class="act-tile"><span class="muted">Outlets compared</span><b>${read.length} / ${rows.length}</b></div>
+      <div class="act-tile"><span class="muted">Dishes on both apps</span><b>${inr.format(sum("both"))}</b></div>
+      <div class="act-tile"><span class="muted">Priced differently</span><b style="${sum("differ") ? "color:var(--red)" : ""}">${inr.format(sum("differ"))}</b></div></div>
+    <div class="card" style="margin-top:14px"><div class="card-head"><h3>Outlets</h3><button class="btn light" id="mpXlsx">Download Excel</button></div>
+    ${rows.length ? `<p class="mn-legend"><span class="mn-key mn-bad"></span>Prices differ <span class="mn-key mn-good"></span>All the same <span class="mn-key mn-none"></span>Can't compare yet · click a row for the dishes</p>
+      <div class="table-wrap"><table class="mn-table"><thead><tr><th>Outlet</th><th class="num">Dishes on both</th><th class="num">Priced differently</th><th class="num">Zomato costs more</th><th class="num">Swiggy costs more</th></tr></thead><tbody>
+      ${rows.map((o) => { const st = state_(o); return `<tr class="mn-row mn-${st}" data-mp="${o.id}"><td class="mn-name"><b>${esc(o.brand)}</b><div class="muted">${esc(outletTitle(o))}</div></td>
+        ${st === "none" ? `<td colspan="4"><span class="muted">${esc(why(o))}</span></td>` : `<td class="num">${o.both}</td><td class="num">${o.differ ? `<span class="mn-wrong">${o.differ}</span>` : '<span class="mn-fine">None</span>'}</td>
+        <td class="num">${o.zomato_higher || "–"}</td><td class="num">${o.swiggy_higher || "–"}</td>`}</tr>`; }).join("")}</tbody></table></div>`
+      : '<p class="muted">No restaurant is being watched. Press Choose restaurants to pick them.</p>'}</div>`;
+  page.querySelector("#mpXlsx").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/menu-prices/xlsx", menuPage.brand ? { brand: menuPage.brand } : {}, "zomato-vs-swiggy-prices"));
+  const cells = (x) => `<td class="num">${money(x.zomato)}</td><td class="num">${money(x.swiggy)}</td><td class="num"><b class="ld-weak">${PN[x.diff > 0 ? "swiggy" : "zomato"]} +${money(Math.abs(x.diff))}</b> <div class="muted">${Math.abs(x.pct)}% ${x.diff > 0 ? "more" : "less"} on Swiggy</div></td>`;
+  const table = (list, two) => `<div class="table-wrap"><table class="ov-table"><thead><tr><th>${two ? "Name on Zomato" : "Dish"}</th>${two ? "<th>Name on Swiggy</th>" : ""}<th class="num">Zomato</th><th class="num">Swiggy</th><th class="num">Costs more on</th></tr></thead><tbody>
+    ${list.map((x) => `<tr><td>${esc(x.dish)}</td>${two ? `<td>${esc(x.swiggy_name)}</td>` : ""}${x.diff ? cells(x) : `<td class="num">${money(x.zomato)}</td><td class="num">${money(x.swiggy)}</td><td class="num muted">Same</td>`}</tr>`).join("")}</tbody></table></div>`;
+  const alone = (list, name) => list.length ? `<details class="mn-pick"><summary><b>Only on ${name}</b> <span class="muted">${list.length} dish${list.length === 1 ? "" : "es"}</span></summary><div class="mn-outs">${list.map((x) => `<span>${esc(x.dish)} <span class="muted">${money(x.price)}</span></span>`).join("")}</div></details>` : "";
+  page.querySelectorAll("[data-mp]").forEach((tr) => tr.addEventListener("click", async () => {
+    const open = tr.nextElementSibling;
+    if (open?.matches(".mp-detail")) return open.remove();
+    const o = rows.find((x) => String(x.id) === tr.dataset.mp);
+    if (Object.keys(o.missing).length) return;
+    tr.insertAdjacentHTML("afterend", '<tr class="mp-detail"><td colspan="5"><p class="muted">Loading…</p></td></tr>');
+    const cell = tr.nextElementSibling.firstElementChild;
+    try {
+      const x = await api("/staff/menu-prices", { outlet: o.id });
+      cell.innerHTML = `<p class="muted">Zomato menu read ${timeAgo(x.checked.zomato)} · Swiggy menu read ${timeAgo(x.checked.swiggy)}</p>
+        ${x.differ.length ? table(x.differ) : `<p class="muted">${x.both ? `All ${x.both} dishes on both apps have the same price.` : "No dish has the same name on both apps."}</p>`}
+        ${x.close.length ? `<h4 class="act-sub">Similar names, please check <span class="muted">not counted above</span></h4>${table(x.close, true)}` : ""}
+        ${alone(x.only_zomato, "Zomato")}${alone(x.only_swiggy, "Swiggy")}`;
+    } catch (err) { cell.innerHTML = `<p class="muted">${esc(userMessage(err))}</p>`; }
+  }));
 }
 
 // the whole menu report as an Excel file behind a link that needs no login (7 days), with a short summary, for anyone: WhatsApp, mail, or copied

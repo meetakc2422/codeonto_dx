@@ -40,6 +40,7 @@ from apps.competition import api as competition
 from apps.competition import head_to_head, market_api, market_export, offers_api, photos
 from apps.competition import menu_changes_api
 from apps.competition import menu_report
+from apps.competition import price_compare
 from apps.activity import api as activity
 from apps.consult import api as consult
 from apps.consult import menu_api as consult_menu
@@ -94,6 +95,8 @@ api = [
     path("staff/menu-watch", menu_changes_api.menu_watch),
     path("staff/menu-report/share", menu_report.share),
     path("staff/menu-notes", menu_changes_api.menu_note),
+    path("staff/menu-prices", price_compare.menu_prices),
+    path("staff/menu-prices/xlsx", price_compare.menu_prices_xlsx),
     path("staff/team-numbers", menu_changes_api.team_numbers),
     path("staff/menu-changes", menu_changes_api.menu_changes),
     path("staff/menu-changes/<int:change_id>", menu_changes_api.menu_change_ok),
