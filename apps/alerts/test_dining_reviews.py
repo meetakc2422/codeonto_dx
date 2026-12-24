@@ -1,8 +1,11 @@
+import io
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from django.core import mail
+from django.core.management import call_command
 from django.test import TestCase
+from openpyxl import load_workbook
 
 from apps.alerts import dining_reviews
 from apps.alerts.models import AlertDelivery
@@ -55,7 +58,28 @@ class DiningReviewReportTests(TestCase):
         dining_reviews.run(NOW)
         dining_reviews.run(NOW + timedelta(minutes=30))
         self.assertEqual([m.to for m in mail.outbox], [["ops@example.com"]])
-        self.assertIn("Stale &lt;b&gt;avocado", mail.outbox[0].alternatives[0][0])
+        self.assertIn("2★ Asha: Stale <b>avocado</b> (No reply yet)", mail.outbox[0].body)
+        self.assertIn('<td valign="top">Stale &lt;b&gt;avocado&lt;/b&gt;</td>', mail.outbox[0].alternatives[0][0])
+
+    def test_the_excel_holds_every_review_as_words(self):
+        self.person()
+        self.review(rating=1, body="=1+1 bad\x0b food")
+        self.review(outlet=self.noida, rating=3)
+        dining_reviews.run(NOW)
+        name, data, _ = mail.outbox[0].attachments[0]
+        self.assertEqual(name, "Chelvies Coffee dining reviews 22 Dec 2026.xlsx")
+        ws = load_workbook(io.BytesIO(data)).active
+        rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+        self.assertEqual(rows[0], [datetime(2026, 12, 22, 10, 0), "Chelvies Coffee", "CP", 1, "Asha", "=1+1 bad food", "No reply yet", None])
+        self.assertEqual((len(rows), rows[1][2], ws["F2"].data_type), (2, "Noida", "s"))
+
+    def test_a_sample_goes_to_one_address_and_is_not_counted(self):
+        self.review()
+        out = io.StringIO()
+        call_command("send_daily_reports", dining_sample="chelvies", to="me@example.com", day="2026-12-22", stdout=out)
+        self.assertIn("sample sent, 1 dining review", out.getvalue())
+        self.assertEqual([m.to for m in mail.outbox], [["me@example.com"]])
+        self.assertEqual(AlertDelivery.objects.count(), 0)
 
     def test_each_person_gets_only_their_outlets(self):
         self.person("cp@example.com", outlets=[self.cp])
