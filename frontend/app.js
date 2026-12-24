@@ -4269,7 +4269,8 @@ function drawPortfolioBody(page) {
     return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}">${pfFmt(v, m)}</td>`;
   }).join("");
   const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id);
-  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(client.name)} · ${esc(outlet.name)}">${esc(outlet.name)}</td>`
+  const outletMain = (o) => [o.outlet, o.area && o.area.toLowerCase() !== (o.outlet || "").toLowerCase() ? o.area : ""].filter(Boolean).join(" · ") || o.name;
+  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}</span><small>${esc([outlet.brand, outlet.city].filter(Boolean).join(" · "))}</small></td>`
     : `<td class="pf-name" title="${esc(client.name)}">${client.outlets?.length ? `<button class="pf-tog" data-tog="${client.id}" title="${isOpen(client) ? "Hide" : "Show"} this client's ${client.outlets.length} outlet${client.outlets.length === 1 ? "" : "s"}">${isOpen(client) ? "▾" : "▸"}</button>` : ""}${esc(client.name)}${client.outlets?.length ? ` <small class="muted">${client.outlets.length}</small>` : ""}</td>`;
   const line = (client, r, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}
     <td class="pf-sum">${pfFmt(r.day, m)}</td><td class="pf-lw">${pfFmt(r.lw, m)}</td><td class="pf-lw">${pfChangeCell(r.dl, m)}</td><td class="pf-lm">${pfFmt(r.lm, m)}</td><td class="pf-lm">${pfChangeCell(r.dlm, m)}</td><td class="pf-sum">${pfFmt(r.wtd, m)}</td><td class="pf-sum">${pfFmt(r.mtd, m)}</td>

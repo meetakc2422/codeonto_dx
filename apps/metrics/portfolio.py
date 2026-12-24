@@ -82,6 +82,14 @@ def read_params(request, today: date | None = None) -> tuple[date, date]:
     return month, ref
 
 
+def _outlet(oid: int, o, series: dict) -> dict:
+    """An outlet row: the full name, and its parts so the page and the Excel can show brand, city and subzone apart."""
+    if o is None:
+        return {"id": oid, "name": f"Outlet {oid}", "brand": "", "outlet": "", "area": "", "city": "", "series": series}
+    return {"id": oid, "name": o.display_name, "brand": o.brand.name, "outlet": (o.outlet_name or "").strip(), "area": (o.area or "").strip(),
+            "city": (o.city or "").strip(), "series": series}
+
+
 def build(month: date, ref: date, today: date | None = None, platform: str | None = None) -> dict:
     today = today or date.today()
     last = min(month_days(month)[-1], today)
@@ -106,7 +114,7 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
             for metric, v in zip(METRICS, values):
                 if v is not None:
                     row[metric][index[day]] = round(float(v), 2)
-    labels = {o.id: o.display_name for o in BrandOutlet.objects.filter(id__in={oid for c in per_outlet.values() for oid in c}).select_related("brand")}
+    labels = {o.id: o for o in BrandOutlet.objects.filter(id__in={oid for c in per_outlet.values() for oid in c}).select_related("brand")}
     shown = lambda sr: any(v is not None for vals in sr.values() for v in vals[index[shown_from]:])
     clients = []
     for cid, outlets in per_outlet.items():
@@ -118,8 +126,7 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
                         total[m][i] = round((total[m][i] or 0) + v, 2)
         if not shown(total):
             continue
-        listed = sorted(({"id": oid, "name": labels.get(oid, f"Outlet {oid}"), "series": sr} for oid, sr in outlets.items() if shown(sr)),
-                        key=lambda o: o["name"].lower())
+        listed = sorted((_outlet(oid, labels.get(oid), sr) for oid, sr in outlets.items() if shown(sr)), key=lambda o: o["name"].lower())
         clients.append({"id": cid, "name": names[cid], "series": total, "outlets": listed})
     clients.sort(key=lambda c: c["name"].lower())
     return {"month": month.isoformat()[:7], "ref": ref.isoformat(), "days": [d.isoformat() for d in days],
@@ -213,21 +220,21 @@ def portfolio_xlsx(request):
         ws.append([f"{label}, {month.strftime('%B %Y')}, compared on {long(d['ref'])}" + (f" ({platform.title()} only)" if platform else " (Zomato and Swiggy)")])
         ws["A1"].font = Font(bold=True, size=13)
         ws.append([])
-        ws.append(["Client", "Outlet", f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week",
+        ws.append(["Client", "Brand", "City", "Subzone", "Outlet", f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week",
                    f"{long(last_month)} (same date last month)", "Change vs last month", "WTD (week so far)", "MTD (month so far)",
                    "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"] + [long(days[i]) for i in month_days_idx])
         for c in ws[3]:
             c.font, c.fill = head_font, head_fill
-        ws.freeze_panes = "C4"
+        ws.freeze_panes = "F4"
 
-        def put(client_name, outlet_name, series, bold=False):
+        def put(client_name, parts, series, bold=False):
             f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
             per_day = [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
-            ws.append([client_name, outlet_name, *f, *per_day])
+            ws.append([client_name, *parts, *f, *per_day])
             row = ws.max_row
-            for col in range(3, 3 + 11 + len(per_day)):
+            for col in range(6, 6 + 11 + len(per_day)):
                 cell = ws.cell(row=row, column=col)
-                cell.number_format = "+0%;-0%;0%" if col in (5, 7, 12, 13) else fmt[kind]
+                cell.number_format = "+0%;-0%;0%" if col in (8, 10, 15, 16) else fmt[kind]
             if bold:
                 for c in ws[row]:
                     c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="EAF7EF")
@@ -238,14 +245,15 @@ def portfolio_xlsx(request):
                 for i, v in enumerate(c["series"][k]):
                     if v is not None:
                         total[k][i] = (total[k][i] or 0) + v
-        put(f"All clients ({len(d['clients'])})", "", total, bold=True)
+        put(f"All clients ({len(d['clients'])})", ["", "", "", ""], total, bold=True)
         for c in d["clients"]:
-            put(c["name"], "All outlets", c["series"], bold=True)
+            put(c["name"], ["", "", "", "All outlets"], c["series"], bold=True)
             for o in c["outlets"]:
-                put(c["name"], o["name"], o["series"])
-        ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 28, 40
-        for i in range(3, 14 + len(month_days_idx)):
-            ws.column_dimensions[get_column_letter(i)].width = 16 if i < 14 else 12
+                put(c["name"], [o["brand"], o["city"], o["area"], o["outlet"] or o["name"]], o["series"])
+        for col, w in zip("ABCDE", (28, 22, 16, 22, 28)):
+            ws.column_dimensions[col].width = w
+        for i in range(6, 17 + len(month_days_idx)):
+            ws.column_dimensions[get_column_letter(i)].width = 16 if i < 17 else 12
     buf = BytesIO()
     wb.save(buf)
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
