@@ -2084,6 +2084,19 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .pf-table td.pf-ref, .pf-table th.pf-ref { background: #fdf0e8; }
 .pf-table thead th.pf-ref { background: #fadbc8; color: var(--blue); }
 .pf-table td.pf-none { color: #b8c0cc; }
+.act-bar [hidden] { display: none !important; }
+.pf-split td.pf-z { background: #fff6f7; }
+.pf-split td.pf-s { background: #fff8f0; }
+.pf-split th.pf-z { background: #fde8eb; }
+.pf-split th.pf-s { background: #ffefdc; }
+.pf-split th { text-align: center; }
+.pf-split th.pf-name { text-align: left; }
+.pf-split th.pf-grp { border-left: 2px solid var(--border); }
+.pf-split tbody tr > :nth-child(3n+2) { border-left: 2px solid var(--border); }
+.pf-split thead tr:nth-child(2) > :nth-child(3n+1) { border-left: 2px solid var(--border); }
+.pf-split .pill-icon { width: 20px; height: 20px; margin: 0; vertical-align: middle; }
+.pf-basis { margin: 4px 2px 10px; }
+#pfSplit .pill-icon { width: 18px; height: 18px; margin: 0 2px 0 0; vertical-align: -4px; }
 .pf-period { position: relative; display: inline-block; }
 .pf-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 300px; display: grid; gap: 12px; padding: 14px; background: #fff; border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 12px 32px rgba(15, 23, 42, .18); }
 .pf-pop[hidden] { display: none; }

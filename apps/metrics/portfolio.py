@@ -185,7 +185,7 @@ def portfolio(request):
     platform = request.query_params.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
-    return Response(build(month, ref, platform=platform, start=start))
+    return Response(build(month, ref, platform=platform, start=start, split=request.query_params.get("split") == "1"))
 
 
 # the page's metrics, for the Excel: kind says how a figure is shown; num/den make a ratio of two other series

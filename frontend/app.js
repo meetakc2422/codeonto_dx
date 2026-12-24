@@ -4183,7 +4183,7 @@ async function menuOutlet(outlet) {
 
 // ---------- staff: which clients open the reports we send ----------
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
-const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false };
+const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day" };
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4286,7 +4286,23 @@ function drawPortfolioBody(page) {
   const refLabel = d.ref_index == null ? "–" : new Date(d.ref + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastWeekLabel = d.ref_index == null ? "–" : new Date(pfShift(d.ref, -7) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastMonthLabel = d.ref_index == null ? "–" : new Date(pfMonthBack(d.ref) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
-  page.querySelector("#pfBody").innerHTML = rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
+  const SPLIT = [["net_sales", "Net sales", "inr"], ["orders", "Orders", "count"], ["ad_spend", "Ad spend", "inr"], ["ad_sales", "Ad sales", "inr"]];
+  const logos = { zomato: '<img class="pill-icon" src="assets/zomato.png" alt="Zomato" title="Zomato">', swiggy: '<img class="pill-icon" src="assets/swiggy.png" alt="Swiggy" title="Swiggy">' };
+  const splitTable = () => {
+    const r = d.ref_index, none = Object.fromEntries(d.metrics.map((k) => [k, d.days.map(() => null)]));
+    const [lo, hi] = r == null ? [0, -1] : { day: [r, r], wtd: [d.week_from, r], mtd: [d.month_from, r], range: [d.range_from ?? d.month_from, r] }[portfolioPage.basis] || [r, r];
+    const val = (series, k) => pfRange(series, { key: k }, lo, hi).value;
+    const sum = (list) => Object.fromEntries(d.metrics.map((k) => [k, d.days.map((_, i) => { let s = 0, any = false; for (const x of list) { const v = x[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; })]));
+    const trio = (e) => SPLIT.map(([k, , kind]) => { const m = { kind }; return `<td class="pf-z">${pfFmt(val(e.platforms?.zomato || none, k), m)}</td><td class="pf-s">${pfFmt(val(e.platforms?.swiggy || none, k), m)}</td><td class="pf-sum">${pfFmt(val(e.series, k), m)}</td>`; }).join("");
+    const row = (client, e, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}${trio(e)}</tr>`;
+    const total = { id: 0, name: `All clients (${clients.length})`, series: sum(clients.map((c) => c.series)), platforms: { zomato: sum(clients.map((c) => c.platforms?.zomato || none)), swiggy: sum(clients.map((c) => c.platforms?.swiggy || none)) } };
+    const body = clients.map((c) => row(c, c, "", null) + (isOpen(c) ? c.outlets.map((o) => row(c, o, "pf-outlet", o)).join("") : "")).join("");
+    return `<div class="pf-wrap"><table class="pf-table pf-split"><thead><tr><th class="pf-name" rowspan="2">Client</th>${SPLIT.map(([, l]) => `<th class="pf-grp" colspan="3">${l}</th>`).join("")}</tr>
+      <tr>${SPLIT.map(() => `<th class="pf-z">${logos.zomato}</th><th class="pf-s">${logos.swiggy}</th><th>Total</th>`).join("")}</tr></thead>
+      <tbody>${row(total, total, "pf-total", null)}${body}</tbody></table></div>`;
+  };
+  const basisLabel = { day: refLabel, wtd: "the week so far", mtd: "the month so far", range: "the whole range" }[portfolioPage.basis];
+  page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other.</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
       ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>the day</small>`)}${th("lw", `${lastWeekLabel}<small>same day last week</small>`, "pf-lw")}${th("dl", "Change<small>vs last week</small>", "pf-lw")}${th("lm", `${lastMonthLabel}<small>same date last month</small>`, "pf-lm")}${th("dlm", "Change<small>vs last month</small>", "pf-lm")}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
       <th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}${ranged ? th("rt", "Range total<small>all days picked</small>") + "<th>Range avg<small>per day</small></th>" : ""}${dayHead}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>`
@@ -4304,6 +4320,11 @@ function drawPortfolioBody(page) {
     portfolioPage.open.has(id) ? portfolioPage.open.delete(id) : portfolioPage.open.add(id);
     drawPortfolioBody(page);
   }));
+  const sp = portfolioPage.split, ranged2 = d.range_from != null;
+  if (!ranged2 && portfolioPage.basis === "range") portfolioPage.basis = "day";
+  page.querySelector("#pfSplit").className = `btn ${sp ? "blue" : "light"}`;
+  page.querySelector("#pfMetrics").hidden = sp; page.querySelector("#pfPlats").hidden = sp; page.querySelector("#pfBasis").hidden = !sp; page.querySelector("#pfDays").hidden = sp;
+  page.querySelectorAll("[data-basis]").forEach((b) => { b.hidden = b.dataset.basis === "range" && !ranged2; b.className = `btn ${b.dataset.basis === portfolioPage.basis ? "blue" : "light"}`; });
   const daysBtn = page.querySelector("#pfDays");
   if (daysBtn) { daysBtn.textContent = portfolioPage.collapsed ? "Show all days" : "Hide other days"; daysBtn.className = `btn ${portfolioPage.collapsed ? "blue" : "light"}`; }
   const allBtn = page.querySelector("#pfOutlets");
@@ -4330,6 +4351,7 @@ async function loadPortfolio(page) {
     if (portfolioPage.ref) qs.set("date", portfolioPage.ref);
   }
   if (portfolioPage.platform) qs.set("platform", portfolioPage.platform);
+  if (portfolioPage.split) qs.set("split", "1");
   portfolioPage.data = await api(`/staff/portfolio${qs.toString() ? `?${qs}` : ""}`);
   portfolioPage.month = portfolioPage.data.month;
   portfolioPage.ref = portfolioPage.data.ref;
@@ -4345,8 +4367,10 @@ async function loadPortfolio(page) {
 async function renderPortfolio(page) {
   page.innerHTML = `<div class="page-head"><h2>Client portfolio</h2><p class="muted">Every client on one sheet, a column for each day. Click a day to compare it with the same day last week, the same date last month, and the week and month so far (weeks run Monday to Sunday).
       Zomato and Swiggy are added together unless you pick one: net sales is Zomato sales less its discounts plus Swiggy net sales; gross sales is Zomato sales plus Swiggy net sales and discounts. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can look low. A dash means no figures for that day yet.</p></div>
-    <div class="act-pick act-bar"><div class="seg">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>
-      <div class="seg">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>
+    <div class="act-pick act-bar"><button class="btn light" id="pfSplit" title="One row per client with Zomato and Swiggy next to each other for net sales, orders, ad spend and ad sales"><img class="pill-icon" src="assets/zomato.png" alt=""><img class="pill-icon" src="assets/swiggy.png" alt=""> Side by side</button>
+      <div class="seg" id="pfBasis" hidden>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Whole range"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}</div>
+      <div class="seg" id="pfMetrics">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>
+      <div class="seg" id="pfPlats">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>
       <div class="pf-period"><button class="btn light" id="pfPeriod" title="Pick a month, a date range or a quick period"></button>
         <div class="pf-pop" id="pfPop" hidden>
           <div class="pf-presets">${[["7", "Last 7 days"], ["14", "Last 14 days"], ["30", "Last 30 days"], ["tm", "This month"], ["lm", "Last month"]].map(([k, l]) => `<button class="btn light" data-preset="${k}">${l}</button>`).join("")}</div>
@@ -4401,6 +4425,15 @@ async function renderPortfolio(page) {
     if (from > to) return toast("The first date is after the last date.");
     goRange(from, to);
   });
+  page.querySelector("#pfSplit").addEventListener("click", () => {
+    portfolioPage.split = !portfolioPage.split;
+    if (portfolioPage.split) {
+      portfolioPage.platform = "";
+      page.querySelectorAll("[data-platform]").forEach((x) => { x.className = `btn ${x.dataset.platform === "" ? "blue" : "light"}`; });
+      reload();  // the platforms apart are only fetched when asked for
+    } else drawPortfolioBody(page);
+  });
+  page.querySelectorAll("[data-basis]").forEach((b) => b.addEventListener("click", () => { portfolioPage.basis = b.dataset.basis; drawPortfolioBody(page); }));
   page.querySelector("#pfDays").addEventListener("click", () => { portfolioPage.collapsed = !portfolioPage.collapsed; drawPortfolioBody(page); });
   await loadPortfolio(page);
 }

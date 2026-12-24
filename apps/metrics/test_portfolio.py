@@ -207,6 +207,18 @@ class PortfolioTests(TestCase):
         self.assertEqual(c.get("/api/staff/portfolio/xlsx", {"from": "2026-12-10", "to": "2026-12-01"}).status_code, 400)
         self.assertEqual(c.get("/api/staff/portfolio/xlsx", {"from": "2025-01-01", "to": "2026-12-16"}).status_code, 400)
 
+    def test_page_can_ask_for_zomato_and_swiggy_apart(self):
+        c = APIClient()
+        c.force_authenticate(self.user)
+        plain = c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16"}).json()
+        self.assertNotIn("platforms", plain["clients"][0])  # the usual page stays light
+        d = c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16", "split": "1"}).json()
+        alpha = next(x for x in d["clients"] if x["name"] == "Alpha Foods")
+        i = d["days"].index("2026-12-16")
+        self.assertEqual((alpha["platforms"]["zomato"]["net_sales"][i], alpha["platforms"]["swiggy"]["net_sales"][i]), (900, 500))
+        self.assertEqual(alpha["series"]["net_sales"][i], 1400)
+        self.assertEqual(alpha["outlets"][0]["platforms"]["zomato"]["orders"][i], 10)
+
     def test_page_data_for_a_date_range(self):
         c = APIClient()
         c.force_authenticate(self.user)
