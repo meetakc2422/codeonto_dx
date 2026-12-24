@@ -78,9 +78,9 @@ class PortfolioTests(TestCase):
     def test_the_days_cover_the_week_when_it_starts_in_the_month_before(self):
         # 2 Dec 2026 is a Wednesday: its week started on Monday 30 Nov
         s = self.sheet(ref=date(2026, 12, 2))
-        self.assertEqual(s["days"][0], "2026-11-23")  # a week before the week so far, for the same-weekday-last-week comparison
-        self.assertEqual(s["month_from"], 8)
-        self.assertEqual(s["week_from"], 7)
+        self.assertEqual(s["days"][0], "2026-11-01")  # the month before is loaded whole, for the last-week and last-month comparisons
+        self.assertEqual(s["month_from"], 30)
+        self.assertEqual(s["week_from"], 29)
         self.assertEqual(s["days"][s["ref_index"]], "2026-12-02")
 
     def test_the_sheet_stops_at_today(self):

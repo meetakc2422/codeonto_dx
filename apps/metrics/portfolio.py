@@ -86,9 +86,11 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     today = today or date.today()
     last = min(month_days(month)[-1], today)
     week_start = ref - timedelta(days=ref.weekday())  # weeks run Monday to Sunday
-    first = min(month, week_start - timedelta(days=7))  # a week earlier than the week so far: the same weekday last week is compared too
+    # the month before is loaded whole too: the same weekday last week and the same date last month are compared with each day
+    first = min((month - timedelta(days=1)).replace(day=1), week_start - timedelta(days=7))
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     index = {d: i for i, d in enumerate(days)}
+    shown_from = min(month, week_start)  # a client with figures only before this (the earlier days are there for comparing) is not listed
     from apps.outlets.models import Client
 
     names = dict(Client.objects.filter(is_demo=False).values_list("id", "name"))
@@ -102,7 +104,8 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
             for metric, v in zip(METRICS, values):
                 if v is not None:
                     row[metric][index[day]] = round(float(v), 2)
-    clients = [{"id": cid, "name": names[cid], "series": s} for cid, s in series.items()]
+    clients = [{"id": cid, "name": names[cid], "series": s} for cid, s in series.items()
+               if any(v is not None for vals in s.values() for v in vals[index[shown_from]:])]
     clients.sort(key=lambda c: c["name"].lower())
     return {"month": month.isoformat()[:7], "ref": ref.isoformat(), "days": [d.isoformat() for d in days],
             "month_from": index.get(month, 0), "week_from": index[week_start], "ref_index": index.get(ref),
