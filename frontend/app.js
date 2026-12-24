@@ -4276,6 +4276,8 @@ function pfFmt(v, m, full) {
   if (m.kind === "x") return `${v.toFixed(2)}x`;
   return `${v.toFixed(1)}%`;
 }
+// a figure's cell: shown short (₹1.78 L), the full amount on hover (₹1,78,214)
+const pfCell = (v, m, cls = "", after = "") => `<td class="${cls}"${v == null ? "" : ` title="${esc(pfFmt(v, m, true))}"`}>${pfFmt(v, m)}${after}</td>`;
 const pfDelta = (day, base) => (day == null || !base ? null : ((day - base) / Math.abs(base)) * 100);
 function pfDeltaCell(pct, m) {
   if (pct == null) return '<span class="muted">–</span>';
@@ -4334,8 +4336,8 @@ function drawPortfolioBody(page) {
   const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}</span>${outletDetail(outlet) ? `<small>${esc(outletDetail(outlet))}</small>` : ""}</td>`
     : `<td class="pf-name" title="${esc(client.name)}">${client.outlets?.length ? `<button class="pf-tog" data-tog="${client.id}" title="${isOpen(client) ? "Hide" : "Show"} this client's ${client.outlets.length} outlet${client.outlets.length === 1 ? "" : "s"}">${isOpen(client) ? "▾" : "▸"}</button>` : ""}${esc(client.name)}${client.outlets?.length ? ` <small class="muted">${client.outlets.length}</small>` : ""}</td>`;
   const line = (client, r, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}
-    <td class="pf-sum">${pfFmt(r.day, m)}</td><td class="pf-lw">${pfFmt(r.lw, m)}</td><td class="pf-lw">${pfChangeCell(r.dl, m)}</td><td class="pf-lm">${pfFmt(r.lm, m)}</td><td class="pf-lm">${pfChangeCell(r.dlm, m)}</td><td class="pf-sum">${pfFmt(r.wtd, m)}</td><td class="pf-sum">${pfFmt(r.mtd, m)}</td>
-    <td>${m.num ? "–" : pfFmt(r.wtdAvg, m)}</td><td>${m.num ? "–" : pfFmt(r.mtdAvg, m)}</td><td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>${ranged ? `<td class="pf-sum">${pfFmt(r.rt, m)}</td><td>${m.num ? "–" : pfFmt(r.ra, m)}</td>` : ""}${cells(outlet || client, r)}</tr>`;
+    ${pfCell(r.day, m, "pf-sum")}${pfCell(r.lw, m, "pf-lw")}<td class="pf-lw">${pfChangeCell(r.dl, m)}</td>${pfCell(r.lm, m, "pf-lm")}<td class="pf-lm">${pfChangeCell(r.dlm, m)}</td>${pfCell(r.wtd, m, "pf-sum")}${pfCell(r.mtd, m, "pf-sum")}
+    ${pfCell(m.num ? null : r.wtdAvg, m)}${pfCell(m.num ? null : r.mtdAvg, m)}<td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>${ranged ? `${pfCell(r.rt, m, "pf-sum")}${pfCell(m.num ? null : r.ra, m)}` : ""}${cells(outlet || client, r)}</tr>`;
   const bySort = (a, b) => { const x = pick(a), y = pick(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; };
   const outletRows = (c) => !isOpen(c) ? "" : c.outlets.map((o) => ({ client: o, ...pfRow(o, m, d) })).sort((a, b) => key === "name" ? a.client.name.localeCompare(b.client.name) * dir : bySort(a, b))
     .map((r) => line(c, r, "pf-outlet", r.client)).join("");
@@ -4355,7 +4357,7 @@ function drawPortfolioBody(page) {
     const canCompare = plo >= 0 && phi >= plo;
     const prior = (series, k) => (canCompare ? pfRange(series, { key: k }, plo, phi).value : null);
     const sum = (list) => Object.fromEntries(d.metrics.map((k) => [k, d.days.map((_, i) => { let s = 0, any = false; for (const x of list) { const v = x[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; })]));
-    const figure = (series, k, m, cls) => { const v = val(series, k); return `<td class="${cls}">${pfFmt(v, m)}${canCompare ? `<span class="pf-sub">${pfChangeCell(pfDelta(v, prior(series, k)), m)}</span>` : ""}</td>`; };
+    const figure = (series, k, m, cls) => { const v = val(series, k); return pfCell(v, m, cls, canCompare ? `<span class="pf-sub">${pfChangeCell(pfDelta(v, prior(series, k)), m)}</span>` : ""); };
     const trio = (e) => SPLIT.map(([k, , kind]) => { const m = { kind, neutral: k === "ad_spend" || k === "discounts" };
       return figure(e.platforms?.zomato || none, k, m, "pf-z") + figure(e.platforms?.swiggy || none, k, m, "pf-s") + figure(e.series, k, m, "pf-sum"); }).join("");
     // availability: the online % each platform reports, averaged over the outlets and days picked (carried as a sum and a count, so a client is exactly its outlets)
