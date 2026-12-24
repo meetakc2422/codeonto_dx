@@ -92,7 +92,11 @@ def fetch_orders(cookies: dict, res_ids: list[str], day, today=None) -> list[dic
     out, postback = [], ""
     for _ in range(MAX_PAGES):
         data = retry.call(lambda: _fetch_page(cookies, res_ids, day, postback), "zomato rejected_orders", slow=(RateLimited,))
-        out += [o for o in (parse_order(s, today or day) for s in data.get("snippets") or []) if o]
+        listed = data.get("snippets") or []
+        read = [o for o in (parse_order(s, today or day) for s in listed) if o]
+        if len(read) < len(listed):
+            log.error("zomato rejected_orders: %s of %s listed orders could not be read; Zomato may have changed the page", len(listed) - len(read), len(listed))
+        out += read
         postback = data.get("postbackParams") or ""
         if not data.get("hasMore"):
             break
@@ -160,6 +164,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                 have = {r["order_id"] for r in cur.fetchall()}
             new = [o for o in orders if o["order_id"] not in have]
             if not new:
+                log.info("zomato rejected_orders %s: %s outlets asked, %s order(s) listed today, none new", name, len(ids), len(orders))
                 continue
             owner = {}
             if len(ids) == 1:
@@ -183,3 +188,53 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if saved:
         notify.send(("rejected",))  # WhatsApp / email to the people who ticked it (Alerts settings)
     return ok
+
+
+def explain(brand: str) -> None:
+    """`python -m zomato.rejected_orders "brand name"`: what Zomato's order history answers for a brand's outlets today, asked all
+    together, a few at a time and one by one. Only reads: nothing is saved or sent, and no customer details are shown."""
+    day = datetime.now(IST).date()
+    with db.transaction() as cur:
+        cur.execute("""SELECT bo.zomato_res_id AS res_id, z.area, a.label AS login FROM brand_outlets bo
+                       JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id JOIN brands b ON b.id = bo.brand_id
+                       JOIN platform_accounts a ON a.id = z.account_id
+                       WHERE bo.is_active AND z.is_active AND b.name ILIKE %s ORDER BY a.label, z.area""", (f"%{brand}%",))
+        stores = cur.fetchall()
+    if not stores:
+        print(f"No outlet of a brand like '{brand}' is on one of our Zomato logins")
+        return
+
+    def ask(cookies, ids, states):
+        """'listed, readable, statuses' of the first page (10 orders at most)."""
+        global STATES
+        kept, STATES = STATES, states
+        try:
+            data = _fetch_page(cookies, ids, day, "")
+        except Exception as e:  # noqa: BLE001  shown, so the other questions still get asked
+            return f"{type(e).__name__}: {str(e)[:120]}"
+        finally:
+            STATES = kept
+            time.sleep(0.7)
+        got = data.get("snippets") or []
+        tags = [plain((x.get("primaryTag") or {}).get("label")) for x in got]
+        said = "" if got else f" | answer has: {', '.join(sorted(data))[:120]} {str(data.get('message') or data.get('status') or '')[:80]}"
+        return f"{len(got)} listed, {sum(bool(parse_order(x, day)) for x in got)} readable{', more' if data.get('hasMore') else ''} {dict((t, tags.count(t)) for t in tags) or ''}{said}"
+
+    for login in dict.fromkeys(s["login"] for s in stores):
+        with db.transaction() as cur:
+            cookies = _cookies(db.load_credentials(db.get_account(cur, "zomato", login)))
+        mine = [s for s in stores if s["login"] == login]
+        ids = [str(s["res_id"]) for s in mine]
+        print(f"LOGIN {login}, {day}: {len(ids)} outlets")
+        for n in sorted({len(ids), min(10, len(ids)), min(5, len(ids)), min(3, len(ids))}, reverse=True):
+            print(f"  first {n} together | rejected: {ask(cookies, ids[:n], STATES)} | any status: {ask(cookies, ids[:n], '')}")
+        for s in mine:
+            print(f"  {s['area']} ({s['res_id']}) | rejected: {ask(cookies, [str(s['res_id'])], STATES)} | any status: {ask(cookies, [str(s['res_id'])], '')}")
+
+
+if __name__ == "__main__":
+    import sys
+
+    if not sys.argv[1:]:
+        sys.exit('Which brand? e.g. python -m zomato.rejected_orders "cake o clock"')
+    explain(" ".join(sys.argv[1:]))
