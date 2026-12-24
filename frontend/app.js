@@ -4035,21 +4035,28 @@ function outletTitle(o) {
 }
 
 // red: something is missing or changed. green: all good. grey: no menu of it has been read yet
-function menuCard(attr, title, rows, sub) {
+// one row per brand (or per outlet inside a brand): the whole row is tinted, the counts sit in columns, a click opens the detail
+function menuRow(attr, title, rows, withOutlets) {
   const read = rows.filter((r) => r.checked_at), bad = rows.filter((r) => r.no_photo || r.no_desc || r.changes);
   const state_ = bad.length ? "bad" : read.length ? "good" : "none";
-  // one line for each app this has been read on, under its logo
-  const said = ["zomato", "swiggy"].map((p) => {
+  const app = (p) => {
     const read_ = rows.map((r) => r.apps[p]).filter(Boolean);
-    if (!read_.length) return "";
-    const total = (k) => read_.reduce((n, a) => n + a[k], 0), name = p === "zomato" ? "Zomato" : "Swiggy";
-    const wrong = [total("changes") && `${total("changes")} changed`, total("no_photo") && `${total("no_photo")} without a photo`, total("no_desc") && `${total("no_desc")} without a description`].filter(Boolean).join(", ");
-    // Zomato's own menu score: one outlet's, or the average of those the brand has a score for
-    const sc = p === "zomato" ? rows.map((r) => r.zomato_score).filter(Boolean) : [];
-    const score = sc.length ? `<b class="mn-sc" title="Zomato menu score${sc.length > 1 ? `, average of ${sc.length} of ${rows.length} outlets` : ""}${sc[0].top && sc.length === 1 ? ` · top nearby ${sc[0].top}` : ""}">Score ${Math.round(sc.reduce((n, x) => n + x.score, 0) / sc.length)}</b> · ` : "";
-    return `<span class="mn-app ${wrong ? "mn-wrong" : "mn-fine"}"><img class="pill-icon" src="assets/${p}.png" alt="${name}" title="${name}">${score}${wrong || "All good"}</span>`;
-  }).join("");
-  return `<button class="mn-card mn-${state_}" ${attr}><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}${said || "<span>Not checked yet</span>"}</button>`;
+    if (!read_.length) return '<span class="muted">Not read</span>';
+    const total = (k) => read_.reduce((n, a) => n + a[k], 0);
+    const wrong = [total("changes") && `${total("changes")} changed`, total("no_photo") && `${total("no_photo")} no photo`, total("no_desc") && `${total("no_desc")} no description`].filter(Boolean);
+    return wrong.length ? `<span class="mn-wrong">${wrong.join(" · ")}</span>` : '<span class="mn-fine">All good</span>';
+  };
+  // Zomato's own menu score: one outlet's, or the average of those the brand has a score for
+  const sc = rows.map((r) => r.zomato_score).filter(Boolean);
+  const score = sc.length ? `<b class="mn-sc" title="Zomato menu score${sc.length > 1 ? `, average of ${sc.length} of ${rows.length} outlets` : ""}${sc[0].top && sc.length === 1 ? ` · top nearby ${sc[0].top}` : ""}">${Math.round(sc.reduce((n, x) => n + x.score, 0) / sc.length)}</b>` : '<span class="muted">–</span>';
+  return `<tr class="mn-row mn-${state_}" ${attr}><td class="mn-name"><b>${esc(title)}</b></td>
+    ${withOutlets ? `<td class="num">${rows.length}${bad.length ? ` <span class="mn-wrong">· ${bad.length} red</span>` : ""}</td>` : ""}<td class="num">${score}</td><td>${app("zomato")}</td><td>${app("swiggy")}</td></tr>`;
+}
+
+function menuTable(rowsHtml, withOutlets) {
+  const logo = (p, n) => `<img class="pill-icon" src="assets/${p}.png" alt="${n}" title="${n}"> ${n}`;
+  return `<div class="table-wrap"><table class="mn-table"><thead><tr><th>${withOutlets ? "Brand" : "Outlet"}</th>${withOutlets ? '<th class="num">Outlets</th>' : ""}<th class="num" title="Zomato's own menu score">Zomato score</th>
+    <th>${logo("zomato", "Zomato")}</th><th>${logo("swiggy", "Swiggy")}</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
 }
 
 // one page for both, with one list of restaurants: what the collector checks for coupons and for menus
@@ -4129,15 +4136,18 @@ async function renderMenuPage(page) {
   if ($("#menuBack")) $("#menuBack").onclick = () => { if (outlet) menuPage.outlet = 0; else menuPage.brand = 0; render(); };
   const checked = !d.outlets.length ? "No restaurant is being watched. Press Choose restaurants to pick them." : d.last_check ? menuChecked(d) : "No menu has been read yet. They turn red or green after the next menu check, at 8 am or 8 pm.";
   if (outlet) return menuOutlet(outlet);
-  let cards;
+  let table = "", count = 0;
   if (!brandId) {
     const brands = [...new Set(d.outlets.map((o) => o.brand_id))].map((id) => d.outlets.filter((o) => o.brand_id === id));
     brands.sort((a, b) => b.filter(red).length - a.filter(red).length || a[0].brand.localeCompare(b[0].brand));
-    cards = brands.map((rows) => menuCard(`data-brand="${rows[0].brand_id}"`, rows[0].brand, rows, `${rows.length} outlet${rows.length === 1 ? "" : "s"}${rows.filter(red).length ? `, ${rows.filter(red).length} red` : ""}`));
+    count = brands.length;
+    table = menuTable(brands.map((rows) => menuRow(`data-brand="${rows[0].brand_id}"`, rows[0].brand, rows, true)).join(""), true);
   } else {
-    cards = [...outlets].sort((a, b) => !!red(b) - !!red(a) || a.name.localeCompare(b.name)).map((o) => menuCard(`data-outlet="${o.id}"`, outletTitle(o), [o]));
+    const list = [...outlets].sort((a, b) => !!red(b) - !!red(a) || a.name.localeCompare(b.name));
+    count = list.length;
+    table = menuTable(list.map((o) => menuRow(`data-outlet="${o.id}"`, outletTitle(o), [o], false)).join(""), false);
   }
-  $("#menuBody").innerHTML = `<p class="muted">${checked}</p>${cards.length ? `<div class="mn-grid">${cards.join("")}</div>` : d.outlets.length ? '<p class="muted">No outlet of this brand is being watched.</p>' : ""}`;
+  $("#menuBody").innerHTML = `<p class="muted">${checked}</p>${count ? `<p class="mn-legend"><span class="mn-key mn-bad"></span>Something to fix <span class="mn-key mn-good"></span>All good <span class="mn-key mn-none"></span>Not read yet · click a row for the detail</p>${table}` : d.outlets.length ? '<p class="muted">No outlet of this brand is being watched.</p>' : ""}`;
   $("#menuBody").onclick = (e) => {
     const b = e.target.closest("[data-brand], [data-outlet]");
     if (!b) return;
