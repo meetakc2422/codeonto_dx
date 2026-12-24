@@ -34,7 +34,9 @@ class ZomatoNetSalesTests(TestCase):
         k = self.values(module="marketplace_sales")
         self.assertEqual(k["net_revenue"]["value"], 1500)
         self.assertEqual(k["net_revenue"]["platforms"], ["swiggy", "zomato"])
-        self.assertEqual(k["gross_revenue"]["value"], 1000)
+        self.assertNotIn("gross_revenue", k)                          # the same number as Zomato's net: not listed twice
+        self.assertEqual(k["gross_sales"]["value"], 1150 + 500)       # Zomato 1000 + its 150 discount; Swiggy 500 (no discount in this data)
+        self.assertEqual(k["gross_sales"]["platforms"], ["swiggy", "zomato"])
         self.assertEqual(self.get("kpis/net_revenue/trend", platform="zomato")[0]["value"], 1000)
 
     def test_home_totals_are_unchanged(self):

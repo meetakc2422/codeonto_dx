@@ -44,6 +44,19 @@ _WITH_ZOMATO_NET = """(
     AND g.outlet_id IN (SELECT id FROM brand_outlets WHERE brand_id = %(brand_id)s)
     AND NOT EXISTS (SELECT 1 FROM metric_daily n WHERE n.outlet_id = g.outlet_id AND n.platform = g.platform
                     AND n.kpi_id = nk.id AND n.metric_date = g.metric_date)
+  UNION ALL
+  -- Gross Sales, before the restaurant's discounts: each app's sales plus its discount given (Zomato's discount arrives about two days
+  -- after its sales, so until then a recent day shows gross = net)
+  SELECT s.outlet_id, s.platform, gs.id, s.metric_date, s.value + COALESCE(d.value, 0), s.weight
+  FROM metric_daily s
+  JOIN kpis sk ON sk.id = s.kpi_id AND sk.code IN ('gross_revenue', 'net_revenue')
+  JOIN kpis gs ON gs.code = 'gross_sales'
+  LEFT JOIN metric_daily d ON d.outlet_id = s.outlet_id AND d.platform = s.platform AND d.metric_date = s.metric_date
+    AND d.kpi_id = (SELECT id FROM kpis WHERE code = 'discount_given')
+  WHERE s.value IS NOT NULL AND s.platform IN ('zomato', 'swiggy')
+    AND ((s.platform = 'zomato' AND sk.code = 'gross_revenue') OR (s.platform = 'swiggy' AND sk.code = 'net_revenue'))
+    AND s.metric_date BETWEEN %(start)s AND %(end)s
+    AND s.outlet_id IN (SELECT id FROM brand_outlets WHERE brand_id = %(brand_id)s)
 )"""
 
 
@@ -66,7 +79,7 @@ _DISCOUNT_OF_SALES = """
 def _source(module, kpi) -> str:
     if module == "marketplace_discounts" or kpi == "discount_pct_sales":
         return f"(SELECT outlet_id, platform, kpi_id, metric_date, value, weight FROM metric_daily UNION ALL {_DISCOUNT_OF_SALES})"
-    return _WITH_ZOMATO_NET if module == "marketplace_sales" or kpi == "net_revenue" else "metric_daily"
+    return _WITH_ZOMATO_NET if module == "marketplace_sales" or kpi in ("net_revenue", "gross_sales") else "metric_daily"
 
 
 # Two separate aggregates, glued together: the ordinary KPIs (sums and averages) are one plain GROUP BY that the database can hash,
@@ -156,6 +169,8 @@ def brand_kpis(request, brand_id):
     f = _filters(request)
     closed = _closed_modules(request.user, brand)
     current = [r for r in _aggregate(False, brand_id=brand_id, start=start, end=end, **f) if r["module"] not in closed]
+    if f["module"] == "marketplace_sales":  # Zomato's Sales is the same number as its Net Revenue: the tab shows Gross Sales and Net Revenue instead
+        current = [r for r in current if r["code"] != "gross_revenue"]
     previous = {r["code"]: r["value"] for r in
                 _aggregate(False, brand_id=brand_id, start=start - span, end=start - timedelta(days=1), **f)}
     with connection.cursor() as cur:  # which platforms actually supply each KPI in this window (an EXISTS per KPI and platform: it stops at the first row)

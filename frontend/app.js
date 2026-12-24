@@ -51,7 +51,7 @@ const SERIES = ["#d9480f", "#0b1229", "#f5a524", "#12a150", "#8b5cf6", "#e5484d"
 
 // Modules that have a dedicated page; everything else with KPIs uses the generic module page.
 const MODULE_PRIMARY = {
-  marketplace_sales: "gross_revenue", marketplace_ops: "avg_prep_time", marketplace_funnel: "menu_views",
+  marketplace_sales: "net_revenue", marketplace_ops: "avg_prep_time", marketplace_funnel: "menu_views",
   marketplace_ads: "ad_roi", marketplace_discounts: "discount_pct_sales", store_uptime: "online_pct",
   stock_outs: "stock_out_items", listings: "listing_rating", tickets: "open_tickets",
 };
@@ -1499,7 +1499,7 @@ async function renderModule(page, module) {
     </div></div>`;
   page.innerHTML = `
     ${kpiCards(kpiRes.kpis, module, sparks)}
-    ${module === "marketplace_sales" && state.platform !== "swiggy" ? `<p class="muted" style="margin:-6px 0 14px;font-size:12.5px">Net revenue: Swiggy as reported; Zomato estimated as its sales minus discount given.</p>` : ""}
+    ${module === "marketplace_sales" && state.platform !== "swiggy" ? `<p class="muted" style="margin:-6px 0 14px;font-size:12.5px">Net revenue: each app's own sales figure, already after the restaurant's discounts (Zomato Sales, Swiggy Net Sales). Gross sales adds each app's discount back; Zomato reports its discounts about two days late, so the latest days can show gross too low.</p>` : ""}
     ${module === "marketplace_discounts" ? `<p class="muted" style="margin:-6px 0 14px;font-size:12.5px">% of revenue is discount given ÷ all sales. % on discounted orders is Zomato's own figure, for orders that had a discount.</p>` : ""}
     ${funnel}
     <div class="card">
