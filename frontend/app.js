@@ -4292,8 +4292,16 @@ function drawPortfolioBody(page) {
     const r = d.ref_index, none = Object.fromEntries(d.metrics.map((k) => [k, d.days.map(() => null)]));
     const [lo, hi] = r == null ? [0, -1] : { day: [r, r], wtd: [d.week_from, r], mtd: [d.month_from, r], range: [d.range_from ?? d.month_from, r] }[portfolioPage.basis] || [r, r];
     const val = (series, k) => pfRange(series, { key: k }, lo, hi).value;
+    // what each figure is compared with: the same days a week earlier, the same dates a month earlier, or the stretch just before a picked range
+    const monthFirst = d.days[d.month_from];
+    const [plo, phi] = r == null ? [-1, -2] : { day: [d.days.indexOf(pfShift(d.days[r], -7))].flatMap((i) => [i, i]), wtd: [lo - 7, hi - 7],
+      mtd: [d.days.indexOf(pfMonthBack(monthFirst)), d.days.indexOf(pfMonthBack(d.days[r]))], range: [lo - (hi - lo + 1), lo - 1] }[portfolioPage.basis] || [-1, -2];
+    const canCompare = plo >= 0 && phi >= plo;
+    const prior = (series, k) => (canCompare ? pfRange(series, { key: k }, plo, phi).value : null);
     const sum = (list) => Object.fromEntries(d.metrics.map((k) => [k, d.days.map((_, i) => { let s = 0, any = false; for (const x of list) { const v = x[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; })]));
-    const trio = (e) => SPLIT.map(([k, , kind]) => { const m = { kind }; return `<td class="pf-z">${pfFmt(val(e.platforms?.zomato || none, k), m)}</td><td class="pf-s">${pfFmt(val(e.platforms?.swiggy || none, k), m)}</td><td class="pf-sum">${pfFmt(val(e.series, k), m)}</td>`; }).join("");
+    const figure = (series, k, m, cls) => { const v = val(series, k); return `<td class="${cls}">${pfFmt(v, m)}${canCompare ? `<span class="pf-sub">${pfChangeCell(pfDelta(v, prior(series, k)), m)}</span>` : ""}</td>`; };
+    const trio = (e) => SPLIT.map(([k, , kind]) => { const m = { kind, neutral: k === "ad_spend" };
+      return figure(e.platforms?.zomato || none, k, m, "pf-z") + figure(e.platforms?.swiggy || none, k, m, "pf-s") + figure(e.series, k, m, "pf-sum"); }).join("");
     const row = (client, e, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}${trio(e)}</tr>`;
     const total = { id: 0, name: `All clients (${clients.length})`, series: sum(clients.map((c) => c.series)), platforms: { zomato: sum(clients.map((c) => c.platforms?.zomato || none)), swiggy: sum(clients.map((c) => c.platforms?.swiggy || none)) } };
     const body = clients.map((c) => row(c, c, "", null) + (isOpen(c) ? c.outlets.map((o) => row(c, o, "pf-outlet", o)).join("") : "")).join("");
@@ -4302,7 +4310,8 @@ function drawPortfolioBody(page) {
       <tbody>${row(total, total, "pf-total", null)}${body}</tbody></table></div>`;
   };
   const basisLabel = { day: refLabel, wtd: "the week so far", mtd: "the month so far", range: "the whole range" }[portfolioPage.basis];
-  page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other.</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
+  const against = { day: "the same day last week", wtd: "the same days last week", mtd: "the same dates last month", range: "the stretch just before it (when those days are loaded)" }[portfolioPage.basis];
+  page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other. The change under each figure is against <b>${esc(against)}</b>.</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
       ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>the day</small>`)}${th("lw", `${lastWeekLabel}<small>same day last week</small>`, "pf-lw")}${th("dl", "Change<small>vs last week</small>", "pf-lw")}${th("lm", `${lastMonthLabel}<small>same date last month</small>`, "pf-lm")}${th("dlm", "Change<small>vs last month</small>", "pf-lm")}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
       <th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}${ranged ? th("rt", "Range total<small>all days picked</small>") + "<th>Range avg<small>per day</small></th>" : ""}${dayHead}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>`
