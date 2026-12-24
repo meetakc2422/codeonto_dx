@@ -4302,16 +4302,25 @@ function drawPortfolioBody(page) {
     const figure = (series, k, m, cls) => { const v = val(series, k); return `<td class="${cls}">${pfFmt(v, m)}${canCompare ? `<span class="pf-sub">${pfChangeCell(pfDelta(v, prior(series, k)), m)}</span>` : ""}</td>`; };
     const trio = (e) => SPLIT.map(([k, , kind]) => { const m = { kind, neutral: k === "ad_spend" || k === "discounts" };
       return figure(e.platforms?.zomato || none, k, m, "pf-z") + figure(e.platforms?.swiggy || none, k, m, "pf-s") + figure(e.series, k, m, "pf-sum"); }).join("");
-    const row = (client, e, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}${trio(e)}</tr>`;
-    const total = { id: 0, name: `All clients (${clients.length})`, series: sum(clients.map((c) => c.series)), platforms: { zomato: sum(clients.map((c) => c.platforms?.zomato || none)), swiggy: sum(clients.map((c) => c.platforms?.swiggy || none)) } };
+    // availability: the online % each platform reports, averaged over the outlets and days picked (carried as a sum and a count, so a client is exactly its outlets)
+    const onVal = (blk, a, b) => { if (!blk || a < 0) return null; let s = 0, n = 0; for (let i = a; i <= b; i++) { s += blk.s[i]; n += blk.n[i]; } return n ? s / n : null; };
+    const sumOn = (list, k) => ({ s: d.days.map((_, i) => list.reduce((t, x) => t + (x.online?.[k]?.s[i] || 0), 0)), n: d.days.map((_, i) => list.reduce((t, x) => t + (x.online?.[k]?.n[i] || 0), 0)) });
+    const ptsCell = (diff) => diff == null ? '<span class="muted">–</span>' : Math.abs(diff) < 0.05 ? '<span class="pf-chg pf-flat">▬ 0 pts</span>'
+      : `<span class="pf-chg ${diff > 0 ? "pf-up" : "pf-down"}">${diff > 0 ? "▲" : "▼"} ${Math.abs(diff).toFixed(1)} pts</span>`;
+    const availCell = (blk, cls) => { const v = onVal(blk, lo, hi), p = canCompare ? onVal(blk, plo, phi) : null;
+      return `<td class="${cls}">${v == null ? "–" : v.toFixed(1) + "%"}${canCompare ? `<span class="pf-sub">${ptsCell(v != null && p != null ? v - p : null)}</span>` : ""}</td>`; };
+    const avail = (e) => availCell(e.online?.zomato, "pf-z") + availCell(e.online?.swiggy, "pf-s") + availCell(e.online?.total, "pf-sum");
+    const row = (client, e, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}${trio(e)}${avail(e)}</tr>`;
+    const total = { id: 0, name: `All clients (${clients.length})`, series: sum(clients.map((c) => c.series)), platforms: { zomato: sum(clients.map((c) => c.platforms?.zomato || none)), swiggy: sum(clients.map((c) => c.platforms?.swiggy || none)) },
+      online: { zomato: sumOn(clients, "zomato"), swiggy: sumOn(clients, "swiggy"), total: sumOn(clients, "total") } };
     const body = clients.map((c) => row(c, c, "", null) + (isOpen(c) ? c.outlets.map((o) => row(c, o, "pf-outlet", o)).join("") : "")).join("");
-    return `<div class="pf-wrap"><table class="pf-table pf-split"><thead><tr><th class="pf-name" rowspan="2">Client</th>${SPLIT.map(([, l]) => `<th class="pf-grp" colspan="3">${l}</th>`).join("")}</tr>
-      <tr>${SPLIT.map(() => `<th class="pf-z">${logos.zomato}</th><th class="pf-s">${logos.swiggy}</th><th>Total</th>`).join("")}</tr></thead>
+    return `<div class="pf-wrap"><table class="pf-table pf-split"><thead><tr><th class="pf-name" rowspan="2">Client</th>${SPLIT.map(([, l]) => `<th class="pf-grp" colspan="3">${l}</th>`).join("")}<th class="pf-grp" colspan="3" title="The share of the time the store was online, as Zomato and Swiggy report it, averaged over the outlets and days. Swiggy's comes two days late.">Availability</th></tr>
+      <tr>${[...SPLIT, 0].map(() => `<th class="pf-z">${logos.zomato}</th><th class="pf-s">${logos.swiggy}</th><th>Total</th>`).join("")}</tr></thead>
       <tbody>${row(total, total, "pf-total", null)}${body}</tbody></table></div>`;
   };
   const basisLabel = { day: refLabel, wtd: "the week so far", mtd: "the month so far", range: "the whole range" }[portfolioPage.basis];
   const against = { day: "the same day last week", wtd: "the same days last week", mtd: "the same dates last month", range: "the stretch just before it (when those days are loaded)" }[portfolioPage.basis];
-  page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other. The change under each figure is against <b>${esc(against)}</b>.</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
+  page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other. The change under each figure is against <b>${esc(against)}</b>. Availability is the online % each platform reports, averaged; Swiggy's comes two days late, so it shows a dash for the latest two days.</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
       ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>the day</small>`)}${th("lw", `${lastWeekLabel}<small>same day last week</small>`, "pf-lw")}${th("dl", "Change<small>vs last week</small>", "pf-lw")}${th("lm", `${lastMonthLabel}<small>same date last month</small>`, "pf-lm")}${th("dlm", "Change<small>vs last month</small>", "pf-lm")}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
       <th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}${ranged ? th("rt", "Range total<small>all days picked</small>") + "<th>Range avg<small>per day</small></th>" : ""}${dayHead}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>`

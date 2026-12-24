@@ -26,7 +26,7 @@ class PortfolioTests(TestCase):
         cls.s = BrandOutlet.objects.create(brand=Brand.objects.create(client=cls.client_a, name="A2", industry=industry), outlet_name="S outlet", city="Delhi")
         cls.b = BrandOutlet.objects.create(brand=Brand.objects.create(client=cls.client_b, name="B1", industry=industry), outlet_name="B outlet", city="Pune")
         cls.d = BrandOutlet.objects.create(brand=Brand.objects.create(client=cls.demo, name="D1", industry=industry), outlet_name="D outlet", city="Pune")
-        cls.kpi = {k.code: k for k in Kpi.objects.filter(code__in=["gross_revenue", "net_revenue", "discount_given", "delivered_orders", "ad_spend", "ad_sales"])}
+        cls.kpi = {k.code: k for k in Kpi.objects.filter(code__in=["gross_revenue", "net_revenue", "discount_given", "delivered_orders", "ad_spend", "ad_sales", "online_pct"])}
         cls.plat = {p.code: p for p in Platform.objects.filter(code__in=["zomato", "swiggy", "district"])}
         day = date(2026, 12, 16)
         # Zomato: sales 1000, discount 100, 10 orders, ads 80 for 400.  Swiggy: net sales 500, discount 50, 5 orders
@@ -218,6 +218,25 @@ class PortfolioTests(TestCase):
         self.assertEqual((alpha["platforms"]["zomato"]["net_sales"][i], alpha["platforms"]["swiggy"]["net_sales"][i]), (900, 500))
         self.assertEqual(alpha["series"]["net_sales"][i], 1400)
         self.assertEqual(alpha["outlets"][0]["platforms"]["zomato"]["orders"][i], 10)
+
+    def test_split_page_carries_online_percentages_as_sums_and_counts(self):
+        day = date(2026, 12, 16)
+        self.put(self.z, "zomato", day, online_pct=96)
+        self.put(self.s, "swiggy", day, online_pct=90)
+        c = APIClient()
+        c.force_authenticate(self.user)
+        d = c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16", "split": "1"}).json()
+        alpha = next(x for x in d["clients"] if x["name"] == "Alpha Foods")
+        i = d["days"].index("2026-12-16")
+        on = alpha["online"]
+        self.assertEqual((on["zomato"]["s"][i], on["zomato"]["n"][i]), (96, 1))
+        self.assertEqual((on["swiggy"]["s"][i], on["swiggy"]["n"][i]), (90, 1))
+        self.assertEqual((on["total"]["s"][i], on["total"]["n"][i]), (186, 2))   # an average is sum over count, so clients add up exactly
+        z_outlet = next(o for o in alpha["outlets"] if o["name"].startswith("A1"))
+        self.assertEqual((z_outlet["online"]["zomato"]["n"][i], z_outlet["online"]["swiggy"]["n"][i]), (1, 0))
+        self.assertEqual(alpha["online"]["total"]["n"][d["days"].index("2026-12-15")], 0)  # no figure that day
+        plain = c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16"}).json()
+        self.assertNotIn("online", plain["clients"][0])
 
     def test_page_data_for_a_date_range(self):
         c = APIClient()

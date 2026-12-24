@@ -54,6 +54,32 @@ GROUP BY client_id, outlet_id, platform, metric_date
 """
 
 
+# the online % each platform reports for an outlet and day (an average, so it is carried as a sum and a count and averaged over whatever is picked)
+_ONLINE_SQL = """
+SELECT md.outlet_id, md.platform, md.metric_date, md.value
+FROM metric_daily md
+JOIN kpis k ON k.id = md.kpi_id
+JOIN brand_outlets bo ON bo.id = md.outlet_id
+JOIN brands b ON b.id = bo.brand_id
+JOIN clients c ON c.id = b.client_id
+WHERE k.code = 'online_pct' AND md.platform IN ('zomato', 'swiggy') AND md.metric_date BETWEEN %(start)s AND %(end)s
+  AND (%(platform)s::text IS NULL OR md.platform = %(platform)s) AND NOT c.is_demo
+"""
+
+
+def _online_block(zomato: list, swiggy: list, n: int) -> dict:
+    """{"zomato": {"s": sum per day, "n": count per day}, "swiggy": ..., "total": both together}, from lists of per-day values (None where there is none)."""
+    def add(lists):
+        s, c = [0.0] * n, [0] * n
+        for arr in lists:
+            for i, v in enumerate(arr or ()):
+                if v is not None:
+                    s[i] += v
+                    c[i] += 1
+        return {"s": [round(x, 1) for x in s], "n": c}
+    return {"zomato": add(zomato), "swiggy": add(swiggy), "total": add(zomato + swiggy)}
+
+
 def month_days(month: date) -> list[date]:
     nxt = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
     return [month + timedelta(days=i) for i in range((nxt - month).days)]
@@ -150,6 +176,13 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
                     row[metric][index[day]] = round((row[metric][index[day]] or 0) + float(v), 2)
                     if mine is not None:
                         mine[metric][index[day]] = round(float(v), 2)
+    online: dict[tuple, list] = {}  # (outlet, platform) -> online % per day
+    if split:
+        with connection.cursor() as cur:
+            cur.execute(_ONLINE_SQL, {"start": first, "end": last, "platform": platform})
+            for outlet_id, plat, day, value in cur.fetchall():
+                if day in index and value is not None:
+                    online.setdefault((outlet_id, plat), [None] * len(days))[index[day]] = float(value)
     labels = {o.id: o for o in BrandOutlet.objects.filter(id__in={oid for c in per_outlet.values() for oid in c}).select_related("brand")}
     shown = lambda sr: any(v is not None for vals in sr.values() for v in vals[index[shown_from]:])
     clients = []
@@ -169,7 +202,10 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
                 o["platforms"] = {p: by_plat[(cid, o["id"], p)] for p in ("zomato", "swiggy") if (cid, o["id"], p) in by_plat}
             for p in ("zomato", "swiggy"):
                 plats[p] = _add_series([o["platforms"][p] for o in listed if p in o["platforms"]], len(days))
-        clients.append({"id": cid, "name": names[cid], "series": total, "outlets": listed, **({"platforms": plats} if split else {})})
+            for o in listed:
+                o["online"] = _online_block([online.get((o["id"], "zomato"))], [online.get((o["id"], "swiggy"))], len(days))
+            client_online = _online_block([online.get((o["id"], "zomato")) for o in listed], [online.get((o["id"], "swiggy")) for o in listed], len(days))
+        clients.append({"id": cid, "name": names[cid], "series": total, "outlets": listed, **({"platforms": plats, "online": client_online} if split else {})})
     clients.sort(key=lambda c: c["name"].lower())
     return {"month": month.isoformat()[:7], "ref": ref.isoformat(), "days": [d.isoformat() for d in days],
             "month_from": index.get(month, 0), "range_from": index.get(start) if start else None, "week_from": index[week_start], "ref_index": index.get(ref),
