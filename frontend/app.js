@@ -4401,7 +4401,9 @@ function drawPortfolioBody(page) {
   const sp = portfolioPage.split, ranged2 = d.range_from != null;
   if (!ranged2 && portfolioPage.basis === "range") portfolioPage.basis = "day";
   page.querySelector("#pfSplit").className = `btn ${sp ? "blue" : "light"}`;
-  page.querySelector("#pfMetrics").hidden = sp; page.querySelector("#pfPlats").hidden = sp; page.querySelector("#pfBasis").hidden = !sp; page.querySelector("#pfDays").hidden = sp;
+  page.querySelector("#pfMetrics").hidden = sp;
+  page.querySelectorAll("[data-platform]").forEach((b) => { b.className = `btn ${!sp && b.dataset.platform === portfolioPage.platform ? "blue" : "light"}`; });
+  page.querySelector("#pfBasis").hidden = !sp; page.querySelector("#pfDays").hidden = sp;
   page.querySelectorAll("[data-basis]").forEach((b) => { b.hidden = b.dataset.basis === "range" && !ranged2; b.className = `btn ${b.dataset.basis === portfolioPage.basis ? "blue" : "light"}`; });
   const daysBtn = page.querySelector("#pfDays");
   if (daysBtn) { daysBtn.textContent = portfolioPage.collapsed ? "Show all days" : "Hide other days"; daysBtn.className = `btn ${portfolioPage.collapsed ? "blue" : "light"}`; }
@@ -4501,17 +4503,16 @@ async function renderPortfolio(page) {
   page.innerHTML = `<div class="page-head"><h2>Client portfolio</h2><p class="muted">Every client on one sheet. Click a day to compare it.</p>
       <details class="muted"><summary>How to read this</summary><p>Every client on one sheet, a column for each day. Click a day to compare it with the same day last week, the same date last month, and the week and month so far (weeks run Monday to Sunday).
       Zomato and Swiggy are added together unless you pick one: net sales is Zomato Sales (already after its discounts) plus Swiggy Net Sales; gross sales adds each app's discounts back. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can show too small a discount and a gross sales figure that is too low. A dash means no figures for that day yet.</p></details></div>
-    <div class="act-pick act-bar"><button class="btn light" id="pfSplit" title="One row per client with Zomato and Swiggy next to each other for net sales, orders, ad spend and ad sales"><img class="pill-icon" src="assets/zomato.png" alt=""><img class="pill-icon" src="assets/swiggy.png" alt=""> Side by side</button>
-      <div class="seg" id="pfBasis" hidden>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Whole range"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}</div>
-      <div class="seg" id="pfMetrics">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>
-      <div class="seg" id="pfPlats">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>
-      <div class="pf-period"><button class="btn light" id="pfPeriod" title="Pick a month, a date range or a quick period"></button>
+    <div class="act-pick act-bar"><div class="pf-period"><button class="btn light" id="pfPeriod" title="Pick a month, a date range or a quick period"></button>
         <div class="pf-pop" id="pfPop" hidden>
           <div class="pf-presets">${[["tw", "This week"], ["7", "Last 7 days"], ["14", "Last 14 days"], ["30", "Last 30 days"], ["tm", "This month"], ["lm", "Last month"]].map(([k, l]) => `<button class="btn light" data-preset="${k}">${l}</button>`).join("")}</div>
           <label>A whole month <input type="month" id="pfMonth"></label>
           <div class="pf-fromto"><label>From <input type="date" id="pfFrom"></label><label>To <input type="date" id="pfTo"></label></div>
           <button class="btn blue" id="pfApply">Show these dates</button>
         </div></div>
+      <select id="pfMetrics" class="pf-metric" title="The figure shown">${PF_METRICS.map((x) => `<option value="${x.key}" ${x.key === portfolioPage.metric ? "selected" : ""}>${x.label}</option>`).join("")}</select>
+      <div class="seg" id="pfBasis" hidden>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Whole range"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}</div>
+      <div class="seg" id="pfPlats">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-platform="${k}">${l}</button>`).join("")}<button class="btn light" id="pfSplit" title="Zomato and Swiggy next to each other for sales, orders, ads and discounts">Side by side</button></div>
       <div class="pf-period pf-pick"><button class="btn light" id="pfPickBtn" title="Pick brands or single outlets">All brands &amp; outlets ▾</button>
         <div class="pf-pop pf-pickpop" id="pfPickPop" hidden>
           <input type="search" id="pfPickFind" placeholder="Find a client, brand or outlet">
@@ -4519,20 +4520,22 @@ async function renderPortfolio(page) {
           <div id="pfPickList" class="pf-picklist"></div>
           <button class="btn blue" id="pfPickApply">Show these</button>
         </div></div>
-      <button class="btn light" id="pfDays" title="Hide every day column except the day being compared">Hide other days</button><button class="btn light" id="pfAvgs" title="The average day this week and this month, and how the day compares with them">Show averages</button><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}">
-      <button class="btn light" id="pfOutlets">Show all outlets</button>
-      <div class="seg" title="What to show under each outlet's name"><span class="muted" style="align-self:center;padding:0 6px">Outlet details</span>${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div><button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
+      <input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}">
+      <div class="pf-period pf-view"><button class="btn light" id="pfViewBtn" title="What the table shows">View ▾</button>
+        <div class="pf-pop pf-viewpop" id="pfViewPop" hidden>
+          <button class="btn light" id="pfOutlets">Show all outlets</button>
+          <button class="btn light" id="pfDays" title="Hide every day column except the day being compared">Hide other days</button>
+          <button class="btn light" id="pfAvgs" title="The average day this week and this month, and how the day compares with them">Show averages</button>
+          <span class="muted">Under each outlet's name</span>
+          <div class="pf-presets">${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div>
+        </div></div>
+      <button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
     <div id="pfBody"></div>`;
-  page.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => {
-    portfolioPage.metric = b.dataset.metric;
-    page.querySelectorAll("[data-metric]").forEach((x) => { x.className = `btn ${x === b ? "blue" : "light"}`; });
-    drawPortfolioBody(page);
-  }));
+  page.querySelector("#pfMetrics").addEventListener("change", (e) => { portfolioPage.metric = e.target.value; drawPortfolioBody(page); });
   page.querySelectorAll("[data-platform]").forEach((b) => b.addEventListener("click", () => {
-    if (portfolioPage.platform === b.dataset.platform) return;
-    portfolioPage.platform = b.dataset.platform;
-    page.querySelectorAll("[data-platform]").forEach((x) => { x.className = `btn ${x === b ? "blue" : "light"}`; });
-    loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; });
+    if (portfolioPage.platform === b.dataset.platform && !portfolioPage.split) return;
+    Object.assign(portfolioPage, { platform: b.dataset.platform, split: false });
+    reload();
   }));
   page.querySelector("#pfOutlets").addEventListener("click", () => { portfolioPage.all = !portfolioPage.all; portfolioPage.open.clear(); drawPortfolioBody(page); });
   page.querySelectorAll("[data-show]").forEach((b) => b.addEventListener("click", () => {
@@ -4551,7 +4554,9 @@ async function renderPortfolio(page) {
   const goMonth = (m, week = false) => { Object.assign(portfolioPage, { month: m, ref: "", from: "", to: "", week }); pop.hidden = true; reload(); };
   const goRange = (from, to) => { Object.assign(portfolioPage, { from, to, week: false }); pop.hidden = true; reload(); };
   page.querySelector("#pfPeriod").addEventListener("click", () => { pop.hidden = !pop.hidden; });
-  page.addEventListener("click", (e) => { if (!e.target.closest(".pf-period")) pop.hidden = true; });
+  const viewPop = page.querySelector("#pfViewPop");
+  page.querySelector("#pfViewBtn").addEventListener("click", () => { viewPop.hidden = !viewPop.hidden; });
+  page.addEventListener("click", (e) => { if (!e.target.closest("#pfPop, #pfPeriod")) pop.hidden = true; if (!e.target.closest(".pf-view")) viewPop.hidden = true; });
   page.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
     const k = b.dataset.preset, today = new Date(), ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
     if (k === "tw") return goMonth("", true);  // no month asked: the server picks the latest day with figures
@@ -4568,12 +4573,9 @@ async function renderPortfolio(page) {
     goRange(from, to);
   });
   page.querySelector("#pfSplit").addEventListener("click", () => {
-    portfolioPage.split = !portfolioPage.split;
-    if (portfolioPage.split) {
-      portfolioPage.platform = "";
-      page.querySelectorAll("[data-platform]").forEach((x) => { x.className = `btn ${x.dataset.platform === "" ? "blue" : "light"}`; });
-      reload();  // the platforms apart are only fetched when asked for
-    } else drawPortfolioBody(page);
+    if (portfolioPage.split) return;
+    Object.assign(portfolioPage, { split: true, platform: "" });
+    reload();  // the platforms apart are only fetched when asked for
   });
   page.querySelectorAll("[data-basis]").forEach((b) => b.addEventListener("click", () => { portfolioPage.basis = b.dataset.basis; drawPortfolioBody(page); }));
   page.querySelector("#pfAvgs").addEventListener("click", () => {
