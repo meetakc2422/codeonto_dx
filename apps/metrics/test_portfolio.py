@@ -206,3 +206,16 @@ class PortfolioTests(TestCase):
         self.assertEqual(c.get("/api/staff/portfolio/xlsx", {"from": "2026-12-01"}).status_code, 400)
         self.assertEqual(c.get("/api/staff/portfolio/xlsx", {"from": "2026-12-10", "to": "2026-12-01"}).status_code, 400)
         self.assertEqual(c.get("/api/staff/portfolio/xlsx", {"from": "2025-01-01", "to": "2026-12-16"}).status_code, 400)
+
+    def test_page_data_for_a_date_range(self):
+        c = APIClient()
+        c.force_authenticate(self.user)
+        r = c.get("/api/staff/portfolio", {"from": "2026-11-30", "to": "2026-12-16"})
+        self.assertEqual(r.status_code, 200)
+        d = r.json()
+        self.assertEqual(d["days"][d["range_from"]], "2026-11-30")   # where the picked days begin
+        self.assertEqual(d["days"][d["ref_index"]], "2026-12-16")    # and end: the day the comparisons are made on
+        self.assertIn("Beta Cafe", [x["name"] for x in d["clients"]])  # its 30 Nov figure is inside the range
+        plain = c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16"}).json()
+        self.assertIsNone(plain["range_from"])
+        self.assertEqual(c.get("/api/staff/portfolio", {"from": "2026-12-01"}).status_code, 400)

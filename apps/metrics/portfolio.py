@@ -82,6 +82,26 @@ def read_params(request, today: date | None = None) -> tuple[date, date]:
     return month, ref
 
 
+def read_range(request, today: date | None = None):
+    """(month, reference day, first day) from ?from=&to=, or None when no range was asked for. The month is the one the last day is in."""
+    qp = request.query_params
+    if not (qp.get("from") or qp.get("to")):
+        return None
+    today = today or date.today()
+    try:
+        start, end = date.fromisoformat(qp["from"]), date.fromisoformat(qp["to"])
+    except (KeyError, ValueError):
+        raise ValidationError({"detail": "Pick both dates: ?from=YYYY-MM-DD&to=YYYY-MM-DD"})
+    if start > end:
+        raise ValidationError({"detail": "The first date is after the last date"})
+    if end > today:
+        end = today
+        start = min(start, end)
+    if (end - start).days > 400:
+        raise ValidationError({"detail": "Pick a range of at most 400 days"})
+    return end.replace(day=1), end, start
+
+
 def _add_series(many: list[dict], n: int) -> dict:
     """Several outlets' series added up; a day nobody has figures for stays empty."""
     out = {m: [None] * n for m in METRICS}
@@ -152,7 +172,7 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
         clients.append({"id": cid, "name": names[cid], "series": total, "outlets": listed, **({"platforms": plats} if split else {})})
     clients.sort(key=lambda c: c["name"].lower())
     return {"month": month.isoformat()[:7], "ref": ref.isoformat(), "days": [d.isoformat() for d in days],
-            "month_from": index.get(month, 0), "week_from": index[week_start], "ref_index": index.get(ref),
+            "month_from": index.get(month, 0), "range_from": index.get(start) if start else None, "week_from": index[week_start], "ref_index": index.get(ref),
             "metrics": METRICS, "platform": platform or "", "clients": clients}
 
 
@@ -160,11 +180,12 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
 def portfolio(request):
     if not is_staff(request.user):
         raise PermissionDenied("Only Compass staff can see the client portfolio.")
-    month, ref = read_params(request)
+    picked = read_range(request)
+    month, ref, start = picked if picked else (*read_params(request), None)
     platform = request.query_params.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
-    return Response(build(month, ref, platform=platform))
+    return Response(build(month, ref, platform=platform, start=start))
 
 
 # the page's metrics, for the Excel: kind says how a figure is shown; num/den make a ratio of two other series
@@ -221,24 +242,10 @@ def portfolio_xlsx(request):
     from openpyxl.utils import get_column_letter
 
     if not is_staff(request.user):
-        raise PermissionDenied("Only SocialSpork staff can see the client portfolio.")
-    start = None
+        raise PermissionDenied("Only Compass staff can see the client portfolio.")
     qp = request.query_params
-    if qp.get("from") or qp.get("to"):  # a date range: the day columns run from..to, the comparisons are made on `to`
-        try:
-            start, end = date.fromisoformat(qp["from"]), date.fromisoformat(qp["to"])
-        except (KeyError, ValueError):
-            raise ValidationError({"detail": "Pick both dates: ?from=YYYY-MM-DD&to=YYYY-MM-DD"})
-        if start > end:
-            raise ValidationError({"detail": "The first date is after the last date"})
-        if end > date.today():
-            end = date.today()
-            start = min(start, end)
-        if (end - start).days > 400:
-            raise ValidationError({"detail": "Pick a range of at most 400 days"})
-        month, ref = end.replace(day=1), end
-    else:
-        month, ref = read_params(request)
+    picked = read_range(request)  # a date range: the day columns run from..to, the comparisons are made on `to`
+    month, ref, start = picked if picked else (*read_params(request), None)
     platform = qp.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})

@@ -4183,7 +4183,7 @@ async function menuOutlet(outlet) {
 
 // ---------- staff: which clients open the reports we send ----------
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
-const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true } };
+const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "" };
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4248,7 +4248,8 @@ function pfRow(client, m, d) {
   const mtd = r == null ? { value: null, n: 0 } : pfRange(s, m, d.month_from, r);
   // a total is compared with the average day; a ratio is already an average, so it is compared as it is
   const avg = (x) => (m.num ? x.value : x.n ? x.value / x.n : null);
-  return { client, day, lw, dl: pfDelta(day, lw), lm, dlm: pfDelta(day, lm), wtd: wtd.value, mtd: mtd.value, wtdAvg: avg(wtd), mtdAvg: avg(mtd),
+  const rng = r == null || d.range_from == null ? { value: null, n: 0 } : pfRange(s, m, d.range_from, r);
+  return { client, rt: rng.value, ra: avg(rng), day, lw, dl: pfDelta(day, lw), lm, dlm: pfDelta(day, lm), wtd: wtd.value, mtd: mtd.value, wtdAvg: avg(wtd), mtdAvg: avg(mtd),
            dw: pfDelta(day, avg(wtd)), dm: pfDelta(day, avg(mtd)) };
 }
 
@@ -4261,9 +4262,10 @@ function drawPortfolioBody(page) {
   const { key, dir } = portfolioPage.sort;
   const pick = (r) => (key === "name" ? r.client.name.toLowerCase() : r[key]);
   rows.sort((a, b) => { const x = pick(a), y = pick(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
-  const days = d.days.map((iso, i) => ({ iso, i })).filter((x) => x.i >= d.month_from);
+  const ranged = d.range_from != null;  // a picked date range: its days only, compared on its last day
+  const days = d.days.map((iso, i) => ({ iso, i })).filter((x) => ranged ? x.i >= d.range_from && x.i <= d.ref_index : x.i >= d.month_from);
   const th = (k, label, cls = "") => `<th class="${cls}" data-sort="${k}">${label}${key === k ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`;
-  const dayHead = days.map(({ iso, i }) => `<th class="${i === d.ref_index ? "pf-ref" : ""}" data-ref="${iso}" title="Compare ${esc(iso)} with the week and month so far">${Number(iso.slice(8))}<small>${new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short" })}</small></th>`).join("");
+  const dayHead = days.map(({ iso, i }) => `<th class="${i === d.ref_index ? "pf-ref" : ""}" ${ranged ? "" : `data-ref="${iso}" title="Compare ${esc(iso)} with the week and month so far"`}>${Number(iso.slice(8))}<small>${new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short" })}</small></th>`).join("");
   const cells = (client, r) => days.map(({ iso, i }) => {
     const v = pfDay(client.series, m, i), wk = [0, 6].includes(new Date(iso + "T00:00:00").getDay());
     return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}">${pfFmt(v, m)}</td>`;
@@ -4277,7 +4279,7 @@ function drawPortfolioBody(page) {
     : `<td class="pf-name" title="${esc(client.name)}">${client.outlets?.length ? `<button class="pf-tog" data-tog="${client.id}" title="${isOpen(client) ? "Hide" : "Show"} this client's ${client.outlets.length} outlet${client.outlets.length === 1 ? "" : "s"}">${isOpen(client) ? "▾" : "▸"}</button>` : ""}${esc(client.name)}${client.outlets?.length ? ` <small class="muted">${client.outlets.length}</small>` : ""}</td>`;
   const line = (client, r, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}
     <td class="pf-sum">${pfFmt(r.day, m)}</td><td class="pf-lw">${pfFmt(r.lw, m)}</td><td class="pf-lw">${pfChangeCell(r.dl, m)}</td><td class="pf-lm">${pfFmt(r.lm, m)}</td><td class="pf-lm">${pfChangeCell(r.dlm, m)}</td><td class="pf-sum">${pfFmt(r.wtd, m)}</td><td class="pf-sum">${pfFmt(r.mtd, m)}</td>
-    <td>${m.num ? "–" : pfFmt(r.wtdAvg, m)}</td><td>${m.num ? "–" : pfFmt(r.mtdAvg, m)}</td><td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>${cells(outlet || client, r)}</tr>`;
+    <td>${m.num ? "–" : pfFmt(r.wtdAvg, m)}</td><td>${m.num ? "–" : pfFmt(r.mtdAvg, m)}</td><td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>${ranged ? `<td class="pf-sum">${pfFmt(r.rt, m)}</td><td>${m.num ? "–" : pfFmt(r.ra, m)}</td>` : ""}${cells(outlet || client, r)}</tr>`;
   const bySort = (a, b) => { const x = pick(a), y = pick(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; };
   const outletRows = (c) => !isOpen(c) ? "" : c.outlets.map((o) => ({ client: o, ...pfRow(o, m, d) })).sort((a, b) => key === "name" ? a.client.name.localeCompare(b.client.name) * dir : bySort(a, b))
     .map((r) => line(c, r, "pf-outlet", r.client)).join("");
@@ -4286,7 +4288,7 @@ function drawPortfolioBody(page) {
   const lastMonthLabel = d.ref_index == null ? "–" : new Date(pfMonthBack(d.ref) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   page.querySelector("#pfBody").innerHTML = rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
       ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>the day</small>`)}${th("lw", `${lastWeekLabel}<small>same day last week</small>`, "pf-lw")}${th("dl", "Change<small>vs last week</small>", "pf-lw")}${th("lm", `${lastMonthLabel}<small>same date last month</small>`, "pf-lm")}${th("dlm", "Change<small>vs last month</small>", "pf-lm")}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
-      <th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}${dayHead}</tr></thead>
+      <th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}${ranged ? th("rt", "Range total<small>all days picked</small>") + "<th>Range avg<small>per day</small></th>" : ""}${dayHead}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>`
     : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>';
   page.querySelectorAll("[data-sort]").forEach((h) => h.addEventListener("click", () => {
@@ -4320,8 +4322,11 @@ async function loadPortfolio(page) {
   const body = page.querySelector("#pfBody");
   body.innerHTML = '<p class="muted">Loading…</p>';
   const qs = new URLSearchParams();
-  if (portfolioPage.month) qs.set("month", portfolioPage.month);
-  if (portfolioPage.ref) qs.set("date", portfolioPage.ref);
+  if (portfolioPage.from && portfolioPage.to) { qs.set("from", portfolioPage.from); qs.set("to", portfolioPage.to); }
+  else {
+    if (portfolioPage.month) qs.set("month", portfolioPage.month);
+    if (portfolioPage.ref) qs.set("date", portfolioPage.ref);
+  }
   if (portfolioPage.platform) qs.set("platform", portfolioPage.platform);
   portfolioPage.data = await api(`/staff/portfolio${qs.toString() ? `?${qs}` : ""}`);
   portfolioPage.month = portfolioPage.data.month;
@@ -4337,7 +4342,7 @@ async function renderPortfolio(page) {
       <div class="seg">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>
       <input type="month" id="pfMonth" class="pf-month"><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}">
       <button class="btn light" id="pfOutlets">Show all outlets</button>
-      <div class="seg" title="What to show under each outlet's name"><span class="muted" style="align-self:center;padding:0 6px">Outlet details</span>${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div><span class="pf-range" title="Leave empty for the month shown. Pick both dates to download any period: a column for each day, a range total, and the comparisons made on the last date."><input type="date" id="pfFrom" aria-label="From"><span class="muted">to</span><input type="date" id="pfTo" aria-label="To"></span><button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
+      <div class="seg" title="What to show under each outlet's name"><span class="muted" style="align-self:center;padding:0 6px">Outlet details</span>${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div><span class="pf-range" title="Pick both dates to see any period: a column for each day, a range total, and the comparisons made on the last date. Leave empty for the month."><input type="date" id="pfFrom" aria-label="From" value="${esc(portfolioPage.from)}"><span class="muted">to</span><input type="date" id="pfTo" aria-label="To" value="${esc(portfolioPage.to)}"><button class="btn light" id="pfRangeClear" ${portfolioPage.from || portfolioPage.to ? "" : "hidden"}>Clear dates</button></span><button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
     <div id="pfBody"></div>`;
   page.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => {
     portfolioPage.metric = b.dataset.metric;
@@ -4364,7 +4369,24 @@ async function renderPortfolio(page) {
       : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }, "client-portfolio");
   });
   page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
-  page.querySelector("#pfMonth").addEventListener("change", (e) => { if (e.target.value) { portfolioPage.month = e.target.value; portfolioPage.ref = ""; loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this month</h3><p>${esc(userMessage(err))}</p></div>`; }); } });
+  const applyRange = () => {
+    const from = page.querySelector("#pfFrom").value, to = page.querySelector("#pfTo").value;
+    page.querySelector("#pfRangeClear").hidden = !(from || to);
+    if (from && to) {
+      if (from > to) return toast("The first date is after the last date.");
+      Object.assign(portfolioPage, { from, to });
+    } else if (portfolioPage.from) { Object.assign(portfolioPage, { from: "", to: "" }); }  // one date cleared: back to the month
+    else return;  // only one date picked so far: wait for the other
+    loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load these dates</h3><p>${esc(userMessage(err))}</p></div>`; });
+  };
+  page.querySelector("#pfFrom").addEventListener("change", applyRange);
+  page.querySelector("#pfTo").addEventListener("change", applyRange);
+  page.querySelector("#pfRangeClear").addEventListener("click", () => {
+    page.querySelector("#pfFrom").value = page.querySelector("#pfTo").value = "";
+    page.querySelector("#pfRangeClear").hidden = true;
+    if (portfolioPage.from) { Object.assign(portfolioPage, { from: "", to: "" }); loadPortfolio(page); }
+  });
+  page.querySelector("#pfMonth").addEventListener("change", (e) => { if (e.target.value) { portfolioPage.month = e.target.value; portfolioPage.ref = ""; portfolioPage.from = portfolioPage.to = ""; page.querySelector("#pfFrom").value = page.querySelector("#pfTo").value = ""; page.querySelector("#pfRangeClear").hidden = true; loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this month</h3><p>${esc(userMessage(err))}</p></div>`; }); } });
   await loadPortfolio(page);
 }
 
