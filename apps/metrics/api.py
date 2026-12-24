@@ -28,18 +28,17 @@ _AGG_FILTER = """
     AND (%(module)s::text IS NULL OR m.code = %(module)s)
     AND (%(kpi)s::text IS NULL OR k.code = %(kpi)s)"""
 
-# Zomato's report has no net sales: it is estimated as its Sales minus Discount given, worked out when read (never stored).
-# Used only where Net Revenue is asked for by name or by the Sales module, so totals that add gross_revenue (Zomato) and
-# net_revenue (Swiggy), like the home page's Sales, never count Zomato twice.
+# Zomato's "Sales" (stored as gross_revenue) is already after the restaurant's discounts: checked on 2026-12-22 against its own order
+# totals (it matches the orders' total after discount, not their total before it). So Zomato's net revenue is that Sales, copied when
+# read (never stored). Used only where Net Revenue is asked for by name or by the Sales module, so totals that add gross_revenue
+# (Zomato) and net_revenue (Swiggy), like the home page's Sales, never count Zomato twice.
 _WITH_ZOMATO_NET = """(
   SELECT outlet_id, platform, kpi_id, metric_date, value, weight FROM metric_daily
   UNION ALL
-  SELECT g.outlet_id, g.platform, nk.id, g.metric_date, GREATEST(g.value - COALESCE(d.value, 0), 0), g.weight
+  SELECT g.outlet_id, g.platform, nk.id, g.metric_date, g.value, g.weight
   FROM metric_daily g
   JOIN kpis gk ON gk.id = g.kpi_id AND gk.code = 'gross_revenue'
   JOIN kpis nk ON nk.code = 'net_revenue'
-  LEFT JOIN metric_daily d ON d.outlet_id = g.outlet_id AND d.platform = g.platform AND d.metric_date = g.metric_date
-    AND d.kpi_id = (SELECT id FROM kpis WHERE code = 'discount_given')
   WHERE g.platform = 'zomato' AND g.value IS NOT NULL
     AND g.metric_date BETWEEN %(start)s AND %(end)s
     AND g.outlet_id IN (SELECT id FROM brand_outlets WHERE brand_id = %(brand_id)s)
@@ -48,11 +47,12 @@ _WITH_ZOMATO_NET = """(
 )"""
 
 
-# Discount as a share of ALL sales (Zomato's own "Effective discount", discount_pct_revenue, looks only at discounted orders).
-# Also worked out when read: weighted by sales, so any period or set of outlets comes to total discount / total sales. A day
-# counts only when both figures are in, because Zomato's discounts arrive about two days after its sales.
+# Discount as a share of ALL sales before discounts (Zomato's own "Effective discount", discount_pct_revenue, looks only at discounted orders).
+# Zomato's Sales is already after discounts, so the base is Sales plus Discount given. Also worked out when read: weighted by that base, so any
+# period or set of outlets comes to total discount / total before discounts. A day counts only when both figures are in, because Zomato's
+# discounts arrive about two days after its sales.
 _DISCOUNT_OF_SALES = """
-  SELECT g.outlet_id, g.platform, sk.id, g.metric_date, 100.0 * d.value / g.value, g.value
+  SELECT g.outlet_id, g.platform, sk.id, g.metric_date, 100.0 * d.value / (g.value + d.value), g.value + d.value
   FROM metric_daily g
   JOIN kpis gk ON gk.id = g.kpi_id AND gk.code = 'gross_revenue'
   JOIN kpis sk ON sk.code = 'discount_pct_sales'

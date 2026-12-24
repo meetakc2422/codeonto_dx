@@ -396,7 +396,7 @@ def build(request, brand_id: int) -> dict:
         if key not in wanted:
             continue
         cs = [c for c in cs if c in meta]
-        cols = [{"code": c, "name": "Gross revenue (Zomato only)" if c == "gross_revenue" else meta[c].name, "unit": meta[c].unit, "higher_is_better": meta[c].higher_is_better} for c in cs]
+        cols = [{"code": c, "name": "Sales (Zomato, after discounts)" if c == "gross_revenue" else meta[c].name, "unit": meta[c].unit, "higher_is_better": meta[c].higher_is_better} for c in cs]
         rows = [{"outlet_id": oid, "name": names[oid], **{c: cell(cur_out.get(oid, {}).get(c), prev_out.get(oid, {}).get(c)) for c in cs}}
                 for oid in sorted(outlets, key=lambda i: names[i])]
         rows = [r for r in rows if any(r[c]["value"] is not None for c in cs)]

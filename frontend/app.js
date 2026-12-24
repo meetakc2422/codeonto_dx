@@ -3320,7 +3320,7 @@ async function renderReportsControl(page) {
   const card = (r) => `<div class="card rc-card" data-slug="${esc(r.slug)}" style="margin-bottom:14px">
       <div class="card-head"><h3>${esc(r.name)} <span class="pill ${r.is_active ? "good" : "muted"}">${r.is_active ? "On" : "Off"}</span></h3>
         <button class="btn ${r.is_active ? "light" : "blue"}" data-rc-toggle>${r.is_active ? "Switch off" : "Switch on"}</button></div>
-      <p class="muted">For the SocialSpork team only, never sent to clients. WhatsApp message with today's sales so far across every outlet we manage, Zomato and Swiggy shown apart (Zomato's figure is before discounts, Swiggy's is net sales).</p>
+      <p class="muted">For the SocialSpork team only, never sent to clients. WhatsApp message with today's sales so far across every outlet we manage, Zomato and Swiggy shown apart (each app's own sales figure for the day so far).</p>
       <div class="rc-row"><label>Send at (India time)<input type="time" data-rc-time value="${esc(r.send_time)}"></label>
         <button class="btn light" data-rc-save>Save time</button>
         <span class="muted">The collector reads both apps at ${esc(r.collector_time)}. If one is missing 30 minutes after the send time, the message goes without it and says so.</span></div>
@@ -4485,7 +4485,7 @@ async function loadPortfolio(page) {
 
 async function renderPortfolio(page) {
   page.innerHTML = `<div class="page-head"><h2>Client portfolio</h2><p class="muted">Every client on one sheet, a column for each day. Click a day to compare it with the same day last week, the same date last month, and the week and month so far (weeks run Monday to Sunday).
-      Zomato and Swiggy are added together unless you pick one: net sales is Zomato sales less its discounts plus Swiggy net sales; gross sales is Zomato sales plus Swiggy net sales and discounts. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can look low. A dash means no figures for that day yet.</p></div>
+      Zomato and Swiggy are added together unless you pick one: net sales is Zomato Sales (already after its discounts) plus Swiggy Net Sales; gross sales adds each app's discounts back. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can show too small a discount and a gross sales figure that is too low. A dash means no figures for that day yet.</p></div>
     <div class="act-pick act-bar"><button class="btn light" id="pfSplit" title="One row per client with Zomato and Swiggy next to each other for net sales, orders, ad spend and ad sales"><img class="pill-icon" src="assets/zomato.png" alt=""><img class="pill-icon" src="assets/swiggy.png" alt=""> Side by side</button>
       <div class="seg" id="pfBasis" hidden>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Whole range"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}</div>
       <div class="seg" id="pfMetrics">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>

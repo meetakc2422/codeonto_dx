@@ -4,7 +4,7 @@ Today there is one: "Sales so far today". The collector's "Zomato today sales" a
 platform's dashboard at 19:50 and save every outlet's figures for the day so far in sales_snapshots; at the report's time
 (default 20:00) `manage.py send_internal_reports` (cron, every 5 minutes) adds them up over every outlet we manage and WhatsApps
 the total to each active recipient, once a day. If one platform's figures aren't in by 30 minutes after the time, it is sent
-without them and says so. Zomato's sales are before discounts and Swiggy's are net sales, so they are shown apart, never added.
+without them and says so. Each platform's figure is its own (Zomato Total sales, Swiggy Net sales), so they are shown apart.
 """
 
 import logging
@@ -136,7 +136,7 @@ def excel_bytes(day: date) -> bytes:
     taken = [s.taken_at for r in rows for s in (r["zomato"], r["swiggy"]) if s]
     ws.append(["Sales so far today, " + f"{day.day} {day:%b %Y}"])
     ws.append(["Read at", max(taken).astimezone(IST).strftime("%I:%M %p").lstrip("0") if taken else "nothing read"])
-    ws.append(["Zomato sales are before discounts; Swiggy sales are net sales. They are never added together."])
+    ws.append(["Zomato sales are the Total sales Zomato shows; Swiggy sales are its Net sales. Each is the app's own figure for the day so far."])
     ws.append(["Only outlets mapped to a brand on SocialSpork are listed. Zomato and Swiggy AOV = sales / delivered orders."])
     ws.column_dimensions["A"].width = 100
     buf = BytesIO()
@@ -157,7 +157,7 @@ def compose(day: date, link: str | None = None) -> dict:
     z, s = platform_figures(day, "zomato"), platform_figures(day, "swiggy")
     taken = max((f["taken_at"] for f in (z, s) if f), default=None)
     when = f"{day.day} {day:%b}" + (f", {taken.astimezone(IST):%I:%M %p}".replace(" 0", " ").lower() if taken else "")
-    notes = ["Zomato sales are before discounts, Swiggy are net sales."]
+    notes = ["Zomato Total sales and Swiggy Net sales are each app's own figure for the day so far."]
     for name, f in (("Zomato", z), ("Swiggy", s)):
         if f and not fresh(f):
             notes.append(f"{name} figures are from {f['taken_at'].astimezone(IST):%I:%M %p}, not the evening.".replace(" 0", " "))

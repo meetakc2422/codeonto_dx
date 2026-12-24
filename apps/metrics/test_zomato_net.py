@@ -11,7 +11,7 @@ from apps.outlets.models import Brand, BrandOutlet, Client
 
 
 class ZomatoNetSalesTests(TestCase):
-    """Net revenue includes Zomato as sales minus discount, without changing totals that add gross and net."""
+    """Zomato's Sales is already after its discount (checked against its order totals), so it counts as net revenue as it is, without changing totals that add gross and net."""
 
     @classmethod
     def setUpTestData(cls):
@@ -32,10 +32,10 @@ class ZomatoNetSalesTests(TestCase):
 
     def test_sales_tab_adds_zomato_estimate(self):
         k = self.values(module="marketplace_sales")
-        self.assertEqual(k["net_revenue"]["value"], 1350)
+        self.assertEqual(k["net_revenue"]["value"], 1500)
         self.assertEqual(k["net_revenue"]["platforms"], ["swiggy", "zomato"])
         self.assertEqual(k["gross_revenue"]["value"], 1000)
-        self.assertEqual(self.get("kpis/net_revenue/trend", platform="zomato")[0]["value"], 850)
+        self.assertEqual(self.get("kpis/net_revenue/trend", platform="zomato")[0]["value"], 1000)
 
     def test_home_totals_are_unchanged(self):
         k = self.values()
@@ -45,7 +45,7 @@ class ZomatoNetSalesTests(TestCase):
         MetricDaily.objects.create(outlet=self.brand.outlets.get(), platform_id="zomato", kpi=Kpi.objects.get(code="discount_pct_revenue"),
                                    metric_date=date(2026, 11, 20), value=30)
         k = self.values(module="marketplace_discounts")
-        self.assertEqual(k["discount_pct_sales"]["value"], 15)  # 150 of 1000
+        self.assertAlmostEqual(k["discount_pct_sales"]["value"], 100 * 150 / 1150, places=3)  # 150 of the 1150 before discounts (Sales 1000 is after them)
         self.assertEqual(k["discount_pct_revenue"]["value"], 30)
         self.assertEqual(k["discount_pct_sales"]["platforms"], ["zomato"])
-        self.assertEqual(self.get("kpis/discount_pct_sales/trend")[0]["value"], 15)
+        self.assertAlmostEqual(self.get("kpis/discount_pct_sales/trend")[0]["value"], 100 * 150 / 1150, places=3)

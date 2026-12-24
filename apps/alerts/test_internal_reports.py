@@ -59,7 +59,7 @@ class InternalReportTests(TestCase):
         self.assertEqual((c["swiggy"]["sales"], c["swiggy"]["cancelled"], c["swiggy"]["loss"]), (3000, 1, 450))
         self.assertIn("₹15,000 · 20 orders · AOV ₹750 · 1 of 2 outlets trading · 1 outlet(s) with rejected orders", c["params"][1])
         self.assertIn("1 cancelled (₹450 lost)", c["params"][2])
-        self.assertIn("before discounts", c["params"][3])
+        self.assertIn("each app's own figure", c["params"][3])
         self.assertTrue(c["params"][0].startswith("21 Dec, 07:50 pm") or c["params"][0].startswith("21 Dec, 7:50 pm"))
 
     def test_a_platform_with_nothing_read_says_so(self):

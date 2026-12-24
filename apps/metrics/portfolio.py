@@ -4,9 +4,10 @@ Net sales, gross sales, orders, discounts and ads, added over every outlet of th
 figures would not compare). Week-to-date and month-to-date are worked out by the page from the same daily figures.
 
 How each platform's own figures become comparable:
-  * Zomato reports Sales (stored as gross_revenue) and its discount; net sales is that Sales minus the discount, as everywhere else
-    on the site. The discount arrives about two days after the sales, so until then a recent day shows net = gross.
+  * Zomato reports Sales (stored as gross_revenue) and its discount. That Sales is already after the discount (checked against its
+    order totals on 2026-12-22), so it is the net sales; gross sales is that Sales plus the discount.
   * Swiggy reports Net Sales (stored as net_revenue) and its discount; gross sales is that Net Sales plus the discount.
+  The discount arrives about two days after the sales, so until then a recent day shows gross = net.
 Discounts are what the restaurant gave (Zomato's and Swiggy's own discount lines).
 A day with no figures at all for a client comes back as null, not 0, so a gap in the collector is not read as a bad day.
 """
@@ -44,9 +45,9 @@ WITH od AS (
   GROUP BY b.client_id, md.outlet_id, md.platform, md.metric_date
 )
 SELECT client_id, outlet_id, platform, metric_date,
-  SUM(CASE platform WHEN 'zomato' THEN GREATEST(COALESCE(g, 0) - COALESCE(d, 0), 0) ELSE COALESCE(n, 0) END)
+  SUM(CASE platform WHEN 'zomato' THEN COALESCE(g, 0) ELSE COALESCE(n, 0) END)
       FILTER (WHERE g IS NOT NULL OR n IS NOT NULL)                                         AS net_sales,
-  SUM(CASE platform WHEN 'zomato' THEN COALESCE(g, 0) ELSE COALESCE(n, 0) + COALESCE(d, 0) END)
+  SUM(CASE platform WHEN 'zomato' THEN COALESCE(g, 0) ELSE COALESCE(n, 0) END + COALESCE(d, 0))
       FILTER (WHERE g IS NOT NULL OR n IS NOT NULL)                                         AS gross_sales,
   SUM(o) AS orders, SUM(asp) AS ad_spend, SUM(asl) AS ad_sales, SUM(d) AS discounts
 FROM od

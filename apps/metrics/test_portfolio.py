@@ -55,8 +55,8 @@ class PortfolioTests(TestCase):
 
     def test_net_and_gross_sales_put_both_platforms_on_the_same_footing(self):
         s = self.sheet()
-        self.assertEqual(self.at(s, "Alpha Foods", "net_sales", "2026-12-16"), 900 + 500)     # Zomato sales - discount, Swiggy net
-        self.assertEqual(self.at(s, "Alpha Foods", "gross_sales", "2026-12-16"), 1000 + 550)  # Zomato sales, Swiggy net + discount
+        self.assertEqual(self.at(s, "Alpha Foods", "net_sales", "2026-12-16"), 1000 + 500)    # Zomato Sales (already after its discount) plus Swiggy net
+        self.assertEqual(self.at(s, "Alpha Foods", "gross_sales", "2026-12-16"), 1100 + 550)  # each app's sales plus its discount
         self.assertEqual(self.at(s, "Alpha Foods", "orders", "2026-12-16"), 15)
         self.assertEqual(self.at(s, "Alpha Foods", "ad_spend", "2026-12-16"), 80)
         self.assertEqual(self.at(s, "Alpha Foods", "ad_sales", "2026-12-16"), 400)
@@ -88,8 +88,8 @@ class PortfolioTests(TestCase):
 
     def test_one_platform_alone(self):
         z = portfolio.build(date(2026, 12, 1), date(2026, 12, 16), today=TODAY, platform="zomato")
-        self.assertEqual(self.at(z, "Alpha Foods", "net_sales", "2026-12-16"), 900)
-        self.assertEqual(self.at(z, "Alpha Foods", "gross_sales", "2026-12-16"), 1000)
+        self.assertEqual(self.at(z, "Alpha Foods", "net_sales", "2026-12-16"), 1000)
+        self.assertEqual(self.at(z, "Alpha Foods", "gross_sales", "2026-12-16"), 1100)
         self.assertEqual(self.at(z, "Alpha Foods", "orders", "2026-12-16"), 10)
         s = portfolio.build(date(2026, 12, 1), date(2026, 12, 16), today=TODAY, platform="swiggy")
         self.assertEqual(self.at(s, "Alpha Foods", "net_sales", "2026-12-16"), 500)
@@ -125,8 +125,8 @@ class PortfolioTests(TestCase):
         self.assertEqual([o["name"] for o in alpha["outlets"]], ["A1 · Z outlet", "A2 · S outlet"])
         i = s["days"].index("2026-12-16")
         z, sw = alpha["outlets"]
-        self.assertEqual((z["series"]["net_sales"][i], sw["series"]["net_sales"][i]), (900, 500))
-        self.assertEqual(alpha["series"]["net_sales"][i], 1400)
+        self.assertEqual((z["series"]["net_sales"][i], sw["series"]["net_sales"][i]), (1000, 500))
+        self.assertEqual(alpha["series"]["net_sales"][i], 1500)
         self.assertIsNone(z["series"]["net_sales"][s["days"].index("2026-12-15")])  # the Zomato outlet has no figure that day, only Swiggy
         self.assertEqual(alpha["series"]["net_sales"][s["days"].index("2026-12-15")], 300)
 
@@ -152,10 +152,10 @@ class PortfolioTests(TestCase):
         w_tot, w_zom, w_swi = 22, 23, 24  # week so far
         self.assertEqual(rows[1][0], "All clients (1)")  # Beta Cafe has only a November figure
         everything = body[("Alpha Foods", "All outlets")]
-        self.assertEqual((everything[tot], everything[zom], everything[swi]), (1400, 900, 500))  # Zomato sales 1000 less its 100 discount, Swiggy net 500
-        self.assertEqual((everything[w_tot], everything[w_zom], everything[w_swi]), (1700, 900, 800))  # the 15th's Swiggy 300 and the 16th
+        self.assertEqual((everything[tot], everything[zom], everything[swi]), (1500, 1000, 500))  # Zomato Sales 1000 (after its discount), Swiggy net 500
+        self.assertEqual((everything[w_tot], everything[w_zom], everything[w_swi]), (1800, 1000, 800))  # the 15th's Swiggy 300 and the 16th
         z, s = body[("Alpha Foods", "Z outlet")], body[("Alpha Foods", "S outlet")]
-        self.assertEqual((z[tot], z[zom], z[swi]), (900, 900, None))      # a Zomato-only outlet has nothing under Swiggy
+        self.assertEqual((z[tot], z[zom], z[swi]), (1000, 1000, None))      # a Zomato-only outlet has nothing under Swiggy
         self.assertEqual((s[tot], s[zom], s[swi]), (500, None, 500))
         self.assertEqual(z[1:4], ("A1", "Delhi", None))                   # brand, city, subzone (none set)
         self.assertEqual(len([k for k in body if k[0] == "Alpha Foods"]), 3)  # the client row and one row for each outlet, not one for each platform
@@ -196,8 +196,8 @@ class PortfolioTests(TestCase):
         self.assertEqual(len(head), 7 + 3 * (11 + 2 + 17))
         rows = {(x[0], x[4]): x for x in wb["Net sales"].iter_rows(min_row=2, values_only=True)}
         everything = rows[("Alpha Foods", "All outlets")]
-        self.assertEqual(everything[40], 900 + 500 + 300)     # 15 Dec Swiggy 300, 16 Dec Zomato 900 + Swiggy 500
-        self.assertEqual(everything[43], 1700 / 2)            # over the two days that had figures
+        self.assertEqual(everything[40], 1000 + 500 + 300)    # 15 Dec Swiggy 300, 16 Dec Zomato 1000 + Swiggy 500
+        self.assertEqual(everything[43], 1800 / 2)            # over the two days that had figures
         self.assertEqual(rows[("Beta Cafe", "All outlets")][40], 200)  # its 30 Nov figure is inside the range, so it is listed
 
     def test_excel_range_needs_both_dates_in_order(self):
@@ -215,8 +215,8 @@ class PortfolioTests(TestCase):
         d = c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16", "split": "1"}).json()
         alpha = next(x for x in d["clients"] if x["name"] == "Alpha Foods")
         i = d["days"].index("2026-12-16")
-        self.assertEqual((alpha["platforms"]["zomato"]["net_sales"][i], alpha["platforms"]["swiggy"]["net_sales"][i]), (900, 500))
-        self.assertEqual(alpha["series"]["net_sales"][i], 1400)
+        self.assertEqual((alpha["platforms"]["zomato"]["net_sales"][i], alpha["platforms"]["swiggy"]["net_sales"][i]), (1000, 500))
+        self.assertEqual(alpha["series"]["net_sales"][i], 1500)
         self.assertEqual(alpha["outlets"][0]["platforms"]["zomato"]["orders"][i], 10)
 
     def test_split_page_carries_online_percentages_as_sums_and_counts(self):

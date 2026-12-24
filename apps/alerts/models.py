@@ -113,7 +113,7 @@ class ReportOpen(models.Model):
 class SalesSnapshot(models.Model):
     """One outlet's sales on one platform for a day, read part-way through that day (the 8 pm job reads "today so far" from the
     Zomato owner-hub report and Swiggy's partner dashboard). Kept apart from metric_daily, which holds the final, settled figures.
-    Zomato's sales are before discounts ("Total sales"); Swiggy's are net sales, as each dashboard shows them."""
+    Zomato's figure is its "Total sales" and Swiggy's its net sales, as each dashboard shows them."""
 
     outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="sales_snapshots")
     platform = models.CharField(max_length=10)
