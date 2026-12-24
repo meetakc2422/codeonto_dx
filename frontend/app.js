@@ -4286,7 +4286,7 @@ function drawPortfolioBody(page) {
   const refLabel = d.ref_index == null ? "–" : new Date(d.ref + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastWeekLabel = d.ref_index == null ? "–" : new Date(pfShift(d.ref, -7) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastMonthLabel = d.ref_index == null ? "–" : new Date(pfMonthBack(d.ref) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
-  const SPLIT = [["net_sales", "Net sales", "inr"], ["orders", "Orders", "count"], ["ad_spend", "Ad spend", "inr"], ["ad_sales", "Ad sales", "inr"]];
+  const SPLIT = [["net_sales", "Net sales", "inr"], ["orders", "Orders", "count"], ["ad_spend", "Ad spend", "inr"], ["ad_sales", "Ad sales", "inr"], ["discounts", "Discounts", "inr"]];
   const logos = { zomato: '<img class="pill-icon" src="assets/zomato.png" alt="Zomato" title="Zomato">', swiggy: '<img class="pill-icon" src="assets/swiggy.png" alt="Swiggy" title="Swiggy">' };
   const splitTable = () => {
     const r = d.ref_index, none = Object.fromEntries(d.metrics.map((k) => [k, d.days.map(() => null)]));
@@ -4300,7 +4300,7 @@ function drawPortfolioBody(page) {
     const prior = (series, k) => (canCompare ? pfRange(series, { key: k }, plo, phi).value : null);
     const sum = (list) => Object.fromEntries(d.metrics.map((k) => [k, d.days.map((_, i) => { let s = 0, any = false; for (const x of list) { const v = x[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; })]));
     const figure = (series, k, m, cls) => { const v = val(series, k); return `<td class="${cls}">${pfFmt(v, m)}${canCompare ? `<span class="pf-sub">${pfChangeCell(pfDelta(v, prior(series, k)), m)}</span>` : ""}</td>`; };
-    const trio = (e) => SPLIT.map(([k, , kind]) => { const m = { kind, neutral: k === "ad_spend" };
+    const trio = (e) => SPLIT.map(([k, , kind]) => { const m = { kind, neutral: k === "ad_spend" || k === "discounts" };
       return figure(e.platforms?.zomato || none, k, m, "pf-z") + figure(e.platforms?.swiggy || none, k, m, "pf-s") + figure(e.series, k, m, "pf-sum"); }).join("");
     const row = (client, e, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}${trio(e)}</tr>`;
     const total = { id: 0, name: `All clients (${clients.length})`, series: sum(clients.map((c) => c.series)), platforms: { zomato: sum(clients.map((c) => c.platforms?.zomato || none)), swiggy: sum(clients.map((c) => c.platforms?.swiggy || none)) } };
