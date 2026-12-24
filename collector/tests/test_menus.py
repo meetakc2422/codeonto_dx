@@ -82,7 +82,7 @@ class Shapes(unittest.TestCase):
         item = {"id": 5, "name": "Dal", "display_price": 200, "item_image_url": "u", "desc": "d", "modifier_group_ids": [1]}
         sec = lambda name: {"menu": {"name": name, "categories": [{"category": {"items": [{"item": item}]}}]}}
         self.assertEqual(zomato_items({"menu": {"menus": [sec("Recommended for you")]}}), {})
-        self.assertEqual(zomato_items({"menu": {"menus": [sec("Mains")]}})["5"], dish(photo="u", desc="d"))
+        self.assertEqual(zomato_items({"menu": {"menus": [sec("Mains")]}})["5"], {**dish(photo="u", desc="d"), "offer": None})
 
     def test_swiggy(self):
         info = {"id": "7", "name": "Dal", "price": 20000, "imageId": "abc", "description": "d [Energy: 9]", "addons": [{}]}

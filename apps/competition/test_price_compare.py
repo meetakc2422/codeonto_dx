@@ -42,6 +42,16 @@ class Compare(SimpleTestCase):
         self.assertEqual((r["both"], r["differ"]), (1, []))
 
 
+    def test_offer_price_is_compared_apart_from_the_mrp(self):
+        put = lambda n, p, offer=None: {"name": n, "price": p, "offer": offer}
+        r = compare({"1": put("Soup", 200, 100), "2": put("Naan", 60), "3": put("Dal", 300, 150), "4": put("Roti", 40)},
+                    {"1": put("Soup", 200), "2": put("Naan", 60), "3": put("Dal", 320, 150), "4": put("Roti", 50)})
+        got = {d["dish"]: (d["diff"], d["zomato_offer"], d["swiggy_offer"], d["offer_diff"]) for d in r["differ"]}
+        self.assertEqual(got, {"Soup": (0, 100, None, 100),    # same MRP, an offer on Zomato only
+                               "Dal": (20, 150, 150, 0),       # another MRP, the same once the offers are on
+                               "Roti": (10, None, None, None)})  # no offer on either
+
+
 class Page(TestCase):
     def setUp(self):
         brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Kendo", industry=Industry.objects.first())
@@ -59,7 +69,8 @@ class Page(TestCase):
 
     def test_overview_detail_and_excel(self):
         rows = self.api.get("/api/staff/menu-prices").json()["outlets"]
-        self.assertEqual([(r["id"], r["both"], r["differ"], r["zomato_higher"], r["swiggy_higher"]) for r in rows], [(self.both.id, 2, 2, 1, 1), (self.one.id, 0, 0, 0, 0)])
+        self.assertEqual([(r["id"], r["both"], r["differ"], r["zomato_higher"], r["swiggy_higher"], r["offer_differ"], r["offers_read"]) for r in rows],
+                         [(self.both.id, 2, 2, 1, 1, 0, False), (self.one.id, 0, 0, 0, 0, 0, False)])
         self.assertEqual(rows[1]["missing"], {"swiggy": "not listed"})
         d = self.api.get(f"/api/staff/menu-prices?outlet={self.both.id}").json()
         self.assertEqual([x["dish"] for x in d["differ"]], ["Ramen", "=Gyoza"])

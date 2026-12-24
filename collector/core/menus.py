@@ -27,8 +27,10 @@ PHOTO_HOSTS = ("zmtcdn.com", "zomato.com", "swiggy.com")
 MAILED = {"photo": "Photo removed", "desc": "Description removed", "addon": "Add-ons removed", "gone": "Dish not showing"}
 
 
-def _item(name, price, photo, desc, addon) -> dict:
-    return {"name": name or "", "price": price, "photo": photo or "", "desc": (desc or "").strip(), "addon": bool(addon)}
+def _item(name, price, photo, desc, addon, offer=None) -> dict:
+    """offer: what the dish costs while its own offer runs, or None. Kept for the site's price comparison; a change in it is no damage."""
+    return {"name": name or "", "price": price, "photo": photo or "", "desc": (desc or "").strip(), "addon": bool(addon),
+            "offer": round(offer, 2) if offer and price and offer < price else None}
 
 
 def zomato_items(data: dict) -> dict:
@@ -42,7 +44,7 @@ def zomato_items(data: dict) -> dict:
                 it = wrap.get("item") or {}
                 if it.get("id"):
                     out[str(it["id"])] = _item(it.get("name"), it.get("display_price", it.get("price")), it.get("item_image_url"),
-                                               it.get("desc"), it.get("modifier_group_ids"))
+                                               it.get("desc"), it.get("modifier_group_ids"), it.get("discounted_price"))
     return out
 
 
@@ -63,7 +65,8 @@ def swiggy_items(data: dict) -> dict:
                 desc = re.sub(r"\s*\[Energy:.*?\]", "", it.get("description") or "")
                 addon = it.get("addons") or it.get("variants", {}).get("variantGroups") or (it.get("variantsV2") or {}).get("variantGroups")
                 out[str(it["id"])] = _item(it.get("name"), round(paise / 100) if paise else None,
-                                           SWIGGY_CDN + it["imageId"] if it.get("imageId") else "", desc, addon)
+                                           SWIGGY_CDN + it["imageId"] if it.get("imageId") else "", desc, addon,
+                                           round(it["finalPrice"] / 100) if it.get("finalPrice") else None)
     return out
 
 
