@@ -8,6 +8,7 @@
     python run.py all session --daily-at 06:00     # keep running, repeat daily
     python run.py all session --check              # validate .env only, no external calls
     python run.py worker                           # keep running: do login refreshes staff ask for on the Sessions page
+    python run.py zomato rejected_orders --every 3   # rejected / timed-out orders -> alert (only for clients that ticked it)
     python run.py alerts send --every 15           # WhatsApp/email: low reviews, payout problems, ad spikes
     python run.py all offers --seed               # once: save the coupons running now as the expected list (then edit it in admin)
     python run.py all offers --every 120          # live coupons on both apps, mails ops when an expected one is missing
@@ -42,7 +43,7 @@ from core.common import ConfigError, log, session_path, setup_logging  # noqa: E
 # per-account jobs or run_all(accounts, headless, force) for jobs that need every account
 # at once (e.g. outlets, to know what disappeared). Add a job: one module + one line here.
 TASKS = {
-    "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "today_sales": "zomato.today_sales", "menu_score": "zomato.menu_score", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu", "dining_cycles": "zomato.dining_cycles", "offers": "zomato.offers", "menus": "zomato.menus", "partner_offers": "zomato.partner_offers"},
+    "zomato": {"session": "zomato.session", "outlets": "zomato.outlets", "reviews": "zomato.reviews", "stockouts": "zomato.stockouts", "uptime": "zomato.uptime", "payouts": "zomato.payouts", "business": "zomato.business", "timings": "zomato.timings", "replies": "zomato.replies", "complaints": "zomato.complaints", "item_sales": "zomato.item_sales", "ratings": "zomato.ratings", "orders": "zomato.orders", "offline_hours": "zomato.offline_hours", "today_sales": "zomato.today_sales", "rejected_orders": "zomato.rejected_orders", "menu_score": "zomato.menu_score", "dining": "zomato.dining", "dining_payouts": "zomato.dining_payouts", "dining_menu": "zomato.dining_menu", "dining_cycles": "zomato.dining_cycles", "offers": "zomato.offers", "menus": "zomato.menus", "partner_offers": "zomato.partner_offers"},
     "swiggy": {"session": "swiggy.session", "outlets": "swiggy.outlets", "reviews": "swiggy.reviews", "stockouts": "swiggy.stockouts", "orders": "swiggy.orders", "business": "swiggy.business", "business_yesterday": "swiggy.business_yesterday", "today_sales": "swiggy.today_sales", "payouts": "swiggy.payouts", "complaints": "swiggy.complaints", "ratings": "swiggy.ratings", "replies": "swiggy.replies", "offers": "swiggy.offers", "menus": "swiggy.menus", "partner_offers": "swiggy.partner_offers", "cart_offers": "swiggy.cart_offers"},
     "alerts": {"send": "core.notify", "health": "core.health", "odd": "core.odd_data", "tags": "core.review_tags"},
     "google": {"session": "google_business.session", "outlets": "google_business.outlets", "reviews": "google_business.reviews", "replies": "google_business.replies", "performance": "google_business.performance", "profile": "google_business.profile"},
@@ -301,7 +302,7 @@ def main() -> int:
 
     if args.check:
         return 0 if check(jobs, args.task) else 1
-    if args.task in ("stockouts", "uptime") and not args.every and not args.once:
+    if args.task in ("stockouts", "uptime", "rejected_orders") and not args.every and not args.once:
         args.every = 5  # live monitors: repeat unless told otherwise
     started = time.time()
     try:

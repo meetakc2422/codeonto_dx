@@ -21,9 +21,9 @@ from .common import log
 IST = timezone(timedelta(hours=5, minutes=30))
 MAX_TRIES = 3
 KIND_FIELD = {"offline": "offline_alerts", "online": "online_alerts", "oos": "stock_out_alerts", "oos_back": "stock_out_alerts",
-              "review": "review_alerts", "payout": "payout_alerts", "ads": "ad_alerts"}
+              "review": "review_alerts", "payout": "payout_alerts", "ads": "ad_alerts", "rejected": "rejection_alerts"}
 LABEL = {"offline": "Outlet offline", "online": "Back online", "oos": "Items out of stock", "oos_back": "Items back in stock",
-         "review": "New low-star review", "payout": "Payout problem", "ads": "Ad spend alert"}
+         "review": "New low-star review", "payout": "Payout problem", "ads": "Ad spend alert", "rejected": "Rejected or timed-out order"}
 PLATFORM = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 OUTLET_SQL = """SELECT bo.id, bo.area, bo.outlet_name, bo.city, b.name AS brand, b.client_id FROM brand_outlets bo JOIN brands b ON b.id = bo.brand_id"""
 
@@ -81,12 +81,33 @@ def _events(cur, kinds, now: datetime) -> list[dict]:
             body = " ".join((r["body"] or "").split())[:140] or "rating only, no text"
             rows.append({"kind": "review", "ref": f"review:{r['id']}", "outlet_id": r["outlet_id"], "platform": r["platform"],
                          "text": lambda o, r=r, body=body: f"{_name(o)} · {PLATFORM.get(r['platform'], r['platform'])} {int(r['rating'])}★ by {r['author_name'] or 'a customer'}: \"{body}\""})
+    if "rejected" in kinds:
+        rows += _rejected_events(cur, since)
     if "payout" in kinds:
         rows += _payout_events(cur, now)
     if "ads" in kinds:
         rows += _ad_events(cur, now)
         rows += _budget_events(cur, now)
     return rows
+
+
+def rejected_text(name: str, platform: str, state: str, placed_at: datetime, items: str, amount, reason: str) -> str:
+    """One line for the alert: outlet, platform, what happened and when, the order's items and value, and the reason if the app gives one
+    (the same wording as apps/alerts/notify.py, which marks what is pending as handled when a recipient is added)."""
+    what = "timed out (not answered in time)" if state == "timeout" else "rejected"
+    bits = [f"{name} · {PLATFORM.get(platform, platform)} order {what} at {_ist(placed_at)}"]
+    if items:
+        bits.append(items)
+    if amount is not None:
+        bits.append(f"₹{float(amount):,.0f}")
+    line = ", ".join(bits)
+    return f"{line} ({reason})" if reason else line
+
+
+def _rejected_events(cur, since: datetime) -> list[dict]:
+    cur.execute("""SELECT platform, order_id, outlet_id, state, placed_at, items, amount, reason FROM rejected_orders WHERE placed_at >= %s""", (since,))
+    return [{"kind": "rejected", "ref": f"rejected:{r['platform']}:{r['order_id']}", "outlet_id": r["outlet_id"], "platform": r["platform"],
+             "text": lambda o, r=r: rejected_text(_name(o), r["platform"], r["state"], r["placed_at"], r["items"], r["amount"], r["reason"])} for r in cur.fetchall()]
 
 
 def _payout_events(cur, now: datetime) -> list[dict]:

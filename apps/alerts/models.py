@@ -172,3 +172,24 @@ class InternalReportSend(models.Model):
         db_table = "internal_report_sends"
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["report", "day"])]
+
+
+class RejectedOrder(models.Model):
+    """An order a customer or the restaurant turned down, or that timed out before the restaurant answered, read from the
+    platform's order history by the collector (run.py zomato rejected_orders). One row per platform order; it drives the
+    "Rejected / timed-out orders" alert."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="rejected_orders")
+    platform = models.CharField(max_length=10)
+    order_id = models.CharField(max_length=40)
+    state = models.CharField(max_length=10, help_text="rejected or timeout")
+    placed_at = models.DateTimeField()
+    items = models.CharField(max_length=300, blank=True)
+    amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    reason = models.CharField(max_length=200, blank=True)
+    seen_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "rejected_orders"
+        constraints = [models.UniqueConstraint(fields=["platform", "order_id"], name="uniq_rejected_order")]
+        indexes = [models.Index(fields=["outlet", "-placed_at"]), models.Index(fields=["-placed_at"])]

@@ -27,6 +27,7 @@ $Jobs = @(
     @{ Name = "Zomato offline hours";   Args = "run.py zomato offline_hours --headless"; When = "07:00" },
     @{ Name = "Zomato stock-outs";      Args = "run.py zomato stockouts --headless"; When = "logon" },
     @{ Name = "Alerts";                 Args = "run.py alerts send --every 15";    When = "logon" },
+    @{ Name = "Zomato rejected orders"; Args = "run.py zomato rejected_orders --every 3"; When = "logon" },
     @{ Name = "Data health check";      Args = "run.py alerts health";            When = "12:30" },
     # numbers that look wrong (payouts that don't add up, sales far off normal, identical outlets), after each wave of data; each finding is emailed once
     @{ Name = "Odd data check";         Args = "run.py alerts odd";               When = "10:20,12:45,19:15" },
