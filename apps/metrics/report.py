@@ -714,8 +714,33 @@ def shared_report(request, token, name=None):
     kept = f.with_suffix(".name")
     safe = _pdf_name(kept.read_text(encoding="utf-8") if kept.is_file() else name, ext)
     ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", safe)
-    from apps.alerts import opens
-    opens.note_open(request, token)
+    if ext == "xlsx" and request.GET.get("download") != "1":
+        # an Excel link opens a plain page with a Download button: a bare file link does nothing in some phones' and browsers' link viewers
+        from django.http import HttpResponse
+        from django.utils.html import escape
+
+        from apps.alerts import opens
+        opens.note_open(request, token)
+        title = escape(safe.removesuffix(".xlsx"))
+        left = max(1, round((_life(f) * 86400 - (time.time() - f.stat().st_mtime)) / 86400))
+        size = f"{f.stat().st_size / 1024:.0f} KB"
+        page = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                f'<meta name="robots" content="noindex"><title>{title}</title>'
+                f'<meta property="og:title" content="{title}"><meta property="og:description" content="Excel file, {size}. Tap to open and download.">'
+                '<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f3f6fb;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#1c2733}'
+                '.c{background:#fff;border-radius:16px;box-shadow:0 6px 28px rgba(20,40,80,.12);padding:32px 28px;max-width:420px;width:calc(100% - 40px);text-align:center}'
+                '.i{font-size:46px;line-height:1}h1{font-size:20px;margin:14px 0 6px}p{margin:0;color:#5b6775;font-size:14px}'
+                'a.b{display:block;margin-top:22px;background:#1f7a3f;color:#fff;text-decoration:none;font-weight:700;font-size:17px;padding:15px 10px;border-radius:12px}'
+                'small{display:block;margin-top:16px;color:#8a94a1;font-size:12px}</style></head><body><div class="c"><div class="i">📊</div>'
+                f'<h1>{title}</h1><p>Excel file · {size}</p><a class="b" href="?download=1" download>Download Excel</a>'
+                f'<small>This link works for {left} more day{"s" if left != 1 else ""}. Opens in Excel, Numbers or Google Sheets.</small></div></body></html>')
+        resp = HttpResponse(page)
+        resp["Cache-Control"] = "private, max-age=0"
+        resp["X-Robots-Tag"] = "noindex"
+        return resp
+    if ext == "pdf":
+        from apps.alerts import opens
+        opens.note_open(request, token)
     resp = FileResponse(open(f, "rb"), content_type="application/pdf" if ext == "pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     resp["Content-Disposition"] = f"{'inline' if ext == 'pdf' else 'attachment'}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(safe)}"
     resp["Cache-Control"] = "private, max-age=0"

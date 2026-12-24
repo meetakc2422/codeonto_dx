@@ -45,7 +45,12 @@ class MenuReportShare(TestCase):
             self.assertRegex(r.json()["path"], r"^/r/[A-Za-z0-9_-]{22}$")
             self.assertIn("1 of 2 outlets need attention", r.json()["text"])
             self.assertIn("• Kendo: 1 · Zomato score 72", r.json()["text"])
-            f = APIClient().get(r.json()["path"])  # no login
+            page = APIClient().get(r.json()["path"])  # no login: a page with a Download button, not the bare file
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("text/html", page["Content-Type"])
+            self.assertIn("Download Excel", page.content.decode())
+            self.assertIn('href="?download=1"', page.content.decode())
+            f = APIClient().get(r.json()["path"] + "?download=1")
             self.assertEqual(f.status_code, 200)
             self.assertIn("spreadsheetml", f["Content-Type"])
             self.assertIn("attachment", f["Content-Disposition"])
