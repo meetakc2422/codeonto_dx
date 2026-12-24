@@ -2,7 +2,11 @@ from datetime import date, datetime, time, timedelta, timezone as tz
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+import tempfile
+from io import BytesIO
+
+from django.test import TestCase, override_settings
+from openpyxl import load_workbook
 from rest_framework.test import APIClient
 
 from apps.masters.models import Industry
@@ -19,6 +23,7 @@ def at(h, m=0):
     return datetime(2026, 12, 21, h, m, tzinfo=IST)
 
 
+@override_settings(SHARED_REPORTS_DIR=tempfile.mkdtemp())
 class InternalReportTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -137,3 +142,26 @@ class InternalReportTests(TestCase):
         c.patch("/api/staff/reports-control/daily_sales", {"is_active": True}, format="json")
         c.delete(f"/api/staff/reports-control/daily_sales/recipients/{p.id}")
         self.assertFalse(InternalReport.objects.get(pk=self.report.pk).is_active)
+
+    def test_excel_is_brand_wise_and_outlet_wise_with_both_platforms_side_by_side(self):
+        self.both()
+        wb = load_workbook(BytesIO(ir.excel_bytes(DAY)))
+        self.assertEqual(wb.sheetnames, ["Brands", "Outlets", "Notes"])
+        b = [[c.value for c in r] for r in wb["Brands"].iter_rows()]
+        self.assertEqual(b[0], ["Client", "Brand", "Outlets read", "Zomato sales", "Zomato orders", "Zomato AOV", "Swiggy net sales", "Swiggy orders", "Swiggy AOV"])
+        self.assertEqual(b[1], ["Alpha", "A1", 2, 15000, 20, 750, 3000, 6, 500])   # the closed outlet is left out
+        self.assertEqual(b[2][:3], ["All brands", None, 2])
+        o = [[c.value for c in r] for r in wb["Outlets"].iter_rows()]
+        self.assertEqual(o[0][-2:], ["Zomato rejection %", "Swiggy cancelled orders"])
+        self.assertEqual([r[2] for r in o[1:]], ["One", "Two"])
+        self.assertEqual(o[1][4:], [10000, 20, 500, 3000, 6, 500, 5, 1])
+        self.assertIsNone(o[2][-1])  # Swiggy never read this outlet
+
+    @patch.object(ir, "_whatsapp", return_value=None)
+    def test_the_message_carries_a_link_to_that_excel(self, send):
+        self.both()
+        InternalReport.objects.filter(pk=self.report.pk).update(is_active=True)
+        ir.run(at(20, 0))
+        link = send.call_args.args[2][4]
+        self.assertRegex(link, r"/r/[\w-]{20,}$")
+        self.assertEqual(len(send.call_args.args[2]), 5)

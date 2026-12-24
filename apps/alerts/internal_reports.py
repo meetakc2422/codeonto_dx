@@ -22,7 +22,7 @@ DEFAULTS = {SLUG: {"name": "Sales so far today", "send_time": time(20, 0)}}
 WAIT_MINUTES = 30      # how long after the time to wait for a platform's figures
 FRESH_FROM = time(19, 0)  # figures read before this are not the evening ones
 TEMPLATE = "WHATSAPP_TEMPLATE_INTERNAL_SALES"
-TEMPLATE_DEFAULT = "internal_sales_today"
+TEMPLATE_DEFAULT = "internal_sales_report"
 
 
 def reports() -> list[InternalReport]:
@@ -67,8 +67,93 @@ def _line(platform: str, f: dict | None) -> str:
     return s + (f" · {f['cancelled']} cancelled (₹{f['loss']:,.0f} lost)" if f["cancelled"] else "")
 
 
-def compose(day: date) -> dict:
-    """{params, preview, zomato, swiggy} for the template: [when, Zomato line, Swiggy line, note]."""
+def _rows(day: date) -> list[dict]:
+    """One dict per active outlet that has a reading today: its client, brand, place and each platform's snapshot."""
+    out = {}
+    for sn in SalesSnapshot.objects.filter(day=day, outlet__is_active=True, platform__in=("zomato", "swiggy")).select_related("outlet__brand__client"):
+        o = sn.outlet
+        row = out.setdefault(o.id, {"client": o.brand.client.name, "brand": o.brand.name, "outlet": o.area or o.outlet_name, "city": o.city, "zomato": None, "swiggy": None})
+        row[sn.platform] = sn
+    return sorted(out.values(), key=lambda r: (r["client"].lower(), r["brand"].lower(), r["city"].lower(), r["outlet"].lower()))
+
+
+def _sum(snaps, field):
+    return sum(float(getattr(s, field) or 0) for s in snaps if s)
+
+
+def excel_bytes(day: date) -> bytes:
+    """The day's readings as an Excel file: a Brands sheet and an Outlets sheet, one row each, Zomato and Swiggy side by side."""
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    rows = _rows(day)
+    wb = Workbook()
+    head = ["Zomato sales", "Zomato orders", "Zomato AOV", "Swiggy net sales", "Swiggy orders", "Swiggy AOV"]
+    fills = [PatternFill("solid", fgColor=c) for c in ("0B1229", "C2273A", "E07312")]
+
+    def fill_sheet(ws, lead, items, extra=()):
+        ws.append(lead + head + list(extra))
+        for i, cell in enumerate(ws[1]):
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = fills[0] if i < len(lead) else fills[1] if i < len(lead) + 3 else fills[2] if i < len(lead) + 6 else fills[0]
+            cell.alignment = Alignment(wrap_text=True, vertical="center")
+        for first, z, s, tail in items:
+            zs, ss, zo, so = _sum(z, "sales"), _sum(s, "sales"), _sum(z, "orders"), _sum(s, "orders")
+            ws.append(first + [zs, zo, round(zs / zo) if zo else None, ss, so, round(ss / so) if so else None] + tail)
+        for col in ws.iter_cols(min_col=len(lead) + 1, max_col=len(lead) + 6, min_row=2):
+            for c in col:
+                c.number_format = "#,##0"
+        ws.freeze_panes = ws.cell(2, len(lead) + 1)
+        for i, col in enumerate(ws.columns, 1):
+            ws.column_dimensions[col[0].column_letter].width = 26 if i <= len(lead) else 15
+
+    brands, order = {}, []
+    for r in rows:
+        key = (r["client"], r["brand"])
+        if key not in brands:
+            brands[key] = {"z": [], "s": [], "n": 0}
+            order.append(key)
+        brands[key]["z"].append(r["zomato"])
+        brands[key]["s"].append(r["swiggy"])
+        brands[key]["n"] += 1
+    ws = wb.active
+    ws.title = "Brands"
+    items = [([c, b, brands[(c, b)]["n"]], brands[(c, b)]["z"], brands[(c, b)]["s"], []) for c, b in order]
+    items.append((["All brands", "", sum(v["n"] for v in brands.values())], [r["zomato"] for r in rows], [r["swiggy"] for r in rows], []))
+    fill_sheet(ws, ["Client", "Brand", "Outlets read"], items)
+    for c in ws[ws.max_row]:
+        c.font = Font(bold=True)
+
+    ws = wb.create_sheet("Outlets")
+    items = [([r["client"], r["brand"], r["outlet"], r["city"]], [r["zomato"]], [r["swiggy"]],
+              [float(r["zomato"].rejection_pct) if r["zomato"] and r["zomato"].rejection_pct is not None else None,
+               r["swiggy"].cancelled if r["swiggy"] else None]) for r in rows]
+    fill_sheet(ws, ["Client", "Brand", "Outlet", "City"], items, extra=["Zomato rejection %", "Swiggy cancelled orders"])
+
+    ws = wb.create_sheet("Notes")
+    taken = [s.taken_at for r in rows for s in (r["zomato"], r["swiggy"]) if s]
+    ws.append(["Sales so far today, " + f"{day.day} {day:%b %Y}"])
+    ws.append(["Read at", max(taken).astimezone(IST).strftime("%I:%M %p").lstrip("0") if taken else "nothing read"])
+    ws.append(["Zomato sales are before discounts; Swiggy sales are net sales. They are never added together."])
+    ws.append(["Only outlets mapped to a brand on SocialSpork are listed. Zomato and Swiggy AOV = sales / delivered orders."])
+    ws.column_dimensions["A"].width = 100
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def make_link(day: date) -> str:
+    """Keep today's Excel under a 7-day link and return its full address."""
+    from apps.metrics.report import keep_shared_pdf
+
+    path = keep_shared_pdf(excel_bytes(day), f"Sales so far today - {day.day} {day:%b %Y}.xlsx", ext="xlsx")["path"]
+    return _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + path
+
+
+def compose(day: date, link: str | None = None) -> dict:
+    """{params, preview, zomato, swiggy} for the template: [when, Zomato line, Swiggy line, note, Excel link]."""
     z, s = platform_figures(day, "zomato"), platform_figures(day, "swiggy")
     taken = max((f["taken_at"] for f in (z, s) if f), default=None)
     when = f"{day.day} {day:%b}" + (f", {taken.astimezone(IST):%I:%M %p}".replace(" 0", " ").lower() if taken else "")
@@ -76,8 +161,8 @@ def compose(day: date) -> dict:
     for name, f in (("Zomato", z), ("Swiggy", s)):
         if f and not fresh(f):
             notes.append(f"{name} figures are from {f['taken_at'].astimezone(IST):%I:%M %p}, not the evening.".replace(" 0", " "))
-    params = [when, _line("zomato", z), _line("swiggy", s), " ".join(notes)]
-    preview = f"Sales so far today ({when})\n\nZomato: {params[1]}\nSwiggy: {params[2]}\n\n{params[3]}"
+    params = [when, _line("zomato", z), _line("swiggy", s), " ".join(notes), link or "(link to the brand-wise and outlet-wise Excel)"]
+    preview = f"Sales so far today ({when})\n\nZomato: {params[1]}\nSwiggy: {params[2]}\n\n{params[3]}\n\nBrand-wise and outlet-wise Excel: {params[4]}"
     return {"params": params, "preview": preview, "zomato": z, "swiggy": s}
 
 
@@ -91,7 +176,7 @@ def _send(report: InternalReport, phone: str, day: date, params: list[str], stat
 def send_test(report: InternalReport, phone: str, now=None) -> str | None:
     """Send the latest figures to one number now (does not count as the day's send)."""
     now = (now or djtz.now()).astimezone(IST)
-    return _send(report, phone, now.date(), compose(now.date())["params"], "test")
+    return _send(report, phone, now.date(), compose(now.date(), make_link(now.date()))["params"], "test")
 
 
 def run(now=None, dry_run: bool = False) -> list[str]:
@@ -113,6 +198,8 @@ def run(now=None, dry_run: bool = False) -> list[str]:
         if waiting and now < due + timedelta(minutes=WAIT_MINUTES):
             said.append(f"{report.name}: waiting for {' and '.join(waiting)} figures")
             continue
+        if not dry_run:
+            c = compose(now.date(), make_link(now.date()))  # one file for everyone
         for phone in todo:
             if report.sends.filter(day=now.date(), phone=phone, status="failed").count() >= 3:
                 continue
