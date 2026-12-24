@@ -2,8 +2,9 @@
 
 One call to `order/history/get-all-v2` lists today's orders in those two states for as many outlets as it is given (res ids joined by
 commas), 10 a time, newest first. Each entry has the order id, status, time, items, amount and the reason, but not which outlet it
-belongs to; so a login's outlets are asked together, and only when an order we have not seen turns up are they asked one by one to
-find whose it is. Only outlets of clients that have a recipient with the alert switched on (Alerts settings) are asked at all.
+belongs to; so a login's outlets are asked a few at a time, and only when an order we have not seen turns up are those few asked one
+by one to find whose it is. Asked for too many outlets, Zomato lists nothing and says so only with "orderHistoryUnavailableConfig":
+that is a refusal, never "no orders", and the group is asked again in halves. Only outlets of clients that have a recipient with the alert switched on (Alerts settings) are asked at all.
 
 New orders go into rejected_orders; core.notify then sends the alert (WhatsApp / email) to the people who ticked it.
 """
@@ -25,9 +26,17 @@ URL = cfg.text("ZOMATO_ORDER_LIST_URL", "https://api.zomato.com/merchant-gw/web/
 STATES = "TIMEOUT,REJECTED"
 PAGE_LIMIT = 10
 MAX_PAGES = cfg.integer("REJECTED_ORDERS_MAX_PAGES", 20)
-BATCH = cfg.integer("REJECTED_ORDERS_BATCH", 25)
+BATCH = cfg.integer("REJECTED_ORDERS_BATCH", 10)  # on 23 Dec 2026 Zomato refused 10 at once and answered 5; a refused group is halved
 STYLED = re.compile(r"\{[a-z]+-\d+\|(.*)\}>?\s*$", re.S)
 TIME = re.compile(r"(\d{1,2}:\d{2}\s*[AP]M)\s*\|\s*(\d{1,2})\s+([A-Za-z]+)")
+
+
+class Unavailable(Exception):
+    """Zomato did not show the order history for this many outlets."""
+
+
+def pause() -> None:
+    time.sleep(__import__("random").uniform(*cfg.numbers("REJECTED_ORDERS_PACE_SEC", "0.5,1.5")))
 
 
 def config(account: str) -> dict:
@@ -93,6 +102,8 @@ def fetch_orders(cookies: dict, res_ids: list[str], day, today=None) -> list[dic
     for _ in range(MAX_PAGES):
         data = retry.call(lambda: _fetch_page(cookies, res_ids, day, postback), "zomato rejected_orders", slow=(RateLimited,))
         listed = data.get("snippets") or []
+        if not listed and data.get("orderHistoryUnavailableConfig"):
+            raise Unavailable(f"order history not shown for {len(res_ids)} outlet(s)")
         read = [o for o in (parse_order(s, today or day) for s in listed) if o]
         if len(read) < len(listed):
             log.error("zomato rejected_orders: %s of %s listed orders could not be read; Zomato may have changed the page", len(listed) - len(read), len(listed))
@@ -100,8 +111,21 @@ def fetch_orders(cookies: dict, res_ids: list[str], day, today=None) -> list[dic
         postback = data.get("postbackParams") or ""
         if not data.get("hasMore"):
             break
-        time.sleep(__import__("random").uniform(*cfg.numbers("REJECTED_ORDERS_PACE_SEC", "0.5,1.5")))
+        pause()
     return out
+
+
+def fetch_group(cookies: dict, res_ids: list[str], day) -> list[tuple[list[dict], list[str]]]:
+    """[(orders, the outlets they are from)] for a group of outlets, halving the group while Zomato refuses it."""
+    try:
+        return [(fetch_orders(cookies, res_ids, day), res_ids)]
+    except Unavailable as e:
+        pause()
+        if len(res_ids) == 1:
+            log.error("zomato rejected_orders: %s: %s, so its rejected orders are not known", res_ids[0], e)
+            return []
+        half = len(res_ids) // 2
+        return fetch_group(cookies, res_ids[:half], day) + fetch_group(cookies, res_ids[half:], day)
 
 
 def find_outlets(cookies: dict, res_ids: list[str], day, wanted: set[str]) -> dict[str, str]:
@@ -113,7 +137,7 @@ def find_outlets(cookies: dict, res_ids: list[str], day, wanted: set[str]) -> di
         for o in fetch_orders(cookies, [rid], day):
             if o["order_id"] in wanted:
                 found[o["order_id"]] = rid
-        time.sleep(__import__("random").uniform(*cfg.numbers("REJECTED_ORDERS_PACE_SEC", "0.5,1.5")))
+        pause()
     return found
 
 
@@ -156,9 +180,12 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         try:
             cookies = _cookies(db.load_credentials(by_id[acc_id]))
             ids = list(outlets)
-            orders = []
+            groups = []
             for i in range(0, len(ids), BATCH):
-                orders += fetch_orders(cookies, ids[i:i + BATCH], day, day)
+                if i:
+                    pause()
+                groups += fetch_group(cookies, ids[i:i + BATCH], day)
+            orders = [o for got, _ in groups for o in got]
             with db.transaction() as cur:
                 cur.execute("SELECT order_id FROM rejected_orders WHERE platform = 'zomato' AND order_id = ANY(%s)", ([o["order_id"] for o in orders],))
                 have = {r["order_id"] for r in cur.fetchall()}
@@ -167,10 +194,10 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                 log.info("zomato rejected_orders %s: %s outlets asked, %s order(s) listed today, none new", name, len(ids), len(orders))
                 continue
             owner = {}
-            if len(ids) == 1:
-                owner = {o["order_id"]: ids[0] for o in new}
-            else:
-                owner = find_outlets(cookies, ids, day, {o["order_id"] for o in new})
+            for got, group in groups:
+                wanted = {o["order_id"] for o in got} - have
+                if wanted:
+                    owner |= {oid: group[0] for oid in wanted} if len(group) == 1 else find_outlets(cookies, group, day, wanted)
             rows = [{**o, "outlet_id": outlets[owner[o["order_id"]]]} for o in new if o["order_id"] in owner]
             if len(rows) < len(new):
                 log.warning("zomato rejected_orders %s: %s order(s) could not be matched to an outlet; trying again next run", name, len(new) - len(rows))

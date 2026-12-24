@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+import unittest.mock
 from datetime import date
 from pathlib import Path
 
@@ -55,6 +56,55 @@ class ParseTests(unittest.TestCase):
     def test_around_new_year_a_late_december_order_is_last_year(self):
         at = ro.parse_time("11:50 PM | 31 December", date(2027, 1, 1))
         self.assertEqual((at.year, at.month, at.day), (2026, 12, 31))
+
+
+
+class AskingTests(unittest.TestCase):
+    """Zomato as it answered on 23 Dec 2026: more than 5 outlets at once get no list, only orderHistoryUnavailableConfig."""
+
+    def setUp(self):
+        self.asked = []
+        self.rejected = {"7": 111, "12": 222, "18": 333}
+        self.dead = set()
+
+        def page(cookies, ids, day, postback):
+            self.asked.append(len(ids))
+            if len(ids) > 5 or self.dead & set(ids):
+                return {"hasMore": False, "orderHistoryUnavailableConfig": {"title": "x"}, "outletFilterData": {}}
+            return {"hasMore": False, "snippets": [snippet(oid=self.rejected[i]) for i in ids if i in self.rejected]}
+        for name, fake in (("_fetch_page", page), ("pause", lambda: None)):
+            patcher = unittest.mock.patch.object(ro, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.ids = [str(i) for i in range(1, 19)]
+
+    def listed(self, groups):
+        return sorted(o["order_id"] for got, _ in groups for o in got)
+
+    def test_a_refused_group_is_not_no_orders(self):
+        with self.assertRaises(ro.Unavailable):
+            ro.fetch_orders({}, self.ids, TODAY)
+
+    def test_a_refused_group_is_halved_until_it_is_answered(self):
+        groups = ro.fetch_group({}, self.ids, TODAY)
+        self.assertEqual(self.listed(groups), ["111", "222", "333"])
+        self.assertEqual(sorted(i for _, g in groups for i in g), sorted(self.ids))
+
+    def test_groups_of_ten_still_find_every_order(self):
+        got = []
+        for i in range(0, 18, 10):
+            got += self.listed(ro.fetch_group({}, self.ids[i:i + 10], TODAY))
+        self.assertEqual(sorted(got), ["111", "222", "333"])
+        self.assertEqual(self.asked, [10, 5, 5, 8, 4, 4])
+
+    def test_one_outlet_zomato_never_shows_does_not_hide_the_others(self):
+        self.dead = {"8"}
+        with self.assertLogs(ro.log, "ERROR") as logs:
+            self.assertEqual(self.listed(ro.fetch_group({}, ["7", "8", "12"], TODAY)), ["111", "222"])
+        self.assertIn("8", logs.output[0])
+
+    def test_whose_order_it_is(self):
+        self.assertEqual(ro.find_outlets({}, ["11", "12", "13"], TODAY, {"222"}), {"222": "12"})
 
 
 if __name__ == "__main__":
