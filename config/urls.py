@@ -190,6 +190,7 @@ api = [
     path("brands/<int:brand_id>/freshness", freshness.brand_freshness),
     path("brands/<int:brand_id>/uptime/summary", uptime.uptime_summary),
     path("brands/<int:brand_id>/uptime/episodes", uptime.offline_episodes),
+    path("brands/<int:brand_id>/uptime/xlsx", uptime.uptime_xlsx),
     path("brands/<int:brand_id>/uptime/loss", uptime_loss.offline_loss),
     path("brands/<int:brand_id>/listings", listings.brand_listings),
     path("brands/<int:brand_id>/competition", competition.competition),

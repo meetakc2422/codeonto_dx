@@ -1,6 +1,10 @@
+from collections import defaultdict
 from datetime import date, timedelta
+from io import BytesIO
+from zoneinfo import ZoneInfo
 
 from django.db.models import Avg, F, Max, Q, Sum
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -10,6 +14,8 @@ from apps.billing.access import require_module
 
 from .models import OfflineEpisode, UptimeDaily, ZomatoOfflineHours
 from apps.metrics.http_cache import cached_get
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
 def _pct(online, checks):
@@ -113,3 +119,148 @@ def uptime_changes(request):
             .exclude(restored_at=F("last_detected_at")).order_by("-restored_at")[:200])
     return Response({"offline": [row(e) for e in episodes.filter(is_active=True).order_by("-first_detected_at")[:200]],
                      "back": [row(e) for e in back]})
+
+
+def _hm(minutes) -> str:
+    m = int(minutes or 0)
+    return f"{m // 60}h {m % 60}m" if m >= 60 else f"{m}m"
+
+
+@api_view(["GET"])
+def uptime_xlsx(request, brand_id):
+    """The Store uptime page as Excel, for the period and filters it is showing: a summary (totals, by city, by outlet), the same day by day for
+    every outlet, and every offline event. Nothing about what is offline right now: it is the history of the period."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    from apps.outlets.models import BrandOutlet
+
+    episodes, days_qs, qp = _filtered(request, brand_id)
+    end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
+    start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    outlets_qs = in_scope(BrandOutlet.objects.filter(brand_id=brand_id, is_active=True, zomato__isnull=False), request.user, "id")
+    if outlet_ids(qp.get("outlet_id")):
+        outlets_qs = outlets_qs.filter(id__in=outlet_ids(qp.get("outlet_id")))
+    outlets = {o.id: {"city": (o.city or "Unknown").strip(), "sub": (o.area or "").strip(), "name": o.display_name.split(" \u00b7 ", 1)[-1], "zid": o.zomato_id or ""}
+               for o in outlets_qs}
+    day_stats = defaultdict(lambda: {"checks": 0, "online": 0})
+    for r in days_qs.values("outlet_id", "day").annotate(c=Sum("checks"), o=Sum("online_checks")):
+        day_stats[(r["outlet_id"], r["day"])] = {"checks": r["c"] or 0, "online": r["o"] or 0}
+    eps = list(episodes.filter(outlet_id__in=list(outlets)).order_by("first_detected_at")[:20000])
+    started = defaultdict(lambda: [0, 0])  # (outlet, day) -> events that began that day, their downtime minutes
+    per_outlet = defaultdict(lambda: {"events": 0, "minutes": 0, "longest": 0})
+    for e in eps:
+        o = per_outlet[e.outlet_id]
+        o["events"] += 1
+        o["minutes"] += e.downtime_minutes
+        o["longest"] = max(o["longest"], e.downtime_minutes)
+        if start <= e.log_date <= end:
+            started[(e.outlet_id, e.log_date)][0] += 1
+            started[(e.outlet_id, e.log_date)][1] += e.downtime_minutes
+    zq = in_scope(ZomatoOfflineHours.objects.filter(outlet_id__in=list(outlets), day__range=(start, end)), request.user)
+    zhours = {(r["outlet_id"], r["day"]): float(r["hours"]) for r in zq.values("outlet_id", "day", "hours")}
+
+    stat = {}
+    for oid in outlets:
+        checks = sum(day_stats[(oid, d)]["checks"] for d in days)
+        online = sum(day_stats[(oid, d)]["online"] for d in days)
+        stat[oid] = {"checks": checks, "online": online, **per_outlet[oid], "zh": round(sum(zhours.get((oid, d), 0) for d in days), 1),
+                     "zdays": sum(1 for d in days if (oid, d) in zhours)}
+    pct = lambda n, d: (n / d) if d else None
+
+    bold, grey = Font(bold=True), PatternFill("solid", fgColor="EEF2F7")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Summary"
+
+    def add(sheet, row, style=None, fmt_pct=()):
+        sheet.append(row)
+        for i in fmt_pct:
+            sheet.cell(row=sheet.max_row, column=i).number_format = "0.0%"
+        for c in sheet[sheet.max_row]:
+            if style == "head":
+                c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0B1229")
+            elif style == "total":
+                c.font, c.fill = bold, grey
+
+    def block(ids):
+        return {"outlets": len(ids), "with_events": sum(1 for i in ids if stat[i]["events"]), "checks": sum(stat[i]["checks"] for i in ids),
+                "online": sum(stat[i]["online"] for i in ids), "events": sum(stat[i]["events"] for i in ids), "minutes": sum(stat[i]["minutes"] for i in ids),
+                "zh": round(sum(stat[i]["zh"] for i in ids), 1)}
+
+    g = block(list(outlets))
+    ws.append([f"Store uptime and offline hours, {start.isoformat()} to {end.isoformat()}"])
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.append([])
+    add(ws, ["Monitored outlets", "Outlets that went offline", "Uptime %", "Offline events", "Total downtime", "Avg downtime per event", "Zomato's own offline hours"], "head")
+    add(ws, [g["outlets"], g["with_events"], pct(g["online"], g["checks"]), g["events"], _hm(g["minutes"]),
+             _hm(g["minutes"] / g["events"]) if g["events"] else "\u2014", g["zh"]], "total", fmt_pct=(3,))
+    ws.append([])
+    ws.append(["How to read: uptime % is the share of our live checks (every 5 minutes, during opening hours) that found the store online. Downtime counts only the minutes the "
+               "store was meant to be open. Zomato's own offline hours is the figure from Zomato's partner dashboard; it covers days our monitor wasn't running."])
+    ws.append([])
+    by_city = defaultdict(list)
+    for oid, o in outlets.items():
+        by_city[o["city"]].append(oid)
+    ws.append(["City breakdown"])
+    ws[f"A{ws.max_row}"].font = Font(bold=True, size=12)
+    head = ["City", "Monitored outlets", "Outlets that went offline", "Uptime %", "Offline events", "Total downtime", "Avg downtime per event", "Zomato's own offline hours"]
+    add(ws, head, "head")
+    for city in sorted(by_city):
+        c = block(by_city[city])
+        add(ws, [city, c["outlets"], c["with_events"], pct(c["online"], c["checks"]), c["events"], _hm(c["minutes"]),
+                 _hm(c["minutes"] / c["events"]) if c["events"] else "\u2014", c["zh"]], fmt_pct=(4,))
+    add(ws, ["All outlets", g["outlets"], g["with_events"], pct(g["online"], g["checks"]), g["events"], _hm(g["minutes"]),
+             _hm(g["minutes"] / g["events"]) if g["events"] else "\u2014", g["zh"]], "total", fmt_pct=(4,))
+    ws.append([])
+    ws.append(["Outlet breakdown"])
+    ws[f"A{ws.max_row}"].font = Font(bold=True, size=12)
+    add(ws, ["City", "Subzone", "Outlet", "Zomato ID", "Uptime %", "Checks", "Offline events", "Total downtime", "Avg downtime per event", "Longest offline",
+             "Zomato's own offline hours", "Days with a Zomato figure"], "head")
+    for city in sorted(by_city):
+        for oid in sorted(by_city[city], key=lambda i: (outlets[i]["sub"].lower(), outlets[i]["name"].lower(), i)):
+            o, x = outlets[oid], stat[oid]
+            add(ws, [city, o["sub"], o["name"], o["zid"], pct(x["online"], x["checks"]), x["checks"], x["events"], _hm(x["minutes"]),
+                     _hm(x["minutes"] / x["events"]) if x["events"] else "\u2014", _hm(x["longest"]) if x["events"] else "\u2014", x["zh"], x["zdays"]], fmt_pct=(5,))
+
+    dw = wb.create_sheet("Day wise")
+    dw.append(["Date", "City", "Subzone", "Outlet", "Zomato ID", "Uptime % (our checks)", "Checks", "Offline events that started", "Downtime of those events", "Zomato's own offline hours"])
+    for oid in sorted(outlets, key=lambda i: (outlets[i]["city"].lower(), outlets[i]["sub"].lower(), outlets[i]["name"].lower(), i)):
+        o = outlets[oid]
+        for d in days:
+            ds, ev = day_stats.get((oid, d)), started.get((oid, d))
+            dw.append([d, o["city"], o["sub"], o["name"], o["zid"], pct(ds["online"], ds["checks"]) if ds and ds["checks"] else None, ds["checks"] if ds else 0,
+                       ev[0] if ev else 0, _hm(ev[1]) if ev else "", zhours.get((oid, d))])
+            dw.cell(row=dw.max_row, column=1).number_format = "dd mmm yyyy"
+            dw.cell(row=dw.max_row, column=6).number_format = "0.0%"
+
+    evs = wb.create_sheet("Offline events")
+    evs.append(["City", "Subzone", "Outlet", "Zomato ID", "Went offline", "Back online", "Status", "Downtime (open hours)", "Downtime (minutes)"])
+    for e in sorted(eps, key=lambda e: (outlets[e.outlet_id]["city"].lower(), outlets[e.outlet_id]["sub"].lower(), e.first_detected_at)):
+        o = outlets[e.outlet_id]
+        ts = lambda t: t.astimezone(IST).strftime("%Y-%m-%d %H:%M") if t else ""
+        evs.append([o["city"], o["sub"], o["name"], o["zid"], ts(e.first_detected_at), ts(e.restored_at) if e.restored_at else "\u2014",
+                    "Offline" if e.is_active else "Back online", _hm(e.downtime_minutes), e.downtime_minutes])
+
+    for sheet in wb.worksheets:
+        if sheet.title == "Summary":
+            for i, w in enumerate((16, 18, 26, 14, 14, 16, 16, 18, 18, 16, 16, 16), 1):
+                sheet.column_dimensions[get_column_letter(i)].width = w
+            for row in sheet.iter_rows():
+                for c in row:
+                    if c.value is not None:
+                        c.alignment = Alignment(wrap_text=True, vertical="top")
+            continue
+        for c in sheet[1]:
+            c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0B1229")
+        sheet.freeze_panes = "A2"
+        for i, col in enumerate(sheet.columns, 1):
+            width = max((len(str(c.value)) for c in list(col)[:300] if c.value is not None), default=8)
+            sheet.column_dimensions[get_column_letter(i)].width = min(max(width + 2, 10), 40)
+    buf = BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="store-uptime_{start.isoformat()}_to_{end.isoformat()}.xlsx"'
+    return resp

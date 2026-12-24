@@ -4882,6 +4882,7 @@ async function renderUptime(page) {
         <div class="segmented" id="uStatus">${[["", "All"], ["active", "Offline now"], ["restored", "Back online"]]
           .map(([v, l]) => `<button data-v="${v}" class="${uptimeFilters.status === v ? "active" : ""}">${l}</button>`).join("")}</div>
         <button class="btn light" id="uClear" ${uptimeFilters.outlet ? "" : "hidden"}>Clear filter</button>
+        <button class="btn light" id="uXlsx" style="margin-left:auto" title="Summary by city and outlet, day by day, and every offline event, for the period and outlet filter above">Download Excel</button>
       </div>
       ${episodes.length ? `<table><thead><tr><th>Outlet</th><th>Status</th><th>Went offline</th><th>Back online</th><th title="Only the minutes the store was meant to be open are counted, so time offline while closed (for example overnight) is left out.">Downtime (open hours) ⓘ</th></tr></thead>
         <tbody>${episodes.map((e) => `<tr>
@@ -4911,6 +4912,8 @@ async function renderUptime(page) {
     renderUptime(page);
   });
   $("#uClear").addEventListener("click", () => { uptimeFilters.outlet = ""; renderUptime(page); });
+  $("#uXlsx").addEventListener("click", (e) => downloadXlsx(e.currentTarget, `/brands/${state.brandId}/uptime/xlsx`,
+    filterParams({ outlet_id: uptimeFilters.outlet || state.locationId }), "store-uptime"));
   $("#uAll")?.addEventListener("click", () => { uptimeAll = !uptimeAll; renderUptime(page); });
 }
 

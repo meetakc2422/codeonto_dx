@@ -57,6 +57,41 @@ class UptimeTests(TestCase):
         self.assertEqual([o["name"] for o in s["outlets"]], ["B", "A"])  # offline first
         self.assertIsNotNone(s["outlets"][0]["offline_since"])
 
+    def test_excel_has_summary_by_city_and_outlet_day_wise_and_every_event(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        for o, rid, city, sub in ((self.a, "z1", "Delhi", "Rohini"), (self.b, "z2", "Agra", "Cantt")):
+            BrandOutlet.objects.filter(pk=o.pk).update(zomato=ZomatoOutlet.objects.create(res_id=rid, name="Brand", client=self.brand.client), city=city, area=sub)
+        c = APIClient()
+        c.force_login(self.owner)
+        r = c.get(f"/api/brands/{self.brand.pk}/uptime/xlsx", {"start": self.today - timedelta(days=1), "end": self.today})
+        self.assertEqual(r.status_code, 200)
+        wb = load_workbook(io.BytesIO(r.content))
+        self.assertEqual(wb.sheetnames, ["Summary", "Day wise", "Offline events"])
+        rows = [[v for v in row if v is not None] for row in wb["Summary"].iter_rows(values_only=True)]
+        kpi = next(x for x in rows if x and x[0] == 2)  # two monitored outlets
+        self.assertEqual((kpi[2], kpi[3]), (0.7, 3))  # 140 of 200 checks, three offline events
+        city = {}
+        for x in rows:  # the city table comes before the outlet table, which repeats the city names
+            if x and x[0] in ("Agra", "Delhi", "All outlets"):
+                city.setdefault(x[0], x)
+        self.assertEqual((city["Delhi"][3], city["Agra"][3]), (0.9, 0.5))
+        text = " ".join(str(v) for x in rows for v in x)
+        self.assertNotIn("right now", text.lower())
+        day = [d for d in wb["Day wise"].iter_rows(min_row=2, values_only=True)]
+        self.assertEqual(len(day), 4)  # two outlets x two days, even the day with no checks
+        rohini = [d for d in day if d[2] == "Rohini"]
+        self.assertEqual([d[5] for d in rohini], [None, 0.9])
+        self.assertEqual(rohini[-1][7], 2)  # two offline events started that day
+        events = list(wb["Offline events"].iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(events), 3)
+        manager = APIClient()
+        manager.force_login(self.manager)
+        only = load_workbook(io.BytesIO(manager.get(f"/api/brands/{self.brand.pk}/uptime/xlsx", {"start": self.today, "end": self.today}).content))
+        self.assertEqual({d[2] for d in only["Day wise"].iter_rows(min_row=2, values_only=True)}, {"Rohini"})  # only the assigned outlet
+
     def test_outlets_are_named_by_area_and_id(self):
         zomato = ZomatoOutlet.objects.create(res_id="z9", name="Brand", client=self.brand.client)
         BrandOutlet.objects.filter(pk=self.a.pk).update(outlet_name="Brand", area="Rohini", zomato=zomato)
