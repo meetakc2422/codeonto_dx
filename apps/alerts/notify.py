@@ -32,7 +32,8 @@ MAX_TRIES = 3
 KIND_FIELD = {"offline": "offline_alerts", "online": "online_alerts", "oos": "stock_out_alerts", "oos_back": "stock_out_alerts",
               "review": "review_alerts", "payout": "payout_alerts", "ads": "ad_alerts", "rejected": "rejection_alerts"}
 LABEL = {"offline": "Outlet offline", "online": "Back online", "oos": "Items out of stock", "oos_back": "Items back in stock",
-         "review": "New low-star review", "payout": "Payout problem", "ads": "Ad spend spike", "rejected": "Rejected or timed-out order"}
+         "review": "New low-star review", "payout": "Payout problem", "ads": "Ad spend spike", "rejected": "Rejected or timed-out order",
+         "dining_reviews": "Daily dining reviews"}
 PLATFORM = {"zomato": "Zomato", "swiggy": "Swiggy", "google": "Google"}
 
 

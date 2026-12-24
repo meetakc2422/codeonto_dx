@@ -15,7 +15,7 @@ from apps.stockouts.models import AlertRecipient
 from . import notify
 from .models import AlertDelivery
 
-TOGGLES = ["offline_alerts", "online_alerts", "stock_out_alerts", "review_alerts", "payout_alerts", "ad_alerts", "performance_alerts", "dining_alerts", "rejection_alerts"]
+TOGGLES = ["offline_alerts", "online_alerts", "stock_out_alerts", "review_alerts", "payout_alerts", "ad_alerts", "performance_alerts", "dining_alerts", "rejection_alerts", "dining_review_report"]
 
 
 def _client(request, client_id):
@@ -96,7 +96,7 @@ def recipients(request, client_id):
                      "brands": [{"id": b.id, "name": b.name} for b in brands],
                      "outlets": [{"id": o.id, "brand_id": o.brand_id, "name": f"{o.brand.name} · {o.area or o.outlet_name}", "city": o.city} for o in outlets],
                      "toggles": [{"key": t, "label": label} for t, label in zip(TOGGLES, ["Outlet offline", "Back online", "Stock-outs", "1–2★ reviews",
-                                                                                           "Payout problems", "Ad spend spikes", "Rating / listing drops", "Dining slots running low", "Rejected / timed-out orders"])],
+                                                                                           "Payout problems", "Ad spend spikes", "Rating / listing drops", "Dining slots running low", "Rejected / timed-out orders", "Daily report: yesterday's dining reviews, 3★ and below"])],
                      "log": log})
 
 

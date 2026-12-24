@@ -12,7 +12,7 @@ from datetime import date, timedelta
 
 from django.utils import timezone
 
-from apps.alerts import daily_report, review_report, slot_alerts
+from apps.alerts import daily_report, dining_reviews, review_report, slot_alerts
 from apps.alerts.notify import IST
 from apps.outlets.models import Brand
 
@@ -43,5 +43,5 @@ class Command(BaseCommand):
                 error, summary = review_report.send(brand, day, [opts["to"]])
                 self.stdout.write(f"{brand.name}: {error or summary} -> {opts['to']}")
             return
-        for line in daily_report.run(dry_run=opts["dry_run"]) + review_report.run(dry_run=opts["dry_run"]) + slot_alerts.run(dry_run=opts["dry_run"]):
+        for line in daily_report.run(dry_run=opts["dry_run"]) + review_report.run(dry_run=opts["dry_run"]) + slot_alerts.run(dry_run=opts["dry_run"]) + dining_reviews.run(dry_run=opts["dry_run"]):
             self.stdout.write(line)
