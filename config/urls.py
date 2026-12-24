@@ -84,6 +84,7 @@ api = [
     path("staff/consultations/advice", consult.advice),
     path("staff/report-opens", report_opens.report_opens),
     path("staff/portfolio", portfolio.portfolio),
+    path("staff/portfolio/xlsx", portfolio.portfolio_xlsx),
     path("staff/menu-watch", menu_changes_api.menu_watch),
     path("staff/menu-report/share", menu_report.share),
     path("staff/menu-notes", menu_changes_api.menu_note),

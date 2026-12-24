@@ -43,14 +43,14 @@ WITH od AS (
     AND NOT c.is_demo
   GROUP BY b.client_id, md.outlet_id, md.platform, md.metric_date
 )
-SELECT client_id, metric_date,
+SELECT client_id, outlet_id, metric_date,
   SUM(CASE platform WHEN 'zomato' THEN GREATEST(COALESCE(g, 0) - COALESCE(d, 0), 0) ELSE COALESCE(n, 0) END)
       FILTER (WHERE g IS NOT NULL OR n IS NOT NULL)                                         AS net_sales,
   SUM(CASE platform WHEN 'zomato' THEN COALESCE(g, 0) ELSE COALESCE(n, 0) + COALESCE(d, 0) END)
       FILTER (WHERE g IS NOT NULL OR n IS NOT NULL)                                         AS gross_sales,
   SUM(o) AS orders, SUM(asp) AS ad_spend, SUM(asl) AS ad_sales, SUM(d) AS discounts
 FROM od
-GROUP BY client_id, metric_date
+GROUP BY client_id, outlet_id, metric_date
 """
 
 
@@ -93,19 +93,34 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     shown_from = min(month, week_start)  # a client with figures only before this (the earlier days are there for comparing) is not listed
     from apps.outlets.models import Client
 
+    from apps.outlets.models import BrandOutlet
+
     names = dict(Client.objects.filter(is_demo=False).values_list("id", "name"))
-    series: dict[int, dict[str, list]] = {}
+    per_outlet: dict[int, dict[int, dict[str, list]]] = {}  # client -> outlet -> metric -> a value per day
     with connection.cursor() as cur:
         cur.execute(_SQL, {"start": first, "end": last, "platform": platform})
-        for client_id, day, *values in cur.fetchall():
+        for client_id, outlet_id, day, *values in cur.fetchall():
             if client_id not in names or day not in index:
                 continue
-            row = series.setdefault(client_id, {m: [None] * len(days) for m in METRICS})
+            row = per_outlet.setdefault(client_id, {}).setdefault(outlet_id, {m: [None] * len(days) for m in METRICS})
             for metric, v in zip(METRICS, values):
                 if v is not None:
                     row[metric][index[day]] = round(float(v), 2)
-    clients = [{"id": cid, "name": names[cid], "series": s} for cid, s in series.items()
-               if any(v is not None for vals in s.values() for v in vals[index[shown_from]:])]
+    labels = {o.id: o.display_name for o in BrandOutlet.objects.filter(id__in={oid for c in per_outlet.values() for oid in c}).select_related("brand")}
+    shown = lambda sr: any(v is not None for vals in sr.values() for v in vals[index[shown_from]:])
+    clients = []
+    for cid, outlets in per_outlet.items():
+        total = {m: [None] * len(days) for m in METRICS}
+        for sr in outlets.values():  # a client is its outlets added up; a day nobody has figures for stays empty
+            for m in METRICS:
+                for i, v in enumerate(sr[m]):
+                    if v is not None:
+                        total[m][i] = round((total[m][i] or 0) + v, 2)
+        if not shown(total):
+            continue
+        listed = sorted(({"id": oid, "name": labels.get(oid, f"Outlet {oid}"), "series": sr} for oid, sr in outlets.items() if shown(sr)),
+                        key=lambda o: o["name"].lower())
+        clients.append({"id": cid, "name": names[cid], "series": total, "outlets": listed})
     clients.sort(key=lambda c: c["name"].lower())
     return {"month": month.isoformat()[:7], "ref": ref.isoformat(), "days": [d.isoformat() for d in days],
             "month_from": index.get(month, 0), "week_from": index[week_start], "ref_index": index.get(ref),
@@ -121,3 +136,118 @@ def portfolio(request):
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
     return Response(build(month, ref, platform=platform))
+
+
+# the page's metrics, for the Excel: kind says how a figure is shown; num/den make a ratio of two other series
+XLSX_METRICS = [
+    ("net_sales", "Net sales", "inr", None), ("gross_sales", "Gross sales", "inr", None), ("orders", "Orders", "count", None),
+    ("ad_spend", "Ad spend", "inr", None), ("ad_sales", "Ad sales", "inr", None), ("discounts", "Discounts", "inr", None),
+    ("discount_pct", "Discount % of gross sales", "pct", ("discounts", "gross_sales")), ("roas", "Ad return", "x", ("ad_sales", "ad_spend")),
+    ("ads_pct", "Ads % of net sales", "pct", ("ad_spend", "net_sales")),
+]
+
+
+def _range(series, key, ratio, kind, lo, hi):
+    """(value, days with figures) over days lo..hi; a ratio is total over total."""
+    def add(k):
+        vals = [v for v in series[k][lo:hi + 1] if v is not None]
+        return sum(vals), len(vals)
+    if ratio:
+        (a, an), (b, bn) = add(ratio[0]), add(ratio[1])
+        return ((a / b) * (100 if kind == "pct" else 1) if b else None), min(an, bn)
+    t, n = add(key)
+    return (t if n else None), n
+
+
+def figures(series, days, key, ratio, kind, ref_index, week_from, month_from):
+    """The same figures the page shows for one row: the day, the same day last week and last month, week and month so far, and the changes."""
+    def day(i):
+        return None if i is None or i < 0 else _range(series, key, ratio, kind, i, i)[0]
+    r = ref_index
+    iso = lambda i: date.fromisoformat(days[i])
+    back = days.index((iso(r) - timedelta(days=7)).isoformat()) if r is not None and (iso(r) - timedelta(days=7)).isoformat() in days else None
+    prev_month = (iso(r).replace(day=1) - timedelta(days=1)) if r is not None else None
+    mb = None
+    if prev_month:
+        target = prev_month.replace(day=min(iso(r).day, prev_month.day)).isoformat()
+        mb = days.index(target) if target in days else None
+    d_, lw, lm = day(r), day(back), day(mb)
+    wtd = _range(series, key, ratio, kind, week_from, r) if r is not None else (None, 0)
+    mtd = _range(series, key, ratio, kind, month_from, r) if r is not None else (None, 0)
+    avg = lambda x: x[0] if ratio else (x[0] / x[1] if x[1] else None)
+    delta = lambda a, b: None if a is None or not b else (a - b) / abs(b)
+    return [d_, lw, delta(d_, lw), lm, delta(d_, lm), wtd[0], mtd[0], None if ratio else avg(wtd), None if ratio else avg(mtd),
+            delta(d_, avg(wtd)), delta(d_, avg(mtd))]
+
+
+@api_view(["GET"])
+def portfolio_xlsx(request):
+    """The portfolio page as Excel: one sheet per figure (net sales, gross sales, orders, ...), each with a row per client and, under it,
+    a row per outlet, with the same columns as the page and a column for every day of the month."""
+    from io import BytesIO
+
+    from django.http import HttpResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    if not is_staff(request.user):
+        raise PermissionDenied("Only SocialSpork staff can see the client portfolio.")
+    month, ref = read_params(request)
+    platform = request.query_params.get("platform") or None
+    if platform not in (None, "zomato", "swiggy"):
+        raise ValidationError({"detail": "platform must be zomato or swiggy"})
+    d = build(month, ref, platform=platform)
+    days, r = d["days"], d["ref_index"]
+    long = lambda iso: date.fromisoformat(iso).strftime("%a, %d %b")
+    last_week = (date.fromisoformat(d["ref"]) - timedelta(days=7)).isoformat()
+    prev = date.fromisoformat(d["ref"]).replace(day=1) - timedelta(days=1)
+    last_month = prev.replace(day=min(date.fromisoformat(d["ref"]).day, prev.day)).isoformat()
+    fmt = {"inr": "#,##0", "count": "#,##0", "pct": '0.0"%"', "x": '0.00"x"'}
+    head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0B1229")
+    wb = Workbook()
+    wb.remove(wb.active)
+    month_days_idx = list(range(d["month_from"], len(days)))
+    for key, label, kind, ratio in XLSX_METRICS:
+        ws = wb.create_sheet(label[:31])
+        ws.append([f"{label}, {month.strftime('%B %Y')}, compared on {long(d['ref'])}" + (f" ({platform.title()} only)" if platform else " (Zomato and Swiggy)")])
+        ws["A1"].font = Font(bold=True, size=13)
+        ws.append([])
+        ws.append(["Client", "Outlet", f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week",
+                   f"{long(last_month)} (same date last month)", "Change vs last month", "WTD (week so far)", "MTD (month so far)",
+                   "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"] + [long(days[i]) for i in month_days_idx])
+        for c in ws[3]:
+            c.font, c.fill = head_font, head_fill
+        ws.freeze_panes = "C4"
+
+        def put(client_name, outlet_name, series, bold=False):
+            f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
+            per_day = [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
+            ws.append([client_name, outlet_name, *f, *per_day])
+            row = ws.max_row
+            for col in range(3, 3 + 11 + len(per_day)):
+                cell = ws.cell(row=row, column=col)
+                cell.number_format = "+0%;-0%;0%" if col in (5, 7, 12, 13) else fmt[kind]
+            if bold:
+                for c in ws[row]:
+                    c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="EAF7EF")
+
+        total = {k: [None] * len(days) for k in METRICS}
+        for c in d["clients"]:
+            for k in METRICS:
+                for i, v in enumerate(c["series"][k]):
+                    if v is not None:
+                        total[k][i] = (total[k][i] or 0) + v
+        put(f"All clients ({len(d['clients'])})", "", total, bold=True)
+        for c in d["clients"]:
+            put(c["name"], "All outlets", c["series"], bold=True)
+            for o in c["outlets"]:
+                put(c["name"], o["name"], o["series"])
+        ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 28, 40
+        for i in range(3, 14 + len(month_days_idx)):
+            ws.column_dimensions[get_column_letter(i)].width = 16 if i < 14 else 12
+    buf = BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="client-portfolio_{d["ref"]}.xlsx"'
+    return resp

@@ -4183,7 +4183,7 @@ async function menuOutlet(outlet) {
 
 // ---------- staff: which clients open the reports we send ----------
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
-const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null };
+const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false };
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4268,16 +4268,22 @@ function drawPortfolioBody(page) {
     const v = pfDay(client.series, m, i), wk = [0, 6].includes(new Date(iso + "T00:00:00").getDay());
     return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}">${pfFmt(v, m)}</td>`;
   }).join("");
-  const line = (client, r, cls) => `<tr class="${cls}"><td class="pf-name" title="${esc(client.name)}">${esc(client.name)}</td>
+  const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id);
+  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(client.name)} · ${esc(outlet.name)}">${esc(outlet.name)}</td>`
+    : `<td class="pf-name" title="${esc(client.name)}">${client.outlets?.length ? `<button class="pf-tog" data-tog="${client.id}" title="${isOpen(client) ? "Hide" : "Show"} this client's ${client.outlets.length} outlet${client.outlets.length === 1 ? "" : "s"}">${isOpen(client) ? "▾" : "▸"}</button>` : ""}${esc(client.name)}${client.outlets?.length ? ` <small class="muted">${client.outlets.length}</small>` : ""}</td>`;
+  const line = (client, r, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}
     <td class="pf-sum">${pfFmt(r.day, m)}</td><td class="pf-lw">${pfFmt(r.lw, m)}</td><td class="pf-lw">${pfChangeCell(r.dl, m)}</td><td class="pf-lm">${pfFmt(r.lm, m)}</td><td class="pf-lm">${pfChangeCell(r.dlm, m)}</td><td class="pf-sum">${pfFmt(r.wtd, m)}</td><td class="pf-sum">${pfFmt(r.mtd, m)}</td>
-    <td>${m.num ? "–" : pfFmt(r.wtdAvg, m)}</td><td>${m.num ? "–" : pfFmt(r.mtdAvg, m)}</td><td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>${cells(client, r)}</tr>`;
+    <td>${m.num ? "–" : pfFmt(r.wtdAvg, m)}</td><td>${m.num ? "–" : pfFmt(r.mtdAvg, m)}</td><td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>${cells(outlet || client, r)}</tr>`;
+  const bySort = (a, b) => { const x = pick(a), y = pick(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; };
+  const outletRows = (c) => !isOpen(c) ? "" : c.outlets.map((o) => ({ client: o, ...pfRow(o, m, d) })).sort((a, b) => key === "name" ? a.client.name.localeCompare(b.client.name) * dir : bySort(a, b))
+    .map((r) => line(c, r, "pf-outlet", r.client)).join("");
   const refLabel = d.ref_index == null ? "–" : new Date(d.ref + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastWeekLabel = d.ref_index == null ? "–" : new Date(pfShift(d.ref, -7) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastMonthLabel = d.ref_index == null ? "–" : new Date(pfMonthBack(d.ref) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   page.querySelector("#pfBody").innerHTML = rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
       ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>the day</small>`)}${th("lw", `${lastWeekLabel}<small>same day last week</small>`, "pf-lw")}${th("dl", "Change<small>vs last week</small>", "pf-lw")}${th("lm", `${lastMonthLabel}<small>same date last month</small>`, "pf-lm")}${th("dlm", "Change<small>vs last month</small>", "pf-lm")}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
       <th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}${dayHead}</tr></thead>
-      <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "")).join("")}</tbody></table></div>`
+      <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>`
     : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>';
   page.querySelectorAll("[data-sort]").forEach((h) => h.addEventListener("click", () => {
     const k = h.dataset.sort;
@@ -4285,6 +4291,15 @@ function drawPortfolioBody(page) {
     drawPortfolioBody(page);
   }));
   page.querySelectorAll("[data-ref]").forEach((h) => h.addEventListener("click", () => setPortfolioRef(page, h.dataset.ref)));
+  page.querySelectorAll("[data-tog]").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const id = Number(b.dataset.tog);
+    if (portfolioPage.all) { portfolioPage.all = false; d.clients.forEach((c) => portfolioPage.open.add(c.id)); }
+    portfolioPage.open.has(id) ? portfolioPage.open.delete(id) : portfolioPage.open.add(id);
+    drawPortfolioBody(page);
+  }));
+  const allBtn = page.querySelector("#pfOutlets");
+  if (allBtn) allBtn.textContent = portfolioPage.all ? "Hide all outlets" : "Show all outlets";
 }
 
 async function setPortfolioRef(page, iso) {
@@ -4314,7 +4329,8 @@ async function renderPortfolio(page) {
       Zomato and Swiggy are added together unless you pick one: net sales is Zomato sales less its discounts plus Swiggy net sales; gross sales is Zomato sales plus Swiggy net sales and discounts. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can look low. A dash means no figures for that day yet.</p></div>
     <div class="act-pick act-bar"><div class="seg">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>
       <div class="seg">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>
-      <input type="month" id="pfMonth" class="pf-month"><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}"></div>
+      <input type="month" id="pfMonth" class="pf-month"><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}">
+      <button class="btn light" id="pfOutlets">Show all outlets</button><button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
     <div id="pfBody"></div>`;
   page.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => {
     portfolioPage.metric = b.dataset.metric;
@@ -4327,6 +4343,9 @@ async function renderPortfolio(page) {
     page.querySelectorAll("[data-platform]").forEach((x) => { x.className = `btn ${x === b ? "blue" : "light"}`; });
     loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; });
   }));
+  page.querySelector("#pfOutlets").addEventListener("click", () => { portfolioPage.all = !portfolioPage.all; portfolioPage.open.clear(); drawPortfolioBody(page); });
+  page.querySelector("#pfXlsx").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx",
+    { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }, "client-portfolio"));
   page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
   page.querySelector("#pfMonth").addEventListener("change", (e) => { if (e.target.value) { portfolioPage.month = e.target.value; portfolioPage.ref = ""; loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this month</h3><p>${esc(userMessage(err))}</p></div>`; }); } });
   await loadPortfolio(page);

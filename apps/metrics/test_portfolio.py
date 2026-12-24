@@ -118,3 +118,41 @@ class PortfolioTests(TestCase):
         self.assertEqual(c.get("/api/staff/portfolio", {"month": "2099-01"}).status_code, 400)
         self.assertEqual(c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-11-30"}).status_code, 400)
         self.assertEqual(c.get("/api/staff/portfolio", {"month": "december"}).status_code, 400)
+
+    def test_each_client_lists_its_outlets_and_they_add_up_to_the_client(self):
+        s = self.sheet()
+        alpha = self.row(s, "Alpha Foods")
+        self.assertEqual([o["name"] for o in alpha["outlets"]], ["A1 · Z outlet", "A2 · S outlet"])
+        i = s["days"].index("2026-12-16")
+        z, sw = alpha["outlets"]
+        self.assertEqual((z["series"]["net_sales"][i], sw["series"]["net_sales"][i]), (900, 500))
+        self.assertEqual(alpha["series"]["net_sales"][i], 1400)
+        self.assertIsNone(z["series"]["net_sales"][s["days"].index("2026-12-15")])  # the Zomato outlet has no figure that day, only Swiggy
+        self.assertEqual(alpha["series"]["net_sales"][s["days"].index("2026-12-15")], 300)
+
+    def test_excel_has_a_sheet_per_figure_with_client_and_outlet_rows(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        c = APIClient()
+        c.force_authenticate(self.plain)
+        self.assertEqual(c.get("/api/staff/portfolio/xlsx").status_code, 403)
+        c.force_authenticate(self.user)
+        r = c.get("/api/staff/portfolio/xlsx", {"month": "2026-12", "date": "2026-12-16"})
+        self.assertEqual(r.status_code, 200)
+        wb = load_workbook(io.BytesIO(r.content))
+        self.assertEqual(wb.sheetnames[:3], ["Net sales", "Gross sales", "Orders"])
+        self.assertEqual(len(wb.sheetnames), 9)
+        rows = list(wb["Net sales"].iter_rows(min_row=3, values_only=True))
+        self.assertEqual(rows[0][:2], ("Client", "Outlet"))
+        body = {(x[0], x[1]): x for x in rows[1:]}
+        self.assertEqual(body[("Alpha Foods", "All outlets")][2], 1400)       # the day
+        self.assertEqual(body[("Alpha Foods", "A1 · Z outlet")][2], 900)
+        self.assertEqual(body[("Alpha Foods", "A2 · S outlet")][2], 500)
+        self.assertEqual(body[("Alpha Foods", "All outlets")][7], 1400 + 300)  # week so far: Mon 14 to Wed 16 = 15th's 300 plus the 16th
+        self.assertNotIn("Demo Co", {k[0] for k in body})
+        self.assertEqual(rows[1][0], "All clients (1)")  # Beta Cafe has only a November figure
+        # a ratio sheet is a ratio, not a sum
+        roas = {(x[0], x[1]): x for x in wb["Ad return"].iter_rows(min_row=4, values_only=True)}
+        self.assertAlmostEqual(roas[("Alpha Foods", "All outlets")][2], 5.0)
