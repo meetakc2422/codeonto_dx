@@ -43,14 +43,14 @@ WITH od AS (
     AND NOT c.is_demo
   GROUP BY b.client_id, md.outlet_id, md.platform, md.metric_date
 )
-SELECT client_id, outlet_id, metric_date,
+SELECT client_id, outlet_id, platform, metric_date,
   SUM(CASE platform WHEN 'zomato' THEN GREATEST(COALESCE(g, 0) - COALESCE(d, 0), 0) ELSE COALESCE(n, 0) END)
       FILTER (WHERE g IS NOT NULL OR n IS NOT NULL)                                         AS net_sales,
   SUM(CASE platform WHEN 'zomato' THEN COALESCE(g, 0) ELSE COALESCE(n, 0) + COALESCE(d, 0) END)
       FILTER (WHERE g IS NOT NULL OR n IS NOT NULL)                                         AS gross_sales,
   SUM(o) AS orders, SUM(asp) AS ad_spend, SUM(asl) AS ad_sales, SUM(d) AS discounts
 FROM od
-GROUP BY client_id, outlet_id, metric_date
+GROUP BY client_id, outlet_id, platform, metric_date
 """
 
 
@@ -82,6 +82,17 @@ def read_params(request, today: date | None = None) -> tuple[date, date]:
     return month, ref
 
 
+def _add_series(many: list[dict], n: int) -> dict:
+    """Several outlets' series added up; a day nobody has figures for stays empty."""
+    out = {m: [None] * n for m in METRICS}
+    for sr in many:
+        for m in METRICS:
+            for i, v in enumerate(sr[m]):
+                if v is not None:
+                    out[m][i] = round((out[m][i] or 0) + v, 2)
+    return out
+
+
 def _outlet(oid: int, o, series: dict) -> dict:
     """An outlet row: the full name, and its parts so the page and the Excel can show brand, city and subzone apart."""
     if o is None:
@@ -90,7 +101,8 @@ def _outlet(oid: int, o, series: dict) -> dict:
             "city": (o.city or "").strip(), "zomato_id": o.zomato_id or "", "swiggy_id": o.swiggy_id or "", "series": series}
 
 
-def build(month: date, ref: date, today: date | None = None, platform: str | None = None) -> dict:
+def build(month: date, ref: date, today: date | None = None, platform: str | None = None, split: bool = False) -> dict:
+    """split=True also gives every outlet its figures per platform ("platforms"), for the Excel."""
     today = today or date.today()
     last = min(month_days(month)[-1], today)
     week_start = ref - timedelta(days=ref.weekday())  # weeks run Monday to Sunday
@@ -105,15 +117,19 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
 
     names = dict(Client.objects.filter(is_demo=False).values_list("id", "name"))
     per_outlet: dict[int, dict[int, dict[str, list]]] = {}  # client -> outlet -> metric -> a value per day
+    by_plat: dict[tuple, dict[str, list]] = {}  # (client, outlet, platform) -> metric -> a value per day, only with split
     with connection.cursor() as cur:
         cur.execute(_SQL, {"start": first, "end": last, "platform": platform})
-        for client_id, outlet_id, day, *values in cur.fetchall():
+        for client_id, outlet_id, plat, day, *values in cur.fetchall():
             if client_id not in names or day not in index:
                 continue
             row = per_outlet.setdefault(client_id, {}).setdefault(outlet_id, {m: [None] * len(days) for m in METRICS})
+            mine = by_plat.setdefault((client_id, outlet_id, plat), {m: [None] * len(days) for m in METRICS}) if split else None
             for metric, v in zip(METRICS, values):
                 if v is not None:
-                    row[metric][index[day]] = round(float(v), 2)
+                    row[metric][index[day]] = round((row[metric][index[day]] or 0) + float(v), 2)
+                    if mine is not None:
+                        mine[metric][index[day]] = round(float(v), 2)
     labels = {o.id: o for o in BrandOutlet.objects.filter(id__in={oid for c in per_outlet.values() for oid in c}).select_related("brand")}
     shown = lambda sr: any(v is not None for vals in sr.values() for v in vals[index[shown_from]:])
     clients = []
@@ -127,7 +143,13 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
         if not shown(total):
             continue
         listed = sorted((_outlet(oid, labels.get(oid), sr) for oid, sr in outlets.items() if shown(sr)), key=lambda o: o["name"].lower())
-        clients.append({"id": cid, "name": names[cid], "series": total, "outlets": listed})
+        plats = {}
+        if split:
+            for o in listed:
+                o["platforms"] = {p: by_plat[(cid, o["id"], p)] for p in ("zomato", "swiggy") if (cid, o["id"], p) in by_plat}
+            for p in ("zomato", "swiggy"):
+                plats[p] = _add_series([o["platforms"][p] for o in listed if p in o["platforms"]], len(days))
+        clients.append({"id": cid, "name": names[cid], "series": total, "outlets": listed, **({"platforms": plats} if split else {})})
     clients.sort(key=lambda c: c["name"].lower())
     return {"month": month.isoformat()[:7], "ref": ref.isoformat(), "days": [d.isoformat() for d in days],
             "month_from": index.get(month, 0), "week_from": index[week_start], "ref_index": index.get(ref),
@@ -204,7 +226,7 @@ def portfolio_xlsx(request):
     platform = request.query_params.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
-    d = build(month, ref, platform=platform)
+    d = build(month, ref, platform=platform, split=True)
     days, r = d["days"], d["ref_index"]
     long = lambda iso: date.fromisoformat(iso).strftime("%a, %d %b")
     last_week = (date.fromisoformat(d["ref"]) - timedelta(days=7)).isoformat()
@@ -220,40 +242,48 @@ def portfolio_xlsx(request):
         ws.append([f"{label}, {month.strftime('%B %Y')}, compared on {long(d['ref'])}" + (f" ({platform.title()} only)" if platform else " (Zomato and Swiggy)")])
         ws["A1"].font = Font(bold=True, size=13)
         ws.append([])
-        ws.append(["Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID", f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week",
+        ws.append(["Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID", "Platform", f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week",
                    f"{long(last_month)} (same date last month)", "Change vs last month", "WTD (week so far)", "MTD (month so far)",
                    "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"] + [long(days[i]) for i in month_days_idx])
         for c in ws[3]:
             c.font, c.fill = head_font, head_fill
-        ws.freeze_panes = "H4"
+        ws.freeze_panes = "I4"
 
-        def put(client_name, parts, series, bold=False):
-            f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
-            per_day = [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
-            ws.append([client_name, *parts, *f, *per_day])
-            row = ws.max_row
-            for col in range(8, 8 + 11 + len(per_day)):
-                cell = ws.cell(row=row, column=col)
-                cell.number_format = "+0%;-0%;0%" if col in (10, 12, 17, 18) else fmt[kind]
-            if bold:
+        def put(client_name, parts, rows, bold=False):
+            """One entity (the whole list, a client or an outlet) as a Total row, with its Zomato and Swiggy rows underneath."""
+            for who, series in rows:
+                f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
+                per_day = [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
+                ws.append([client_name, *parts, who, *f, *per_day])
+                row = ws.max_row
+                for col in range(9, 9 + 11 + len(per_day)):
+                    ws.cell(row=row, column=col).number_format = "+0%;-0%;0%" if col in (11, 13, 18, 19) else fmt[kind]
                 for c in ws[row]:
-                    c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="EAF7EF")
+                    if who == "Total":
+                        c.font = Font(bold=True)
+                        if bold:
+                            c.fill = PatternFill("solid", fgColor="EAF7EF")
+                    else:
+                        c.font = Font(color="475569")
+                        c.fill = PatternFill("solid", fgColor="F8FAFC" if who == "Zomato" else "FFF8F1")
 
-        total = {k: [None] * len(days) for k in METRICS}
+        def rows_of(total, plats):
+            rows = [("Total", total)]
+            if not platform:  # one platform picked: the total is that platform
+                rows += [(p.title(), plats[p]) for p in ("zomato", "swiggy") if p in plats]
+            return rows
+
+        every = {p: _add_series([c["platforms"][p] for c in d["clients"] if p in c["platforms"]], len(days)) for p in ("zomato", "swiggy")}
+        total = _add_series([c["series"] for c in d["clients"]], len(days))
+        put(f"All clients ({len(d['clients'])})", ["", "", "", "", "", ""], rows_of(total, every), bold=True)
         for c in d["clients"]:
-            for k in METRICS:
-                for i, v in enumerate(c["series"][k]):
-                    if v is not None:
-                        total[k][i] = (total[k][i] or 0) + v
-        put(f"All clients ({len(d['clients'])})", ["", "", "", "", "", ""], total, bold=True)
-        for c in d["clients"]:
-            put(c["name"], ["", "", "", "All outlets", "", ""], c["series"], bold=True)
+            put(c["name"], ["", "", "", "All outlets", "", ""], rows_of(c["series"], c["platforms"]), bold=True)
             for o in c["outlets"]:
-                put(c["name"], [o["brand"], o["city"], o["area"], o["outlet"] or o["name"], o["zomato_id"], o["swiggy_id"]], o["series"])
-        for col, w in zip("ABCDEFG", (28, 22, 16, 22, 28, 12, 12)):
+                put(c["name"], [o["brand"], o["city"], o["area"], o["outlet"] or o["name"], o["zomato_id"], o["swiggy_id"]], rows_of(o["series"], o["platforms"]))
+        for col, w in zip("ABCDEFGH", (28, 22, 16, 22, 28, 12, 12, 10)):
             ws.column_dimensions[col].width = w
-        for i in range(8, 19 + len(month_days_idx)):
-            ws.column_dimensions[get_column_letter(i)].width = 16 if i < 19 else 12
+        for i in range(9, 20 + len(month_days_idx)):
+            ws.column_dimensions[get_column_letter(i)].width = 16 if i < 20 else 12
     buf = BytesIO()
     wb.save(buf)
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
