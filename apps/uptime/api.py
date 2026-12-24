@@ -159,15 +159,11 @@ def uptime_xlsx(request, brand_id):
         if start <= e.log_date <= end:
             started[(e.outlet_id, e.log_date)][0] += 1
             started[(e.outlet_id, e.log_date)][1] += e.downtime_minutes
-    zq = in_scope(ZomatoOfflineHours.objects.filter(outlet_id__in=list(outlets), day__range=(start, end)), request.user)
-    zhours = {(r["outlet_id"], r["day"]): float(r["hours"]) for r in zq.values("outlet_id", "day", "hours")}
-
     stat = {}
     for oid in outlets:
         checks = sum(day_stats[(oid, d)]["checks"] for d in days)
         online = sum(day_stats[(oid, d)]["online"] for d in days)
-        stat[oid] = {"checks": checks, "online": online, **per_outlet[oid], "zh": round(sum(zhours.get((oid, d), 0) for d in days), 1),
-                     "zdays": sum(1 for d in days if (oid, d) in zhours)}
+        stat[oid] = {"checks": checks, "online": online, **per_outlet[oid]}
     pct = lambda n, d: (n / d) if d else None
 
     bold, grey = Font(bold=True), PatternFill("solid", fgColor="EEF2F7")
@@ -187,52 +183,47 @@ def uptime_xlsx(request, brand_id):
 
     def block(ids):
         return {"outlets": len(ids), "with_events": sum(1 for i in ids if stat[i]["events"]), "checks": sum(stat[i]["checks"] for i in ids),
-                "online": sum(stat[i]["online"] for i in ids), "events": sum(stat[i]["events"] for i in ids), "minutes": sum(stat[i]["minutes"] for i in ids),
-                "zh": round(sum(stat[i]["zh"] for i in ids), 1)}
+                "online": sum(stat[i]["online"] for i in ids), "events": sum(stat[i]["events"] for i in ids), "minutes": sum(stat[i]["minutes"] for i in ids)}
 
     g = block(list(outlets))
     ws.append([f"Store uptime and offline hours, {start.isoformat()} to {end.isoformat()}"])
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([])
-    add(ws, ["Monitored outlets", "Outlets that went offline", "Uptime %", "Offline events", "Total downtime", "Avg downtime per event", "Zomato's own offline hours"], "head")
+    add(ws, ["Monitored outlets", "Outlets that went offline", "Uptime %", "Offline events", "Total downtime", "Avg downtime per event"], "head")
     add(ws, [g["outlets"], g["with_events"], pct(g["online"], g["checks"]), g["events"], _hm(g["minutes"]),
-             _hm(g["minutes"] / g["events"]) if g["events"] else "\u2014", g["zh"]], "total", fmt_pct=(3,))
-    ws.append([])
-    ws.append(["How to read: uptime % is the share of our live checks (every 5 minutes, during opening hours) that found the store online. Downtime counts only the minutes the "
-               "store was meant to be open. Zomato's own offline hours is the figure from Zomato's partner dashboard; it covers days our monitor wasn't running."])
+             _hm(g["minutes"] / g["events"]) if g["events"] else "\u2014"], "total", fmt_pct=(3,))
     ws.append([])
     by_city = defaultdict(list)
     for oid, o in outlets.items():
         by_city[o["city"]].append(oid)
     ws.append(["City breakdown"])
     ws[f"A{ws.max_row}"].font = Font(bold=True, size=12)
-    head = ["City", "Monitored outlets", "Outlets that went offline", "Uptime %", "Offline events", "Total downtime", "Avg downtime per event", "Zomato's own offline hours"]
+    head = ["City", "Monitored outlets", "Outlets that went offline", "Uptime %", "Offline events", "Total downtime", "Avg downtime per event"]
     add(ws, head, "head")
     for city in sorted(by_city):
         c = block(by_city[city])
         add(ws, [city, c["outlets"], c["with_events"], pct(c["online"], c["checks"]), c["events"], _hm(c["minutes"]),
-                 _hm(c["minutes"] / c["events"]) if c["events"] else "\u2014", c["zh"]], fmt_pct=(4,))
+                 _hm(c["minutes"] / c["events"]) if c["events"] else "\u2014"], fmt_pct=(4,))
     add(ws, ["All outlets", g["outlets"], g["with_events"], pct(g["online"], g["checks"]), g["events"], _hm(g["minutes"]),
-             _hm(g["minutes"] / g["events"]) if g["events"] else "\u2014", g["zh"]], "total", fmt_pct=(4,))
+             _hm(g["minutes"] / g["events"]) if g["events"] else "\u2014"], "total", fmt_pct=(4,))
     ws.append([])
     ws.append(["Outlet breakdown"])
     ws[f"A{ws.max_row}"].font = Font(bold=True, size=12)
-    add(ws, ["City", "Subzone", "Outlet", "Zomato ID", "Uptime %", "Checks", "Offline events", "Total downtime", "Avg downtime per event", "Longest offline",
-             "Zomato's own offline hours", "Days with a Zomato figure"], "head")
+    add(ws, ["City", "Subzone", "Outlet", "Zomato ID", "Uptime %", "Checks", "Offline events", "Total downtime", "Avg downtime per event", "Longest offline"], "head")
     for city in sorted(by_city):
         for oid in sorted(by_city[city], key=lambda i: (outlets[i]["sub"].lower(), outlets[i]["name"].lower(), i)):
             o, x = outlets[oid], stat[oid]
             add(ws, [city, o["sub"], o["name"], o["zid"], pct(x["online"], x["checks"]), x["checks"], x["events"], _hm(x["minutes"]),
-                     _hm(x["minutes"] / x["events"]) if x["events"] else "\u2014", _hm(x["longest"]) if x["events"] else "\u2014", x["zh"], x["zdays"]], fmt_pct=(5,))
+                     _hm(x["minutes"] / x["events"]) if x["events"] else "\u2014", _hm(x["longest"]) if x["events"] else "\u2014"], fmt_pct=(5,))
 
     dw = wb.create_sheet("Day wise")
-    dw.append(["Date", "City", "Subzone", "Outlet", "Zomato ID", "Uptime % (our checks)", "Checks", "Offline events that started", "Downtime of those events", "Zomato's own offline hours"])
+    dw.append(["Date", "City", "Subzone", "Outlet", "Zomato ID", "Uptime % (our checks)", "Checks", "Offline events that started", "Downtime of those events"])
     for oid in sorted(outlets, key=lambda i: (outlets[i]["city"].lower(), outlets[i]["sub"].lower(), outlets[i]["name"].lower(), i)):
         o = outlets[oid]
         for d in days:
             ds, ev = day_stats.get((oid, d)), started.get((oid, d))
             dw.append([d, o["city"], o["sub"], o["name"], o["zid"], pct(ds["online"], ds["checks"]) if ds and ds["checks"] else None, ds["checks"] if ds else 0,
-                       ev[0] if ev else 0, _hm(ev[1]) if ev else "", zhours.get((oid, d))])
+                       ev[0] if ev else 0, _hm(ev[1]) if ev else ""])
             dw.cell(row=dw.max_row, column=1).number_format = "dd mmm yyyy"
             dw.cell(row=dw.max_row, column=6).number_format = "0.0%"
 
