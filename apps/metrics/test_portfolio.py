@@ -144,31 +144,30 @@ class PortfolioTests(TestCase):
         wb = load_workbook(io.BytesIO(r.content))
         self.assertEqual(wb.sheetnames[:3], ["Net sales", "Gross sales", "Orders"])
         self.assertEqual(len(wb.sheetnames), 9)
-        rows = [x for x in wb["Net sales"].iter_rows(min_row=3, values_only=True) if x[7] is not None or x[0] == "Client"]  # without each block's name band
-        self.assertEqual(rows[0][:8], ("Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID", "Platform"))
-        body = {(x[0], x[4], x[7]): x for x in rows[1:]}
-        day, wtd = 8, 13
-        self.assertEqual(body[("Alpha Foods", "All outlets", "Total")][day], 1400)
-        self.assertEqual(body[("Alpha Foods", "All outlets", "Zomato")][day], 900)   # Zomato sales 1000 less its 100 discount
-        self.assertEqual(body[("Alpha Foods", "All outlets", "Swiggy")][day], 500)
-        self.assertEqual(body[("Alpha Foods", "Z outlet", "Total")][day], 900)
-        self.assertEqual(body[("Alpha Foods", "Z outlet", "Total")][1:4], ("A1", "Delhi", None))  # brand, city, subzone (none set)
-        self.assertEqual(body[("Alpha Foods", "Z outlet", "Swiggy")][day] if ("Alpha Foods", "Z outlet", "Swiggy") in body else None, None)
-        self.assertEqual(body[("Alpha Foods", "S outlet", "Swiggy")][day], 500)
-        self.assertEqual(body[("Alpha Foods", "All outlets", "Total")][wtd], 1400 + 300)  # week so far: the 15th's 300 plus the 16th
-        self.assertEqual(body[("Alpha Foods", "All outlets", "Swiggy")][wtd], 800)
-        self.assertEqual(body[("Alpha Foods", "All outlets", "Zomato")][wtd], 900)
-        self.assertNotIn("Demo Co", {k[0] for k in body})
+        rows = list(wb["Net sales"].iter_rows(values_only=True))
+        self.assertEqual(rows[0][:7], ("Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID"))
+        self.assertEqual(rows[0][7:10], ("Wed, 16 Dec (the day) · Total", "Wed, 16 Dec (the day) · Zomato", "Wed, 16 Dec (the day) · Swiggy"))  # side by side
+        body = {(x[0], x[4]): x for x in rows[1:]}
+        tot, zom, swi = 7, 8, 9           # the day: Total, Zomato, Swiggy
+        w_tot, w_zom, w_swi = 22, 23, 24  # week so far
         self.assertEqual(rows[1][0], "All clients (1)")  # Beta Cafe has only a November figure
+        everything = body[("Alpha Foods", "All outlets")]
+        self.assertEqual((everything[tot], everything[zom], everything[swi]), (1400, 900, 500))  # Zomato sales 1000 less its 100 discount, Swiggy net 500
+        self.assertEqual((everything[w_tot], everything[w_zom], everything[w_swi]), (1700, 900, 800))  # the 15th's Swiggy 300 and the 16th
+        z, s = body[("Alpha Foods", "Z outlet")], body[("Alpha Foods", "S outlet")]
+        self.assertEqual((z[tot], z[zom], z[swi]), (900, 900, None))      # a Zomato-only outlet has nothing under Swiggy
+        self.assertEqual((s[tot], s[zom], s[swi]), (500, None, 500))
+        self.assertEqual(z[1:4], ("A1", "Delhi", None))                   # brand, city, subzone (none set)
+        self.assertEqual(len([k for k in body if k[0] == "Alpha Foods"]), 3)  # the client row and one row for each outlet, not one for each platform
+        self.assertNotIn("Demo Co", {k[0] for k in body})
         # a ratio sheet is a ratio, not a sum
-        roas = {(x[0], x[4], x[7]): x for x in wb["Ad return"].iter_rows(min_row=4, values_only=True) if x[7]}
-        band = [x[0] for x in wb["Ad return"].iter_rows(min_row=4, max_row=4, values_only=True)]
-        self.assertEqual(band, ["Ad return"])  # each block starts with the data point's name
-        self.assertAlmostEqual(roas[("Alpha Foods", "All outlets", "Total")][8], 5.0)
-        self.assertAlmostEqual(roas[("Alpha Foods", "All outlets", "Zomato")][8], 5.0)
-        self.assertIsNone(roas[("Alpha Foods", "All outlets", "Swiggy")][8])  # Swiggy ran no ads
+        roas = {(x[0], x[4]): x for x in wb["Ad return"].iter_rows(min_row=2, values_only=True)}
+        row = roas[("Alpha Foods", "All outlets")]
+        self.assertAlmostEqual(row[tot], 5.0)
+        self.assertAlmostEqual(row[zom], 5.0)
+        self.assertIsNone(row[swi])  # Swiggy ran no ads
 
-    def test_excel_with_one_platform_has_only_total_rows(self):
+    def test_excel_with_one_platform_has_just_one_column_per_figure(self):
         import io
 
         from openpyxl import load_workbook
@@ -176,7 +175,9 @@ class PortfolioTests(TestCase):
         c = APIClient()
         c.force_authenticate(self.user)
         wb = load_workbook(io.BytesIO(c.get("/api/staff/portfolio/xlsx", {"month": "2026-12", "date": "2026-12-16", "platform": "swiggy"}).content))
-        self.assertEqual({x[7] for x in wb["Net sales"].iter_rows(min_row=4, values_only=True)} - {None}, {"Total"})
+        head = list(wb["Net sales"].iter_rows(max_row=1, values_only=True))[0]
+        self.assertEqual(head[7], "Wed, 16 Dec (the day)")
+        self.assertFalse(any("·" in h for h in head if h))
 
     def test_excel_for_a_date_range_spanning_two_months(self):
         import io
@@ -188,17 +189,16 @@ class PortfolioTests(TestCase):
         r = c.get("/api/staff/portfolio/xlsx", {"from": "2026-11-30", "to": "2026-12-16"})
         self.assertEqual(r.status_code, 200)
         wb = load_workbook(io.BytesIO(r.content))
-        head = list(wb["Net sales"].iter_rows(min_row=3, max_row=3, values_only=True))[0]
-        self.assertEqual(head[19:21], ("Range total", "Range avg per day"))
-        self.assertEqual(head[21], "Mon, 30 Nov")          # the first day column is the first day picked
-        self.assertEqual(head[-1], "Wed, 16 Dec")         # and the last is the date compared on
-        self.assertEqual(len(head), 21 + 17)
-        rows = {(x[0], x[4], x[7]): x for x in wb["Net sales"].iter_rows(min_row=4, values_only=True) if x[7]}
-        total = rows[("Alpha Foods", "All outlets", "Total")]
-        self.assertEqual(total[19], 900 + 500 + 300)     # 15 Dec Swiggy 300, 16 Dec Zomato 900 + Swiggy 500
-        self.assertEqual(total[20], 1700 / 2)            # over the two days that had figures
-        self.assertIn(("Beta Cafe", "All outlets", "Total"), rows)  # its 30 Nov figure is inside the range, so it is listed
-        self.assertEqual(rows[("Beta Cafe", "All outlets", "Total")][19], 200)
+        head = list(wb["Net sales"].iter_rows(max_row=1, values_only=True))[0]
+        self.assertEqual(head[40:46:3], ("Range total · Total", "Range avg per day · Total"))
+        self.assertEqual(head[46], "Mon, 30 Nov · Total")     # the first day column is the first day picked
+        self.assertEqual(head[-1], "Wed, 16 Dec · Swiggy")    # and the last is the date compared on
+        self.assertEqual(len(head), 7 + 3 * (11 + 2 + 17))
+        rows = {(x[0], x[4]): x for x in wb["Net sales"].iter_rows(min_row=2, values_only=True)}
+        everything = rows[("Alpha Foods", "All outlets")]
+        self.assertEqual(everything[40], 900 + 500 + 300)     # 15 Dec Swiggy 300, 16 Dec Zomato 900 + Swiggy 500
+        self.assertEqual(everything[43], 1700 / 2)            # over the two days that had figures
+        self.assertEqual(rows[("Beta Cafe", "All outlets")][40], 200)  # its 30 Nov figure is inside the range, so it is listed
 
     def test_excel_range_needs_both_dates_in_order(self):
         c = APIClient()

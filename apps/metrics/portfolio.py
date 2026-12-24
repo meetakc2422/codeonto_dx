@@ -233,13 +233,13 @@ def figures(series, days, key, ratio, kind, ref_index, week_from, month_from):
 @api_view(["GET"])
 def portfolio_xlsx(request):
     """The portfolio page as Excel: one sheet per figure (net sales, gross sales, orders, ...), each with a row per client and, under it,
-    a row per outlet, with the same columns as the page and a column for every day of the month."""
+    a row per outlet and platform (each with its own res ID), with the same columns as the page and a column for every day."""
     from copy import copy
     from io import BytesIO
 
     from django.http import HttpResponse
     from openpyxl import Workbook
-    from openpyxl.styles import Border, Font, PatternFill, Side
+    from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
 
     if not is_staff(request.user):
@@ -258,75 +258,67 @@ def portfolio_xlsx(request):
     last_month = prev.replace(day=min(date.fromisoformat(d["ref"]).day, prev.day)).isoformat()
     fmt = {"inr": "#,##0", "count": "#,##0", "pct": '0.0"%"', "x": '0.00"x"'}
     head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0B1229")
-    side = Side(style="medium", color="0B1229")
     wb = Workbook()
     scratch = wb.active  # a sheet to make cell styles on, removed again before saving
     range_from = days.index(start.isoformat()) if start else None
     styles = {}
 
-    def style(look, role, nf, last):
-        """A cell style, made once and shared: setting fonts, fills and borders cell by cell is far too slow for a whole portfolio."""
-        key = (look, role, nf, last)
+    def style(look, role, nf):
+        """A cell style, made once and shared: setting fonts and fills cell by cell is far too slow for a whole portfolio."""
+        key = (look, role, nf)
         if key not in styles:
             c = scratch.cell(row=1, column=1)
-            c.font = Font(bold=look in ("total", "total_g", "band"), color="475569" if look in ("zomato", "swiggy") else "0B1229")
-            fill = {"band": "DCE6F5", "total_g": "EAF7EF", "zomato": "F8FAFC", "swiggy": "FFF8F1"}.get(look)
-            c.fill = PatternFill("solid", fgColor=fill) if fill else PatternFill()
-            c.border = Border(top=side if look == "band" else None, bottom=side if last else None)
-            c.number_format = "General" if role == "text" or nf is None else "+0%;-0%;0%" if role == "pct" else nf
+            c.font = Font(bold=look == "client")
+            c.fill = PatternFill("solid", fgColor="EAF7EF") if look == "client" else PatternFill()
+            c.number_format = "General" if role == "text" else "+0%;-0%;0%" if role == "pct" else nf
             styles[key] = copy(c._style)
         return styles[key]
 
     month_days_idx = list(range(range_from, r + 1)) if start else list(range(d["month_from"], len(days)))
-    extra = ["Range total", "Range avg per day"] if start else []
-    ncols = 8 + 11 + len(extra) + len(month_days_idx)
+    # every figure comes as Total, Zomato and Swiggy side by side (just one column when a single platform was picked)
+    who = ["Total"] if platform else ["Total", "Zomato", "Swiggy"]
+    n = len(who)
+    figure_labels = [f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week", f"{long(last_month)} (same date last month)",
+                     "Change vs last month", "WTD (week so far)", "MTD (month so far)", "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"]
+    group_labels = figure_labels + (["Range total", "Range avg per day"] if start else []) + [long(days[i]) for i in month_days_idx]
+    pct_groups = {2, 4, 9, 10}  # the figures that are a change, shown as a percentage
+    ncols = 7 + n * len(group_labels)
+    head_fills = {"Total": "0B1229", "Zomato": "C2273A", "Swiggy": "E07312"}
+    empty = {m: [None] * len(days) for m in METRICS}
     for key, label, kind, ratio in XLSX_METRICS:
         ws = wb.create_sheet(label[:31])
-        ws.append([f"{label}, " + (f"{long(start.isoformat())} to {long(ref.isoformat())}" if start else month.strftime("%B %Y")) + f", compared on {long(d['ref'])}" + (f" ({platform.title()} only)" if platform else " (Zomato and Swiggy)")])
-        ws["A1"].font = Font(bold=True, size=13)
-        ws.append([])
-        ws.append(["Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID", "Platform", f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week",
-                   f"{long(last_month)} (same date last month)", "Change vs last month", "WTD (week so far)", "MTD (month so far)",
-                   "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"] + extra + [long(days[i]) for i in month_days_idx])
-        for c in ws[3]:
-            c.font, c.fill = head_font, head_fill
-        ws.freeze_panes = "I4"
+        ws.append(["Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID"] + [f"{g} · {w}" if n > 1 else g for g in group_labels for w in who])
+        for col, c in enumerate(ws[1], 1):
+            c.font = head_font
+            c.fill = PatternFill("solid", fgColor=head_fills[who[(col - 8) % n]] if col > 7 else "0B1229")
+        ws.freeze_panes = "H2"
 
-        def put(client_name, parts, rows, bold=False):
-            """One entity (the whole list, a client or an outlet) as a band naming the data point, then a Total row with its Zomato and Swiggy rows underneath."""
-            ws.append([label] + [None] * (ncols - 1))  # the name sits in the first cell and reads across the empty ones next to it
+        def values(series):
+            f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
+            span = _range(series, key, ratio, kind, range_from, r) if start else None
+            more = [] if not start else [span[0], None if ratio else (span[0] / span[1] if span[1] else None)]
+            return f + more + [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
+
+        def put(identity, total, plats, look):
+            """One row: who it is, then each figure as Total, Zomato and Swiggy next to each other."""
+            sides = [values(total)] + ([values(plats.get("zomato") or empty), values(plats.get("swiggy") or empty)] if n > 1 else [])
+            ws.append([*identity, *[v for group in zip(*sides) for v in group]])
             row = ws._current_row
             for col in range(1, ncols + 1):
-                ws.cell(row=row, column=col)._style = style("band", "text", None, False)
-            for n, (who, series) in enumerate(rows):
-                f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
-                per_day = [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
-                span = _range(series, key, ratio, kind, range_from, r) if start else None
-                more = [] if not start else [span[0], None if ratio else (span[0] / span[1] if span[1] else None)]
-                ws.append([client_name, *parts, who, *f, *more, *per_day])
-                last = n == len(rows) - 1
-                look = ("total_g" if bold else "total") if who == "Total" else who.lower()
-                row = ws._current_row
-                for col in range(1, ncols + 1):
-                    ws.cell(row=row, column=col)._style = style(look, "text" if col < 9 else "pct" if col in (11, 13, 18, 19) else "value", fmt[kind], last)
+                g = (col - 8) // n
+                ws.cell(row=row, column=col)._style = style(look, "text" if col < 8 else "pct" if g in pct_groups else "value", fmt[kind])
 
-        def rows_of(total, plats):
-            rows = [("Total", total)]
-            if not platform:  # one platform picked: the total is that platform
-                rows += [(p.title(), plats[p]) for p in ("zomato", "swiggy") if p in plats]
-            return rows
-
-        every = {p: _add_series([c["platforms"][p] for c in d["clients"] if p in c["platforms"]], len(days)) for p in ("zomato", "swiggy")}
-        total = _add_series([c["series"] for c in d["clients"]], len(days))
-        put(f"All clients ({len(d['clients'])})", ["", "", "", "", "", ""], rows_of(total, every), bold=True)
+        every = _add_series([c["series"] for c in d["clients"]], len(days))
+        every_p = {p: _add_series([c["platforms"][p] for c in d["clients"] if p in c["platforms"]], len(days)) for p in ("zomato", "swiggy")}
+        put([f"All clients ({len(d['clients'])})", "", "", "", "", "", ""], every, every_p, "client")
         for c in d["clients"]:
-            put(c["name"], ["", "", "", "All outlets", "", ""], rows_of(c["series"], c["platforms"]), bold=True)
+            put([c["name"], "", "", "", "All outlets", "", ""], c["series"], c["platforms"], "client")
             for o in c["outlets"]:
-                put(c["name"], [o["brand"], o["city"], o["area"], o["outlet"] or o["name"], o["zomato_id"], o["swiggy_id"]], rows_of(o["series"], o["platforms"]))
-        for col, w in zip("ABCDEFGH", (28, 22, 16, 22, 28, 12, 12, 10)):
+                put([c["name"], o["brand"], o["city"], o["area"], o["outlet"] or o["name"], o["zomato_id"], o["swiggy_id"]], o["series"], o["platforms"], "outlet")
+        for col, w in zip("ABCDEFG", (28, 22, 16, 22, 28, 12, 12)):
             ws.column_dimensions[col].width = w
-        for i in range(9, 20 + len(extra) + len(month_days_idx)):
-            ws.column_dimensions[get_column_letter(i)].width = 16 if i < 20 + len(extra) else 12
+        for i in range(8, ncols + 1):
+            ws.column_dimensions[get_column_letter(i)].width = 14 if (i - 8) // n < len(figure_labels) else 11
     wb.remove(scratch)
     buf = BytesIO()
     wb.save(buf)
