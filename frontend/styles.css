@@ -2144,3 +2144,14 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .mn-legend { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 6px 0; }
 .mn-key { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border); display: inline-block; margin-left: 10px; }
 .mn-key.mn-bad { background: #fef5f5; border-color: var(--red); } .mn-key.mn-good { background: #f4fbf6; border-color: #12a150; } .mn-key.mn-none { background: #fff; }
+
+/* Client portfolio: brand and outlet picker */
+.pf-pickpop { width: 380px; max-height: 70vh; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.pf-pickbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+.pf-picklist { overflow-y: auto; max-height: 46vh; border: 1px solid var(--border); border-radius: 10px; padding: 4px 8px; }
+.pf-pickclient { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #64748b; margin: 8px 0 2px; }
+.pf-pickbrand summary { cursor: pointer; padding: 4px 0; list-style: none; }
+.pf-pickbrand summary::-webkit-details-marker { display: none; }
+.pf-pickbrand summary input, .pf-pickouts input { padding: 0; margin-right: 4px; }
+.pf-pickouts { display: grid; gap: 2px; padding: 2px 0 6px 24px; }
+.pf-pickouts label { display: flex; align-items: center; gap: 4px; font-size: 13px; color: #0f172a; }

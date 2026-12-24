@@ -147,8 +147,47 @@ def _outlet(oid: int, o, series: dict) -> dict:
             "city": (o.city or "").strip(), "zomato_id": o.zomato_id or "", "swiggy_id": o.swiggy_id or "", "series": series}
 
 
-def build(month: date, ref: date, today: date | None = None, platform: str | None = None, split: bool = False, start: date | None = None) -> dict:
-    """split=True also gives every outlet its figures per platform ("platforms"), for the Excel."""
+def read_filter(request) -> set[int] | None:
+    """The outlets picked with ?brands=1,2 (every outlet of those brands) and ?outlets=5,6, added together; None when nothing is picked (everything)."""
+    from apps.outlets.models import BrandOutlet
+
+    def ids(name):
+        out = set()
+        for part in str(request.query_params.get(name) or "").split(","):
+            if part.strip():
+                if not part.strip().isdigit():
+                    raise ValidationError({"detail": f"{name} must be numbers separated by commas"})
+                out.add(int(part))
+        return out
+
+    brands, outlets = ids("brands"), ids("outlets")
+    if not brands and not outlets:
+        return None
+    return set(BrandOutlet.objects.filter(models_q(brands, outlets)).values_list("id", flat=True))
+
+
+def models_q(brands: set, outlets: set):
+    from django.db.models import Q
+
+    return Q(brand_id__in=brands) | Q(id__in=outlets)
+
+
+def options() -> list[dict]:
+    """What the page's brand and outlet picker offers: every active outlet of every real client, as client > brand > outlets."""
+    from apps.outlets.models import BrandOutlet
+
+    tree: dict = {}
+    rows = BrandOutlet.objects.filter(is_active=True, brand__client__is_demo=False).select_related("brand__client").order_by("brand__client__name", "brand__name", "city", "area", "outlet_name")
+    for o in rows:
+        c = tree.setdefault(o.brand.client_id, {"id": o.brand.client_id, "name": o.brand.client.name, "brands": {}})
+        b = c["brands"].setdefault(o.brand_id, {"id": o.brand_id, "name": o.brand.name, "outlets": []})
+        b["outlets"].append({"id": o.id, "name": ", ".join(x for x in ((o.area or o.outlet_name or "").strip(), (o.city or "").strip()) if x) or f"Outlet {o.id}"})
+    return [{**c, "brands": list(c["brands"].values())} for c in tree.values()]
+
+
+def build(month: date, ref: date, today: date | None = None, platform: str | None = None, split: bool = False, start: date | None = None,
+          only: set[int] | None = None) -> dict:
+    """split=True also gives every outlet its figures per platform ("platforms"), for the Excel. only: just these outlets (None = all)."""
     today = today or date.today()
     last = min(month_days(month)[-1], today)
     week_start = ref - timedelta(days=ref.weekday())  # weeks run Monday to Sunday
@@ -167,7 +206,7 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     with connection.cursor() as cur:
         cur.execute(_SQL, {"start": first, "end": last, "platform": platform})
         for client_id, outlet_id, plat, day, *values in cur.fetchall():
-            if client_id not in names or day not in index:
+            if client_id not in names or day not in index or (only is not None and outlet_id not in only):
                 continue
             row = per_outlet.setdefault(client_id, {}).setdefault(outlet_id, {m: [None] * len(days) for m in METRICS})
             mine = by_plat.setdefault((client_id, outlet_id, plat), {m: [None] * len(days) for m in METRICS}) if split else None
@@ -181,7 +220,7 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
         with connection.cursor() as cur:
             cur.execute(_ONLINE_SQL, {"start": first, "end": last, "platform": platform})
             for outlet_id, plat, day, value in cur.fetchall():
-                if day in index and value is not None:
+                if day in index and value is not None and (only is None or outlet_id in only):
                     online.setdefault((outlet_id, plat), [None] * len(days))[index[day]] = float(value)
     labels = {o.id: o for o in BrandOutlet.objects.filter(id__in={oid for c in per_outlet.values() for oid in c}).select_related("brand")}
     shown = lambda sr: any(v is not None for vals in sr.values() for v in vals[index[shown_from]:])
@@ -221,7 +260,9 @@ def portfolio(request):
     platform = request.query_params.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
-    return Response(build(month, ref, platform=platform, start=start, split=request.query_params.get("split") == "1"))
+    only = read_filter(request)
+    return Response({**build(month, ref, platform=platform, start=start, split=request.query_params.get("split") == "1", only=only), "options": options(),
+                     "filtered": only is not None})
 
 
 # the page's metrics, for the Excel: kind says how a figure is shown; num/den make a ratio of two other series
@@ -286,7 +327,7 @@ def portfolio_xlsx(request):
     platform = qp.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
-    d = build(month, ref, platform=platform, split=True, start=start)
+    d = build(month, ref, platform=platform, split=True, start=start, only=read_filter(request))
     days, r = d["days"], d["ref_index"]
     long = lambda iso: date.fromisoformat(iso).strftime("%a, %d %b")
     last_week = (date.fromisoformat(d["ref"]) - timedelta(days=7)).isoformat()

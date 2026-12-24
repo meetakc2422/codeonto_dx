@@ -4239,7 +4239,7 @@ async function menuOutlet(outlet) {
 
 // ---------- staff: which clients open the reports we send ----------
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
-const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day" };
+const portfolioPage = { pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day" };
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4415,6 +4415,46 @@ async function setPortfolioRef(page, iso) {
   drawPortfolioBody(page);
 }
 
+// the picker: which outlets are ticked ("" = all). A brand with every outlet ticked is sent as the brand, otherwise outlet by outlet.
+function pfPickParams() {
+  const sel = portfolioPage.pick;
+  if (!sel.size) return { brands: "", outlets: "" };
+  const brands = [], outlets = [];
+  for (const c of portfolioPage.options) for (const b of c.brands) {
+    const on = b.outlets.filter((o) => sel.has(o.id));
+    if (on.length === b.outlets.length) brands.push(b.id); else on.forEach((o) => outlets.push(o.id));
+  }
+  return { brands: brands.join(","), outlets: outlets.join(",") };
+}
+function pfPickLabel(page) {
+  const sel = portfolioPage.pick, btn = page.querySelector("#pfPickBtn");
+  if (!btn) return;
+  const brands = portfolioPage.options.flatMap((c) => c.brands).filter((b) => b.outlets.some((o) => sel.has(o.id))).length;
+  btn.className = `btn ${sel.size ? "blue" : "light"}`;
+  btn.textContent = (sel.size ? `${brands} brand${brands === 1 ? "" : "s"} · ${sel.size} outlet${sel.size === 1 ? "" : "s"}` : "All brands & outlets") + " ▾";
+}
+function pfPickDraw(page, draft) {
+  const q = (page.querySelector("#pfPickFind").value || "").trim().toLowerCase();
+  const hit = (...t) => !q || t.some((x) => String(x || "").toLowerCase().includes(q));
+  let shown = 0, html = "";
+  for (const c of portfolioPage.options) {
+    let part = "";
+    for (const b of c.brands) {
+      const outs = b.outlets.filter((o) => hit(c.name, b.name, o.name));
+      if (!outs.length) continue;
+      shown += outs.length;
+      const on = b.outlets.filter((o) => draft.has(o.id)).length;
+      part += `<details class="pf-pickbrand" ${q || on ? "open" : ""}><summary><input type="checkbox" data-pbrand="${b.id}" ${on === b.outlets.length ? "checked" : ""}> <b>${esc(b.name)}</b> <span class="muted">${on ? `${on} of ` : ""}${b.outlets.length} outlet${b.outlets.length === 1 ? "" : "s"}</span></summary>
+        <div class="pf-pickouts">${outs.map((o) => `<label><input type="checkbox" data-pout="${o.id}" ${draft.has(o.id) ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div></details>`;
+    }
+    if (part) html += `<div class="pf-pickclient">${esc(c.name)}</div>${part}`;
+  }
+  page.querySelector("#pfPickList").innerHTML = html || '<p class="muted">Nothing matches.</p>';
+  page.querySelector("#pfPickCount").textContent = `${draft.size} outlet${draft.size === 1 ? "" : "s"} ticked`;
+  page.querySelectorAll("#pfPickList [data-pbrand]").forEach((x) => { const b = portfolioPage.options.flatMap((c) => c.brands).find((y) => String(y.id) === x.dataset.pbrand), on = b.outlets.filter((o) => draft.has(o.id)).length; x.indeterminate = on > 0 && on < b.outlets.length; });
+  return shown;
+}
+
 async function loadPortfolio(page) {
   const body = page.querySelector("#pfBody");
   body.innerHTML = '<p class="muted">Loading…</p>';
@@ -4426,9 +4466,14 @@ async function loadPortfolio(page) {
   }
   if (portfolioPage.platform) qs.set("platform", portfolioPage.platform);
   if (portfolioPage.split) qs.set("split", "1");
+  const picked = pfPickParams();
+  if (picked.brands) qs.set("brands", picked.brands);
+  if (picked.outlets) qs.set("outlets", picked.outlets);
   portfolioPage.data = await api(`/staff/portfolio${qs.toString() ? `?${qs}` : ""}`);
   portfolioPage.month = portfolioPage.data.month;
   portfolioPage.ref = portfolioPage.data.ref;
+  if (portfolioPage.data.options) portfolioPage.options = portfolioPage.data.options;
+  pfPickLabel(page);
   const fd = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
   const { from, to } = portfolioPage;
   page.querySelector("#pfPeriod").textContent = (from && to ? `${fd(from)} – ${fd(to)}` : new Date(portfolioPage.month + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" })) + " ▾";
@@ -4451,6 +4496,13 @@ async function renderPortfolio(page) {
           <label>A whole month <input type="month" id="pfMonth"></label>
           <div class="pf-fromto"><label>From <input type="date" id="pfFrom"></label><label>To <input type="date" id="pfTo"></label></div>
           <button class="btn blue" id="pfApply">Show these dates</button>
+        </div></div>
+      <div class="pf-period pf-pick"><button class="btn light" id="pfPickBtn" title="Pick brands or single outlets">All brands &amp; outlets ▾</button>
+        <div class="pf-pop pf-pickpop" id="pfPickPop" hidden>
+          <input type="search" id="pfPickFind" placeholder="Find a client, brand or outlet">
+          <div class="pf-pickbar"><span id="pfPickCount" class="muted"></span><span><button class="btn light" id="pfPickAll" type="button">Select all shown</button> <button class="btn light" id="pfPickNone" type="button">Clear</button></span></div>
+          <div id="pfPickList" class="pf-picklist"></div>
+          <button class="btn blue" id="pfPickApply">Show these</button>
         </div></div>
       <button class="btn light" id="pfDays" title="Hide every day column except the day being compared">Hide other days</button><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}">
       <button class="btn light" id="pfOutlets">Show all outlets</button>
@@ -4475,8 +4527,8 @@ async function renderPortfolio(page) {
   }));
   page.querySelector("#pfXlsx").addEventListener("click", (e) => {
     const { from, to } = portfolioPage;
-    downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx", from && to ? { from, to, platform: portfolioPage.platform }
-      : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }, "client-portfolio");
+    downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx", { ...(from && to ? { from, to, platform: portfolioPage.platform }
+      : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }), ...pfPickParams() }, "client-portfolio");
   });
   page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
   const reload = () => loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; });
@@ -4509,6 +4561,27 @@ async function renderPortfolio(page) {
   });
   page.querySelectorAll("[data-basis]").forEach((b) => b.addEventListener("click", () => { portfolioPage.basis = b.dataset.basis; drawPortfolioBody(page); }));
   page.querySelector("#pfDays").addEventListener("click", () => { portfolioPage.collapsed = !portfolioPage.collapsed; drawPortfolioBody(page); });
+  // brand and outlet picker: tick brands or single outlets, then Show; nothing ticked means everything
+  const pickPop = page.querySelector("#pfPickPop");
+  let draft = new Set();
+  page.querySelector("#pfPickBtn").addEventListener("click", () => {
+    pickPop.hidden = !pickPop.hidden;
+    if (!pickPop.hidden) { draft = new Set(portfolioPage.pick); page.querySelector("#pfPickFind").value = ""; pfPickDraw(page, draft); }
+  });
+  page.addEventListener("click", (e) => { if (!e.target.closest(".pf-pick")) pickPop.hidden = true; });
+  page.querySelector("#pfPickFind").addEventListener("input", () => pfPickDraw(page, draft));
+  page.querySelector("#pfPickList").addEventListener("change", (e) => {
+    const t = e.target, all = portfolioPage.options.flatMap((c) => c.brands);
+    if (t.dataset.pbrand) all.find((b) => String(b.id) === t.dataset.pbrand).outlets.forEach((o) => (t.checked ? draft.add(o.id) : draft.delete(o.id)));
+    else if (t.dataset.pout) { const id = Number(t.dataset.pout); t.checked ? draft.add(id) : draft.delete(id); }
+    pfPickDraw(page, draft);
+  });
+  page.querySelector("#pfPickAll").addEventListener("click", () => {
+    page.querySelectorAll("#pfPickList [data-pout]").forEach((x) => draft.add(Number(x.dataset.pout)));
+    pfPickDraw(page, draft);
+  });
+  page.querySelector("#pfPickNone").addEventListener("click", () => { draft.clear(); pfPickDraw(page, draft); });
+  page.querySelector("#pfPickApply").addEventListener("click", () => { portfolioPage.pick = new Set(draft); pickPop.hidden = true; reload(); });
   await loadPortfolio(page);
 }
 

@@ -250,3 +250,42 @@ class PortfolioTests(TestCase):
         plain = c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16"}).json()
         self.assertIsNone(plain["range_from"])
         self.assertEqual(c.get("/api/staff/portfolio", {"from": "2026-12-01"}).status_code, 400)
+
+
+    def get(self, **params):
+        c = APIClient()
+        c.force_authenticate(self.user)
+        return c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16", **params})
+
+    def test_no_filter_lists_everything_and_the_picker_options(self):
+        body = self.get().json()
+        self.assertFalse(body["filtered"])
+        self.assertEqual({c["name"] for c in body["options"]}, {"Alpha Foods", "Beta Cafe"})  # the demo client is not offered
+        alpha = next(c for c in body["options"] if c["name"] == "Alpha Foods")
+        self.assertEqual({b["name"] for b in alpha["brands"]}, {"A1", "A2"})
+
+    def test_picking_a_brand_keeps_only_its_outlets(self):
+        body = self.get(brands=str(self.z.brand_id)).json()
+        self.assertTrue(body["filtered"])
+        client = next(c for c in body["clients"] if c["name"] == "Alpha Foods")
+        self.assertEqual([o["id"] for o in client["outlets"]], [self.z.id])
+        self.assertEqual(client["series"]["orders"][body["days"].index("2026-12-16")], 10)   # Swiggy's 5 are left out
+        self.assertEqual([c["name"] for c in body["clients"]], ["Alpha Foods"])                # Beta has nothing picked
+
+    def test_brands_and_outlets_add_together(self):
+        body = self.get(brands=str(self.z.brand_id), outlets=str(self.s.id)).json()
+        client = next(c for c in body["clients"] if c["name"] == "Alpha Foods")
+        self.assertEqual(client["series"]["orders"][body["days"].index("2026-12-16")], 15)
+
+    def test_a_bad_list_is_refused_and_the_excel_follows_the_pick(self):
+        self.assertEqual(self.get(outlets="x").status_code, 400)
+        c = APIClient()
+        c.force_authenticate(self.user)
+        r = c.get("/api/staff/portfolio/xlsx", {"month": "2026-12", "date": "2026-12-16", "outlets": str(self.s.id)})
+        self.assertEqual(r.status_code, 200)
+        from io import BytesIO
+        from openpyxl import load_workbook
+        ws = load_workbook(BytesIO(r.content))["Orders"]
+        names = [row[0].value for row in ws.iter_rows(min_row=2)]
+        self.assertIn("Alpha Foods", names)
+        self.assertEqual([r[0].value for r in ws.iter_rows(min_row=2, max_row=3)], ["All clients (1)", "Alpha Foods"])
