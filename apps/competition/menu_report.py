@@ -19,9 +19,8 @@ from apps.outlets.models import BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
 from .menu_changes_api import _overview, gaps
-from .models import MenuChange, MenuWatch, OutletMenu
+from .models import MenuWatch, OutletMenu
 
-LOST = {"photo": "Photo removed", "desc": "Description removed", "addon": "Add-ons removed", "gone": "Dish not showing", "price": "Price changed"}
 APP = {"zomato": "Zomato", "swiggy": "Swiggy"}
 
 
@@ -67,22 +66,19 @@ def build() -> tuple[bytes, str]:
         for app in ("zomato", "swiggy"):
             sc = scores.get((o["id"], app))
             a = o["apps"].get(app)
-            row += [sc[0] if sc else None, sc[1] if sc else None, a["no_photo"] if a else None, a["no_desc"] if a else None, a["changes"] if a else None]
+            row += [sc[0] if sc else None] + ([sc[1] if sc else None] if app == "zomato" else [])  # only Zomato says what top restaurants nearby score
+            row += [a["no_photo"] if a else None, a["no_desc"] if a else None, a["changes"] if a else None]
         rows.append(row + ["Needs attention" if red(o) else "All good", o["checked_at"].replace(tzinfo=None) if o["checked_at"] else None])
     _sheet(wb, "Outlets", ["Client", "Brand", "Outlet",
                            "Zomato menu score", "Zomato: top nearby", "Zomato: no photo", "Zomato: no description", "Zomato: changes",
-                           "Swiggy menu score", "Swiggy: top nearby", "Swiggy: no photo", "Swiggy: no description", "Swiggy: changes",
-                           "Status", "Last checked"], rows, (24, 24, 34, 11, 11, 11, 13, 11, 11, 11, 11, 13, 11, 16, 18))
+                           "Swiggy menu score", "Swiggy: no photo", "Swiggy: no description", "Swiggy: changes",
+                           "Status", "Last checked"], rows, (24, 24, 34, 11, 11, 11, 13, 11, 11, 11, 13, 11, 16, 18))
     dishes = []
     for m in OutletMenu.objects.filter(outlet_id__in=outlets).order_by("platform"):
         o = outlets[m.outlet_id]
         dishes += [[o["brand"], o["name"], APP.get(m.platform, m.platform), x["name"], "Missing" if x["photo"] else "Yes", "Missing" if x["desc"] else "Yes"] for x in gaps(m.items)]
     dishes.sort(key=lambda r: (r[0], r[1], r[2], r[4] != "Missing", r[3]))
     _sheet(wb, "Dishes to fix", ["Brand", "Outlet", "App", "Dish", "Photo", "Description"], dishes, (24, 34, 10, 40, 10, 12))
-    changes = [[outlets[c.outlet_id]["brand"], outlets[c.outlet_id]["name"], APP.get(c.platform, c.platform), c.dish, LOST.get(c.kind, c.kind),
-                c.old if c.kind in ("price", "desc") else "", c.new if c.kind == "price" else "", c.seen_at.replace(tzinfo=None)]
-               for c in MenuChange.objects.filter(fixed_at__isnull=True, outlet_id__in=outlets).defer("photo").order_by("-seen_at")]
-    _sheet(wb, "Open changes", ["Brand", "Outlet", "App", "Dish", "What happened", "Before", "Now", "Seen"], changes, (24, 34, 10, 40, 20, 40, 14, 18))
     buf = io.BytesIO()
     wb.save(buf)
 

@@ -62,7 +62,8 @@ class MenuReportShare(TestCase):
         self.assertEqual(outlets[1][8], 55)  # Swiggy score from the business report
         self.assertEqual([x[2].split(" · ")[1] for x in outlets[1:]], ["Bad", "Good"])  # the one needing attention first
         self.assertEqual([x[3] for x in wb["Dishes to fix"].values][1:], ["Gyoza"])
-        self.assertEqual([x[4] for x in wb["Open changes"].values][1:], ["Price changed"])
+        self.assertEqual(wb.sheetnames, ["Outlets", "Dishes to fix"])
+        self.assertNotIn("Swiggy: top nearby", outlets[0])
 
     def test_clients_cannot_share_it_and_nothing_watched_is_refused(self):
         c = APIClient()
