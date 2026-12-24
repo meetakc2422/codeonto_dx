@@ -149,8 +149,9 @@ def _outlet(oid: int, o, series: dict) -> dict:
 
 
 def read_filter(request) -> set[int] | None:
-    """The outlets picked with ?brands=1,2 (every outlet of those brands) and ?outlets=5,6, added together; None when nothing is picked (everything)."""
-    from apps.outlets.models import BrandOutlet
+    """The outlets picked with ?brands=1,2 (every outlet of those brands) and ?outlets=5,6, added together; None when nothing is picked (everything).
+    ?team= keeps only the clients of one of our teams ("none": clients not given to a team yet), also out of the picked ones."""
+    from apps.outlets.models import BrandOutlet, Client
 
     def ids(name):
         out = set()
@@ -162,9 +163,17 @@ def read_filter(request) -> set[int] | None:
         return out
 
     brands, outlets = ids("brands"), ids("outlets")
-    if not brands and not outlets:
+    team = request.query_params.get("team") or ""
+    if team and team != "none" and team not in dict(Client.TEAMS):
+        raise ValidationError({"detail": "Unknown team"})
+    if not brands and not outlets and not team:
         return None
-    return set(BrandOutlet.objects.filter(models_q(brands, outlets)).values_list("id", flat=True))
+    qs = BrandOutlet.objects.all()
+    if brands or outlets:
+        qs = qs.filter(models_q(brands, outlets))
+    if team:
+        qs = qs.filter(brand__client__team="" if team == "none" else team)
+    return set(qs.values_list("id", flat=True))
 
 
 def models_q(brands: set, outlets: set):
@@ -180,7 +189,7 @@ def options() -> list[dict]:
     tree: dict = {}
     rows = BrandOutlet.objects.filter(is_active=True, brand__client__is_demo=False).select_related("brand__client").order_by("brand__client__name", "brand__name", "city", "area", "outlet_name")
     for o in rows:
-        c = tree.setdefault(o.brand.client_id, {"id": o.brand.client_id, "name": o.brand.client.name, "brands": {}})
+        c = tree.setdefault(o.brand.client_id, {"id": o.brand.client_id, "name": o.brand.client.name, "team": o.brand.client.team, "brands": {}})
         b = c["brands"].setdefault(o.brand_id, {"id": o.brand_id, "name": o.brand.name, "outlets": []})
         b["outlets"].append({"id": o.id, "name": ", ".join(x for x in ((o.area or o.outlet_name or "").strip(), (o.city or "").strip()) if x) or f"Outlet {o.id}"})
     return [{**c, "brands": list(c["brands"].values())} for c in tree.values()]

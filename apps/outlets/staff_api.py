@@ -32,7 +32,7 @@ class IsStaff(BasePermission):
 def _client_json(c: Client, counts: bool = True) -> dict:
     data = {"id": c.id, "name": c.name, "contact_name": c.contact_name, "contact_email": c.contact_email,
             "contact_phone": c.contact_phone, "is_active": c.is_active, "daily_report": c.daily_report, "review_report": c.review_report, "stockout_tracking": c.stockout_tracking,
-            "report_emails": c.report_emails,
+            "report_emails": c.report_emails, "team": c.team,
             "hidden_pages": list(c.hidden_pages or [])}
     if counts:
         data.update({"brands": c.n_brands, "users": c.n_users,
@@ -69,6 +69,10 @@ def _fields(data: dict) -> dict:
     for flag in ("is_active", "daily_report", "review_report", "stockout_tracking"):
         if flag in data:
             out[flag] = bool(data[flag])
+    if "team" in data:
+        out["team"] = str(data.get("team") or "")
+        if out["team"] and out["team"] not in dict(Client.TEAMS):
+            raise ValidationError({"detail": "Unknown team"})
     if "report_emails" in data:
         out["report_emails"] = _emails(data.get("report_emails") or "")
     if "hidden_pages" in data:

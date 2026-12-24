@@ -4291,7 +4291,10 @@ async function menuOutlet(outlet) {
 
 // ---------- staff: which clients open the reports we send ----------
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
-const portfolioPage = { pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day", week: true, avgs: false };  // week: day columns of the compared day's week only; avgs: the four average columns
+const TEAMS = [["gurgaon", "Gurgaon"], ["malviya_nagar", "Malviya Nagar"]];  // our own teams, as on the server (Client.TEAMS)
+const teamOptions = (now, none = "No team") => [["", none], ...TEAMS].map(([k, l]) => `<option value="${k}" ${k === (now || "") ? "selected" : ""}>${l}</option>`).join("");
+const pfInTeam = (c) => !portfolioPage.team || (portfolioPage.team === "none" ? !c.team : c.team === portfolioPage.team);
+const portfolioPage = { team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day", week: true, avgs: false };  // week: day columns of the compared day's week only; avgs: the four average columns
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4506,7 +4509,7 @@ function pfPickDraw(page, draft) {
   const q = (page.querySelector("#pfPickFind").value || "").trim().toLowerCase();
   const hit = (...t) => !q || t.some((x) => String(x || "").toLowerCase().includes(q));
   let shown = 0, html = "";
-  for (const c of portfolioPage.options) {
+  for (const c of portfolioPage.options.filter(pfInTeam)) {
     let part = "";
     for (const b of c.brands) {
       const outs = b.outlets.filter((o) => hit(c.name, b.name, o.name));
@@ -4544,6 +4547,7 @@ async function loadPortfolio(page) {
   const picked = pfPickParams();
   if (picked.brands) qs.set("brands", picked.brands);
   if (picked.outlets) qs.set("outlets", picked.outlets);
+  if (portfolioPage.team) qs.set("team", portfolioPage.team);
   let got;
   try { got = await api(`/staff/portfolio${qs.toString() ? `?${qs}` : ""}`); }
   catch (e) { if (ask !== portfolioPage.ask) return; throw e; }
@@ -4574,6 +4578,7 @@ async function renderPortfolio(page) {
       <select id="pfMetrics" class="pf-metric" title="The figure shown">${PF_METRICS.map((x) => `<option value="${x.key}" ${x.key === portfolioPage.metric ? "selected" : ""}>${x.label}</option>`).join("")}</select>
       <div class="seg" id="pfBasis" hidden>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Whole range"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}</div>
       <div class="seg" id="pfPlats">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-platform="${k}">${l}</button>`).join("")}<button class="btn light" id="pfSplit" title="Zomato and Swiggy next to each other for sales, orders, ads and discounts">Side by side</button></div>
+      <select id="pfTeam" class="pf-metric" title="Only the clients of one team (set on the Clients page)">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       <div class="pf-period pf-pick"><button class="btn light" id="pfPickBtn" title="Pick brands or single outlets">All brands &amp; outlets ▾</button>
         <div class="pf-pop pf-pickpop" id="pfPickPop" hidden>
           <input type="search" id="pfPickFind" placeholder="Find a client, brand or outlet">
@@ -4607,10 +4612,17 @@ async function renderPortfolio(page) {
   page.querySelector("#pfXlsx").addEventListener("click", (e) => {
     const { from, to } = portfolioPage;
     downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx", { ...(from && to ? { from, to, platform: portfolioPage.platform }
-      : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }), ...pfPickParams() }, "client-portfolio");
+      : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }), ...pfPickParams(), team: portfolioPage.team }, "client-portfolio");
   });
   page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
   const reload = () => loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; });
+  page.querySelector("#pfTeam").addEventListener("change", (e) => {
+    portfolioPage.team = e.target.value;
+    // ticked outlets of the other team are let go, so the button never counts outlets that are not shown
+    portfolioPage.options.filter((c) => !pfInTeam(c)).forEach((c) => c.brands.forEach((b) => b.outlets.forEach((o) => portfolioPage.pick.delete(o.id))));
+    pfPickLabel(page);
+    reload();
+  });
   const pop = page.querySelector("#pfPop");
   const goMonth = (m, week = false) => { Object.assign(portfolioPage, { month: m, ref: "", from: "", to: "", week }); pop.hidden = true; reload(); };
   const goRange = (from, to) => { Object.assign(portfolioPage, { from, to, week: false }); pop.hidden = true; reload(); };
@@ -7126,6 +7138,7 @@ async function renderClients(page) {
       <div class="card-head">
         <h3>All clients</h3>
         <div class="btn-row">
+          <select id="clientTeam" title="Show one team's clients">${[["all", "All teams"], ...TEAMS, ["", "No team"]].map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
           <input id="clientSearch" type="search" placeholder="Search clients…">
           <button class="btn blue" id="addClientBtn">${icon("plus")} Add client</button>
         </div>
@@ -7135,23 +7148,25 @@ async function renderClients(page) {
         <label>Contact person<input name="contact_name"></label>
         <label>Email<input name="contact_email" type="email"></label>
         <label>Phone<input name="contact_phone"></label>
+        <label>Team<select name="team">${teamOptions("")}</select></label>
         <button class="btn blue" type="submit">Create client</button>
       </form>
       <div class="table-wrap"><table class="clients-table">
-        <thead><tr><th>Client</th><th>Contact</th><th class="num">Brands</th><th class="num">Logins</th>
+        <thead><tr><th>Client</th><th>Team</th><th>Contact</th><th class="num">Brands</th><th class="num">Logins</th>
           ${ID_TABS.map((t) => `<th class="num">${platformPill(t.code)}</th>`).join("")}<th title="Read this client's live menus every few minutes for out-of-stock items. Untick to stop the requests"><label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="oosAll" title="Select or unselect all clients shown"> Stock-out tracking</label></th><th>Status</th></tr></thead>
         <tbody id="clientRows"></tbody>
       </table></div>
     </div>`;
   const draw = (q = "") => {
-    const rows = data.clients.filter((c) => !q || `${c.name} ${c.contact_name} ${c.contact_email}`.toLowerCase().includes(q));
+    const team = $("#clientTeam").value;
+    const rows = data.clients.filter((c) => (team === "all" || c.team === team) && (!q || `${c.name} ${c.contact_name} ${c.contact_email}`.toLowerCase().includes(q)));
     $("#clientRows").innerHTML = rows.length ? rows.map((c) => `<tr class="click-row" data-id="${c.id}">
-        <td><b>${esc(c.name)}</b></td><td class="muted">${esc([c.contact_name, c.contact_email].filter(Boolean).join(" · "))}</td>
+        <td><b>${esc(c.name)}</b></td><td><select class="teamPick" data-team="${c.id}" title="Move ${esc(c.name)} to a team">${teamOptions(c.team)}</select></td><td class="muted">${esc([c.contact_name, c.contact_email].filter(Boolean).join(" · "))}</td>
         <td class="num">${c.brands}</td><td class="num">${c.users}</td>
         ${ID_TABS.map((t) => `<td class="num">${c.ids[t.code]}</td>`).join("")}
         <td style="text-align:center"><input type="checkbox" class="oosToggle" data-oos="${c.id}" ${c.stockout_tracking ? "checked" : ""} title="Stock-out tracking on or off"></td>
         <td>${c.is_active ? '<span class="status replied">active</span>' : '<span class="status pending">inactive</span>'}</td></tr>`).join("")
-      : `<tr><td colspan="9" class="muted" style="text-align:center;padding:24px">${data.clients.length ? "No clients match" : "No clients yet. Click Add client."}</td></tr>`;
+      : `<tr><td colspan="10" class="muted" style="text-align:center;padding:24px">${data.clients.length ? "No clients match" : "No clients yet. Click Add client."}</td></tr>`;
     shown = rows;
     syncAll();
   };
@@ -7159,7 +7174,20 @@ async function renderClients(page) {
   const syncAll = () => { const all = $("#oosAll"); if (all) { all.checked = shown.length > 0 && shown.every((c) => c.stockout_tracking); all.indeterminate = shown.some((c) => c.stockout_tracking) && !all.checked; } };
   draw();
   $("#clientSearch").addEventListener("input", (e) => draw(e.target.value.toLowerCase()));
+  $("#clientTeam").addEventListener("change", () => draw($("#clientSearch").value.toLowerCase()));
   $("#clientRows").addEventListener("change", async (e) => {
+    const pick = e.target.closest(".teamPick");
+    if (pick) {  // saved at once; the row stays where it is, so several can be moved one after another
+      const c = data.clients.find((x) => String(x.id) === pick.dataset.team);
+      pick.disabled = true;
+      try {
+        c.team = (await apiJSON(`/staff/clients/${c.id}`, "PATCH", { team: pick.value })).team;
+        toast(c.team ? `${c.name} moved to ${pick.selectedOptions[0].text}` : `${c.name}: no team`);
+      } catch (err) { toast(userMessage(err)); }
+      pick.value = c.team;
+      pick.disabled = false;
+      return;
+    }
     const box = e.target.closest(".oosToggle");
     if (!box) return;
     const c = data.clients.find((x) => String(x.id) === box.dataset.oos);
@@ -7181,7 +7209,7 @@ async function renderClients(page) {
     draw($("#clientSearch").value.toLowerCase());
     toast(failed ? `${todo.length - failed} changed, ${failed} failed` : `Stock-out tracking ${on ? "on" : "off"} for ${todo.length} client${todo.length === 1 ? "" : "s"}`);
   });
-  $("#clientRows").addEventListener("click", (e) => { if (e.target.closest(".oosToggle")) return; const tr = e.target.closest("[data-id]"); if (tr) location.hash = `#/clients/${tr.dataset.id}`; });
+  $("#clientRows").addEventListener("click", (e) => { if (e.target.closest(".oosToggle, .teamPick")) return; const tr = e.target.closest("[data-id]"); if (tr) location.hash = `#/clients/${tr.dataset.id}`; });
   $("#addClientBtn").addEventListener("click", () => { $("#addClientForm").hidden = !$("#addClientForm").hidden; $("#addClientForm [name=name]").focus(); });
   $("#addClientForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -7207,6 +7235,7 @@ async function renderClient(page, clientId) {
         <label>Contact person<input name="contact_name" value="${esc(c.contact_name)}"></label>
         <label>Email<input name="contact_email" type="email" value="${esc(c.contact_email)}"></label>
         <label>Phone<input name="contact_phone" value="${esc(c.contact_phone)}"></label>
+        <label>Team<select name="team">${teamOptions(c.team)}</select></label>
         <label style="flex:1 1 320px">Report emails<input name="report_emails" value="${esc(c.report_emails)}" placeholder="${esc(c.contact_email || "owner@…, manager@…")}" title="Who gets the daily review email, separated by commas. Leave empty to use the email above."></label>
         <label class="check"><input type="checkbox" name="is_active" ${c.is_active ? "checked" : ""}> Active</label>
         <label class="check" title="Yesterday's sales report to the phone above, each morning once Zomato and Swiggy figures are in"><input type="checkbox" name="daily_report" ${c.daily_report ? "checked" : ""}> Daily sales report on WhatsApp</label>
