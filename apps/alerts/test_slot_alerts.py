@@ -13,8 +13,8 @@ from apps.stockouts.models import AlertRecipient
 
 class SlotAlertTests(TestCase):
     def setUp(self):
-        client = Client.objects.create(name="Lulu")
-        brand = Brand.objects.create(client=client, name="Lulu's Pizza", industry=Industry.objects.first())
+        client = Client.objects.create(name="Mimi")
+        brand = Brand.objects.create(client=client, name="Mimi's Pizza", industry=Industry.objects.first())
         z = ZomatoOutlet.objects.create(res_id="900", is_dining=True)
         self.outlet = BrandOutlet.objects.create(brand=brand, area="Phase 7", zomato=z)
         DiningSlotAlert.objects.create(outlet=self.outlet, lunch_below=10)
@@ -32,7 +32,7 @@ class SlotAlertTests(TestCase):
         slot_alerts.run(self.now + timedelta(minutes=30))
         self.assertEqual([m.to for m in mail.outbox], [["ops@example.com"]])
         self.assertIn("Lunch FLAT 20% OFF, 4 left", mail.outbox[0].body)
-        self.assertEqual(mail.outbox[0].subject, "4 lunch slots left today · Lulu's Pizza, Phase 7")
+        self.assertEqual(mail.outbox[0].subject, "4 lunch slots left today · Mimi's Pizza, Phase 7")
         html = mail.outbox[0].alternatives[0][0]
         for part in ("Flat 20% off", "below 10", "/assets/logo-mark.png", "/assets/email-watermark.png", "/#/dining"):
             self.assertIn(part, html)

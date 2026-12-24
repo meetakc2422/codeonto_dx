@@ -15,8 +15,8 @@ from apps.stockouts.models import AlertRecipient
 
 class RejectedAlertTests(TestCase):
     def setUp(self):
-        client = Client.objects.create(name="Lulu")
-        brand = Brand.objects.create(client=client, name="Lulu's Pizza", industry=Industry.objects.first())
+        client = Client.objects.create(name="Mimi")
+        brand = Brand.objects.create(client=client, name="Mimi's Pizza", industry=Industry.objects.first())
         self.a = BrandOutlet.objects.create(brand=brand, area="Phase 7")
         self.b = BrandOutlet.objects.create(brand=brand, area="Phase 3")
         self.client_ = client
@@ -35,7 +35,7 @@ class RejectedAlertTests(TestCase):
         notify.run()
         self.assertEqual([m.to for m in mail.outbox], [["ops@example.com"]])
         self.assertIn("Rejected or timed-out order", mail.outbox[0].subject)
-        self.assertIn("Lulu's Pizza · Phase 7 · Zomato order rejected", mail.outbox[0].body)
+        self.assertIn("Mimi's Pizza · Phase 7 · Zomato order rejected", mail.outbox[0].body)
         self.assertIn("2 x Aloo Paratha, ₹420 (Rejected by customer)", mail.outbox[0].body)
 
     def test_a_timed_out_order_says_so(self):

@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 KIND = "dining_reviews"
 SEND_FROM, SEND_UNTIL = time(8), time(20)
 MAX_STARS = 3
-GREETING = "Greetings from SocialSpork"
+GREETING = "Greetings from Codeonto"
 WHATSAPP_CHARS = 420  # the approved template's own text takes the rest of WhatsApp's 1,024
 
 
@@ -85,7 +85,7 @@ def whatsapp_text(rows: list[Review]) -> str:
 def render(rows: list[Review], who: str, day: date) -> tuple[str, str, str]:
     """(subject, text, html) of the email: a table of every review, and the same in words. The table is kept bare on purpose: on
     23 Dec 2026 a designed version (logo, colours, button) was accepted by Amazon SES but never reached Gmail."""
-    link = _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + "/#/reviews"
+    link = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + "/#/reviews"
     when = f"{day:%a} {day.day} {day:%b}"
     groups = defaultdict(list)
     for r in rows:

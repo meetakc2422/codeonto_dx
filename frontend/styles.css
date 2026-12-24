@@ -2118,9 +2118,9 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .pf-table th.pf-lw, .pf-table td.pf-lw { background: #fffbea; }
 .pf-table thead th.pf-lw { background: #fff3c4; }
 .pf-total td.pf-lw { background: #f3f0d4; }
-.pf-table th.pf-lm, .pf-table td.pf-lm { background: #eef5ff; }
-.pf-table thead th.pf-lm { background: #d9e8ff; }
-.pf-total td.pf-lm { background: #dfeaf5; }
+.pf-table th.pf-lm, .pf-table td.pf-lm { background: #fdf0e8; }
+.pf-table thead th.pf-lm { background: #fadbc8; }
+.pf-total td.pf-lm { background: #f9e4d6; }
 .pf-chg { display: inline-block; min-width: 58px; padding: 2px 8px; border-radius: 999px; font-weight: 700; text-align: center; }
 .pf-chg.pf-up { background: #dcf5e4; } .pf-chg.pf-down { background: #fde2e2; } .pf-chg.pf-flat { background: #eef0f4; color: var(--muted); }
 .pf-up { color: var(--green); font-weight: 600; }

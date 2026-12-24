@@ -54,7 +54,7 @@ class Compare(SimpleTestCase):
 
 class Page(TestCase):
     def setUp(self):
-        brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Kendo", industry=Industry.objects.first())
+        brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Tandoor", industry=Industry.objects.first())
         make = lambda name: BrandOutlet.objects.create(brand=brand, outlet_name=name, area=name)
         self.both, self.one, unwatched = make("Both"), make("One"), make("Unwatched")
         for o in (self.both, self.one):

@@ -145,31 +145,31 @@ class SlotReportTests(TestCase):
         self.assertEqual(api.patch("/api/staff/reports-control/daily_sales", {"send_times": ["13:00"]}, format="json").status_code, 400)
 
     def test_a_number_mapped_to_a_team_follows_the_clients_page(self):
-        Client.objects.filter(brands=self.coffee).update(team="gurgaon")
+        Client.objects.filter(brands=self.coffee).update(team="team_a")
         api = APIClient()
         api.force_authenticate(get_user_model().objects.create_user("ops", password="x", is_staff=True))
         path = f"/api/staff/reports-control/{sr.SLUG}/recipients"
         self.assertEqual(api.post(path, {"phone": "9800000002", "team": "delhi"}, format="json").status_code, 400)
-        body = api.post(path, {"phone": "9800000002", "team": "gurgaon"}, format="json").json()
-        self.assertEqual([(p["phone"], p["team"], p["brands"]) for p in body["recipients"]][-1], ("919800000002", "gurgaon", []))
+        body = api.post(path, {"phone": "9800000002", "team": "team_a"}, format="json").json()
+        self.assertEqual([(p["phone"], p["team"], p["brands"]) for p in body["recipients"]][-1], ("919800000002", "team_a", []))
         person = self.report.recipients.get(phone="919800000002")
         self.assertEqual(ir.scope_of(person), (self.coffee.id,))
-        Client.objects.filter(brands=self.other).update(team="gurgaon")
-        Client.objects.filter(is_demo=True).update(team="gurgaon")  # never the demo client
+        Client.objects.filter(brands=self.other).update(team="team_a")
+        Client.objects.filter(is_demo=True).update(team="team_a")  # never the demo client
         self.assertEqual(ir.scope_of(person), tuple(sorted((self.coffee.id, self.other.id))))
-        Client.objects.update(team="malviya_nagar")
+        Client.objects.update(team="team_b")
         self.assertEqual(ir.scope_of(person), ())  # nobody in the team: nothing is sent, not everything
-        api.patch(f"{path}/{person.id}", {"team": "gurgaon", "brands": [self.other.id]}, format="json")
+        api.patch(f"{path}/{person.id}", {"team": "team_a", "brands": [self.other.id]}, format="json")
         person.refresh_from_db()
         self.assertEqual(ir.scope_of(person), (self.other.id,))
-        api.patch(f"{path}/{person.id}", {"all_brands": True, "team": "gurgaon"}, format="json")
+        api.patch(f"{path}/{person.id}", {"all_brands": True, "team": "team_a"}, format="json")
         person.refresh_from_db()
         self.assertEqual((person.team, ir.scope_of(person)), ("", None))
-        self.assertEqual([t["code"] for t in api.get("/api/staff/reports-control").json()["teams"]], ["gurgaon", "malviya_nagar"])
+        self.assertEqual([t["code"] for t in api.get("/api/staff/reports-control").json()["teams"]], ["team_a", "team_b"])
 
     def test_a_whole_team_is_called_by_its_name(self):
         third = Brand.objects.create(client=self.coffee.client, name="Third", industry=self.coffee.industry)
         ids = (self.coffee.id, self.other.id, third.id)
         self.assertEqual(ir._names(ids), "3 brands")
-        Client.objects.filter(is_demo=False).update(team="gurgaon")
-        self.assertEqual(ir._names(ids), "Gurgaon team")
+        Client.objects.filter(is_demo=False).update(team="team_a")
+        self.assertEqual(ir._names(ids), "Team A")

@@ -12,7 +12,7 @@ class ReplyRulesTests(unittest.TestCase):
         self.assertEqual(replies.with_sign_off(GOOD, "", "Louis Burger"), GOOD)
 
     def test_contact_line_only_for_three_stars_and_below(self):
-        line = "Please call us on +91 98100 00000 or write to care@greedys.in."
+        line = "Please call us on +91 98100 00000 or write to care@example.in."
         self.assertEqual(replies.with_contact(GOOD, 3, line), GOOD + "\n\n" + line)
         self.assertEqual(replies.with_contact(GOOD, "2.5", line), GOOD + "\n\n" + line)
         self.assertEqual(replies.with_contact(GOOD, 4, line), GOOD)

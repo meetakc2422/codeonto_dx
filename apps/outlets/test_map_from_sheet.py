@@ -10,7 +10,7 @@ class MapFromSheet(TestCase):
     def setUp(self):
         self.c = Client.objects.create(name="C")
         self.other = Client.objects.create(name="O")
-        self.b = Brand.objects.create(client=self.c, name="Chelvies Coffee", industry=Industry.objects.first())
+        self.b = Brand.objects.create(client=self.c, name="Beanery Coffee", industry=Industry.objects.first())
         self.z1 = ZomatoOutlet.objects.create(res_id="1", name="x", client=self.c)
         self.s1 = SwiggyOutlet.objects.create(swiggy_id="11", name="x", client=self.c)
         self.z2 = ZomatoOutlet.objects.create(res_id="2", name="y", client=self.c, city="Delhi")
@@ -18,8 +18,8 @@ class MapFromSheet(TestCase):
         self.z4 = ZomatoOutlet.objects.create(res_id="4", name="free")
         self.o = BrandOutlet.objects.create(brand=self.b, outlet_name="A", zomato=self.z1)
         self.path = "/tmp/_sheet_test.csv"
-        open(self.path, "w").write("Brand Name,Outlets,Delivery,\n,,Z Res ID,S Res ID\nChelvies Coffee,A,1,11\nChelvies Coffee,B,2,\n"
-                                   "Chelvies Coffee,C,3,\nChelvies Coffee,F,4,\nChelvies Coffee,D,CLOSED,CLOSED\nNobody,E,9,\nTotal,,5,5\n")
+        open(self.path, "w").write("Brand Name,Outlets,Delivery,\n,,Z Res ID,S Res ID\nBeanery Coffee,A,1,11\nBeanery Coffee,B,2,\n"
+                                   "Beanery Coffee,C,3,\nBeanery Coffee,F,4,\nBeanery Coffee,D,CLOSED,CLOSED\nNobody,E,9,\nTotal,,5,5\n")
 
     def test_plan(self):
         got = {d["row"]["outlet"]: d["status"] for d in plan(sheet_rows(self.path))}

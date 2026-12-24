@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='client',
             name='team',
-            field=models.CharField(blank=True, choices=[('gurgaon', 'Gurgaon'), ('malviya_nagar', 'Malviya Nagar')], db_default='', default='', help_text='Which of our teams looks after this client. Empty = not given to a team yet', max_length=20),
+            field=models.CharField(blank=True, choices=[('team_a', 'Team A'), ('team_b', 'Team B')], db_default='', default='', help_text='Which of our teams looks after this client. Empty = not given to a team yet', max_length=20),
         ),
     ]

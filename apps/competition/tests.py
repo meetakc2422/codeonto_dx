@@ -52,7 +52,7 @@ class SwiggyAdapter(SimpleTestCase):
             self.assertEqual([r["res_id"] for r in rows], ["395126"])
 
     def test_falls_back_when_search_finds_nothing(self):
-        sug = [{"res_id": "7", "name": "Biryani Blues", "rating": 4.2, "delivery_time": "", "area": ""}]
+        sug = [{"res_id": "7", "name": "Biryani House", "rating": 4.2, "delivery_time": "", "area": ""}]
         with mock.patch.object(swiggy, "search_restaurants", return_value=[]), mock.patch.object(swiggy, "suggest", return_value=sug):
             self.assertEqual(markets.Swiggy.search(SPOT, "biryani")[2][0]["res_id"], "7")
 

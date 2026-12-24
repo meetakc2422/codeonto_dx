@@ -20,8 +20,8 @@ NOW = datetime(2026, 12, 23, 10, 0, tzinfo=IST)
 
 class DiningReviewReportTests(TestCase):
     def setUp(self):
-        self.client_ = Client.objects.create(name="Chelvies")
-        brand = Brand.objects.create(client=self.client_, name="Chelvies Coffee", industry=Industry.objects.first())
+        self.client_ = Client.objects.create(name="Beanery")
+        brand = Brand.objects.create(client=self.client_, name="Beanery Coffee", industry=Industry.objects.first())
         self.cp = BrandOutlet.objects.create(brand=brand, area="CP")
         self.noida = BrandOutlet.objects.create(brand=brand, area="Noida")
         self.n = 0
@@ -46,7 +46,7 @@ class DiningReviewReportTests(TestCase):
         self.review(body="day before", at=NOW.replace(day=21, hour=23, minute=59))
         dining_reviews.run(NOW)
         body = mail.outbox[0].body
-        self.assertEqual(mail.outbox[0].subject, "2 dining reviews of 3 stars or below · Chelvies Coffee · Tue 22 Dec")
+        self.assertEqual(mail.outbox[0].subject, "2 dining reviews of 3 stars or below · Beanery Coffee · Tue 22 Dec")
         self.assertTrue("three" in body and "one" in body)
         for other in ("four", "delivery", "today", "day before"):
             self.assertNotIn(other, body)
@@ -58,8 +58,8 @@ class DiningReviewReportTests(TestCase):
         dining_reviews.run(NOW)
         dining_reviews.run(NOW + timedelta(minutes=30))
         self.assertEqual([m.to for m in mail.outbox], [["ops@example.com"]])
-        self.assertTrue(mail.outbox[0].body.startswith("Greetings from SocialSpork,"))
-        self.assertIn("<body>\n<p>Greetings from SocialSpork,</p>", mail.outbox[0].alternatives[0][0])
+        self.assertTrue(mail.outbox[0].body.startswith("Greetings from Codeonto,"))
+        self.assertIn("<body>\n<p>Greetings from Codeonto,</p>", mail.outbox[0].alternatives[0][0])
         self.assertIn("2★ Asha: Stale <b>avocado</b> (No reply yet)", mail.outbox[0].body)
         self.assertIn('<td valign="top">Stale &lt;b&gt;avocado&lt;/b&gt;</td>', mail.outbox[0].alternatives[0][0])
 
@@ -69,16 +69,16 @@ class DiningReviewReportTests(TestCase):
         self.review(outlet=self.noida, rating=3)
         dining_reviews.run(NOW)
         name, data, _ = mail.outbox[0].attachments[0]
-        self.assertEqual(name, "Chelvies Coffee dining reviews 22 Dec 2026.xlsx")
+        self.assertEqual(name, "Beanery Coffee dining reviews 22 Dec 2026.xlsx")
         ws = load_workbook(io.BytesIO(data)).active
         rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
-        self.assertEqual(rows[0], [datetime(2026, 12, 22, 10, 0), "Chelvies Coffee", "CP", 1, "Asha", "=1+1 bad food", "No reply yet", None])
+        self.assertEqual(rows[0], [datetime(2026, 12, 22, 10, 0), "Beanery Coffee", "CP", 1, "Asha", "=1+1 bad food", "No reply yet", None])
         self.assertEqual((len(rows), rows[1][2], ws["F2"].data_type), (2, "Noida", "s"))
 
     def test_a_sample_goes_to_one_address_and_is_not_counted(self):
         self.review()
         out = io.StringIO()
-        call_command("send_daily_reports", dining_sample="chelvies", to="me@example.com", day="2026-12-22", stdout=out)
+        call_command("send_daily_reports", dining_sample="beanery", to="me@example.com", day="2026-12-22", stdout=out)
         self.assertIn("sample sent, 1 dining review", out.getvalue())
         self.assertEqual([m.to for m in mail.outbox], [["me@example.com"]])
         self.assertEqual(AlertDelivery.objects.count(), 0)

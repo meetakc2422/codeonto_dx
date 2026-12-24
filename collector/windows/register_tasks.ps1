@@ -50,6 +50,10 @@ $Jobs = @(
     @{ Name = "All outlets";            Args = "run.py all outlets --headless";    When = "06:00" },
     @{ Name = "Zomato business";        Args = "run.py zomato business --headless"; When = "12:00,14:00,19:00" },
     @{ Name = "Swiggy business";        Args = "run.py swiggy business --headless"; When = "12:05,14:05,19:05" },
+    # "today so far" figures for the internal 8 pm sales WhatsApp (Reports control page); the site sends it at the time set there
+    # 19:58 and 20:15 read again in case a login failed: the report holds a total back until every outlet is in, up to 20:30
+    @{ Name = "Zomato today sales";     Args = "run.py zomato today_sales --headless"; When = "19:50,19:58,20:15" },
+    @{ Name = "Swiggy today sales";     Args = "run.py swiggy today_sales --headless"; When = "19:50,19:58,20:15" },
     @{ Name = "Swiggy business yesterday"; Args = "run.py swiggy business_yesterday --headless"; When = "07:30,11:10" },
     @{ Name = "Zomato item sales";      Args = "run.py zomato item_sales --headless"; When = "12:15,14:15,19:15" },
     @{ Name = "Zomato orders";          Args = "run.py zomato orders --headless";  When = "10:00" },
@@ -57,6 +61,8 @@ $Jobs = @(
     @{ Name = "Zomato timings";         Args = "run.py zomato timings --headless"; When = "07:00" },
     @{ Name = "Zomato payouts";         Args = "run.py zomato payouts --headless"; When = "11:00,19:00" },
     @{ Name = "Swiggy payouts";         Args = "run.py swiggy payouts --headless"; When = "11:05,19:05" },
+    # 00:05: District gives ages, not dates, and just after midnight all of yesterday still reads "N hours ago" (for the 8:00 report)
+    @{ Name = "Zomato dining reviews";  Args = "run.py zomato dining_reviews";     When = "00:05,09:15,18:15" },
     @{ Name = "Zomato dining payouts";  Args = "run.py zomato dining_cycles";  When = "10:30" },
     @{ Name = "All ratings";            Args = "run.py all ratings --headless";    When = "06:00" },
     @{ Name = "Google performance";     Args = "run.py google performance --headless"; When = "08:00" },

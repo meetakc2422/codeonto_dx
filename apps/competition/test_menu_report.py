@@ -44,7 +44,7 @@ class MenuReportShare(TestCase):
             self.assertEqual(r.status_code, 200)
             self.assertRegex(r.json()["path"], r"^/r/[A-Za-z0-9_-]{22}$")
             self.assertIn("1 of 2 outlets need attention", r.json()["text"])
-            self.assertIn("• Kendo: 1 · Zomato score 72", r.json()["text"])
+            self.assertIn("• Tandoor: 1 · Zomato score 72", r.json()["text"])
             page = APIClient().get(r.json()["path"])  # no login: a page with a Download button, not the bare file
             self.assertEqual(page.status_code, 200)
             self.assertIn("text/html", page["Content-Type"])

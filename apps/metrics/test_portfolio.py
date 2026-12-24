@@ -278,31 +278,31 @@ class PortfolioTests(TestCase):
         self.assertEqual(client["series"]["orders"][body["days"].index("2026-12-16")], 15)
 
     def test_a_team_keeps_only_its_clients_also_out_of_the_picked_ones(self):
-        Client.objects.filter(pk=self.client_a.pk).update(team="gurgaon")
+        Client.objects.filter(pk=self.client_a.pk).update(team="team_a")
         self.put(self.b, "zomato", date(2026, 12, 16), gross_revenue=70, delivered_orders=1)
         api = APIClient()
         api.force_authenticate(self.user)
         get = lambda q: api.get("/api/staff/portfolio?date=2026-12-16&" + q)
         names = lambda q: [c["name"] for c in get(q).json()["clients"]]
         self.assertEqual(names(""), ["Alpha Foods", "Beta Cafe"])
-        self.assertEqual(names("team=gurgaon"), ["Alpha Foods"])
-        self.assertEqual(names("team=malviya_nagar"), [])
+        self.assertEqual(names("team=team_a"), ["Alpha Foods"])
+        self.assertEqual(names("team=team_b"), [])
         self.assertEqual(names("team=none"), ["Beta Cafe"])
-        self.assertEqual(names(f"team=gurgaon&outlets={self.s.id},{self.b.id}"), ["Alpha Foods"])
+        self.assertEqual(names(f"team=team_a&outlets={self.s.id},{self.b.id}"), ["Alpha Foods"])
         self.assertEqual(get("team=pune").status_code, 400)
-        self.assertEqual({c["name"]: c["team"] for c in get("").json()["options"]}, {"Alpha Foods": "gurgaon", "Beta Cafe": ""})
-        self.assertEqual(api.get("/api/staff/portfolio/xlsx?date=2026-12-16&team=gurgaon").status_code, 200)
+        self.assertEqual({c["name"]: c["team"] for c in get("").json()["options"]}, {"Alpha Foods": "team_a", "Beta Cafe": ""})
+        self.assertEqual(api.get("/api/staff/portfolio/xlsx?date=2026-12-16&team=team_a").status_code, 200)
 
     def test_staff_move_a_client_to_a_team(self):
         api = APIClient()
         api.force_authenticate(self.user)
         url = f"/api/staff/clients/{self.client_a.pk}"
-        self.assertEqual(api.patch(url, {"team": "malviya_nagar"}, format="json").json()["team"], "malviya_nagar")
-        self.assertEqual(api.patch(url, {"name": "Alpha Foods"}, format="json").json()["team"], "malviya_nagar")  # other edits leave it
+        self.assertEqual(api.patch(url, {"team": "team_b"}, format="json").json()["team"], "team_b")
+        self.assertEqual(api.patch(url, {"name": "Alpha Foods"}, format="json").json()["team"], "team_b")  # other edits leave it
         self.assertEqual(api.patch(url, {"team": "pune"}, format="json").status_code, 400)
         self.assertEqual(api.patch(url, {"team": ""}, format="json").json()["team"], "")
         api.force_authenticate(self.plain)
-        self.assertEqual(api.patch(url, {"team": "gurgaon"}, format="json").status_code, 403)
+        self.assertEqual(api.patch(url, {"team": "team_a"}, format="json").status_code, 403)
 
     def test_a_bad_list_is_refused_and_the_excel_follows_the_pick(self):
         self.assertEqual(self.get(outlets="x").status_code, 400)

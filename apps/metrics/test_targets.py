@@ -81,7 +81,7 @@ class Page(TestCase):
         make = lambda client, name, z=None, s=None: BrandOutlet.objects.create(
             brand=Brand.objects.create(client=client, name=name, industry=industry), outlet_name=name, area=name,
             zomato=z and ZomatoOutlet.objects.create(pk=z), swiggy=s and SwiggyOutlet.objects.create(pk=s))
-        cls.a = make(Client.objects.create(name="Alpha", team="gurgaon"), "A", "111", "222")
+        cls.a = make(Client.objects.create(name="Alpha", team="team_a"), "A", "111", "222")
         cls.b = make(Client.objects.create(name="Beta"), "B", "333")
         cls.demo = make(Client.objects.create(name="Demo", is_demo=True), "D", "999")
         cls.kpi = {k.code: k for k in Kpi.objects.filter(code__in=["gross_revenue", "net_revenue"])}
@@ -162,7 +162,7 @@ class Page(TestCase):
     def test_team_filter_and_staff_only(self):
         self.upload(("Zomato", "111", "Jan 2027", 1000), ("Zomato", "333", "Jan 2027", 1000))
         with mock.patch("django.utils.timezone.localdate", return_value=date(2027, 1, 5)):
-            r = self.api.get("/api/staff/targets?team=gurgaon").json()
+            r = self.api.get("/api/staff/targets?team=team_a").json()
         self.assertEqual((r["month"], [c["name"] for c in r["clients"]]), ("2027-01", ["Alpha"]))
         self.assertEqual(self.api.get("/api/staff/targets?month=junk").status_code, 400)
         self.api.force_authenticate(self.plain)

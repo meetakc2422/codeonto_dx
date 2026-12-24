@@ -24,33 +24,33 @@ from .common import ConfigError, log, require_env, setup_logging
 TEMPLATES = [
     ("WHATSAPP_TEMPLATE_OOS", "zomato_item_oos_alert",
      "Stock alert for {{1}}: {{2}} item(s) are out of stock across {{3}} outlet(s) as of {{4}}.\n\n{{5}}\n\nOpen your dashboard for details.",
-     ["Foodiness", "12", "2", "5:29 pm, 8 Nov", "Sector 63: Paneer Tikka, Dal Makhani"]),
+     ["Spice Route", "12", "2", "5:29 pm, 8 Nov", "Sector 63: Paneer Tikka, Dal Makhani"]),
     ("WHATSAPP_TEMPLATE_OOS_BACK", "zomato_item_recovery_alert",
      "Back in stock for {{1}}: {{2}} item(s) are available again across {{3}} outlet(s) as of {{4}}.\n\n{{5}}\n\nOpen your dashboard for details.",
-     ["Foodiness", "5", "1", "6:10 pm, 8 Nov", "Sector 63: Paneer Tikka"]),
+     ["Spice Route", "5", "1", "6:10 pm, 8 Nov", "Sector 63: Paneer Tikka"]),
     ("WHATSAPP_TEMPLATE_OFFLINE", "zomato_outage_alert",
      "Outage alert for {{1}}: {{2}} outlet(s) went offline on Zomato at {{3}}.\n\n{{4}}\n\nPlease check the outlet or open your dashboard for details.",
-     ["Foodiness", "1", "5:29 pm, 8 Nov", "Sector 63 (Noida)"]),
+     ["Spice Route", "1", "5:29 pm, 8 Nov", "Sector 63 (Noida)"]),
     # replaces zomato_recovery_alert ("Good news for ..."); set WHATSAPP_TEMPLATE_ONLINE to this name once Meta approves it
     ("WHATSAPP_TEMPLATE_ONLINE", "zomato_outage_resolved_alert",
      "Outage resolved for {{1}}: {{2}} outlet(s) are live on Zomato again as of {{3}}.\n\n{{4}}\n\nOpen your dashboard for details.",
-     ["Foodiness", "1", "6:02 pm, 8 Nov", "Sector 63 (Noida), was offline 33 min"]),
+     ["Spice Route", "1", "6:02 pm, 8 Nov", "Sector 63 (Noida), was offline 33 min"]),
     # Reports control page: each number gets its own brands. Replaces internal_sales_report (same variables, but it says "Excel" and
     # "internal"); set WHATSAPP_TEMPLATE_INTERNAL_SALES to this name on the web server once Meta approves it
     ("WHATSAPP_TEMPLATE_SALES_BY_BRAND", "sales_today_by_brand",
-     "Sales so far today, {{1}}.\n\nZomato: {{2}}\n\nSwiggy: {{3}}\n\n{{4}}\n\nBrand-wise and outlet-wise PDF (link works for 7 days): {{5}}\n\nSent by SocialSpork.",
-     ["Foodiness, 21 Dec, 7:50 pm", "Rs 17.7 L, 3,878 orders, AOV Rs 456, 342 of 756 outlets trading", "Rs 54,619, 124 orders, AOV Rs 440, 24 of 50 outlets trading", "Zomato sales are before discounts, Swiggy are net sales.", "https://app.socialspork.com/r/AbC123xyz"]),
+     "Sales so far today, {{1}}.\n\nZomato: {{2}}\n\nSwiggy: {{3}}\n\n{{4}}\n\nBrand-wise and outlet-wise PDF (link works for 7 days): {{5}}\n\nSent by Codeonto.",
+     ["Spice Route, 21 Dec, 7:50 pm", "Rs 17.7 L, 3,878 orders, AOV Rs 456, 42 of 56 outlets trading", "Rs 54,619, 124 orders, AOV Rs 440, 24 of 50 outlets trading", "Zomato sales are before discounts, Swiggy are net sales.", "https://compass.codeonto.com/r/AbC123xyz"]),
     # Reports control page: dining slots left and booked, several times a day (apps/alerts/slot_report.py)
     ("WHATSAPP_TEMPLATE_DINING_REPORT", "dining_slots_update",
-     "Dining slots update: {{1}}.\n\nLunch: {{2}}\n\nDinner: {{3}}\n\n{{4}}\n\nOutlet-wise PDF (link works for 7 days): {{5}}\n\nSent by SocialSpork.",
-     ["Foodiness, 24 Dec, 3:00 pm", "28 slots left, 12 booked, 2 outlets open", "46 slots left, 4 booked, 2 outlets open",
-      "Sector 63: lunch 18 left, 2 booked; dinner 18 left, 2 booked", "https://app.socialspork.com/r/AbC123xyz"]),
+     "Dining slots update: {{1}}.\n\nLunch: {{2}}\n\nDinner: {{3}}\n\n{{4}}\n\nOutlet-wise PDF (link works for 7 days): {{5}}\n\nSent by Codeonto.",
+     ["Spice Route, 24 Dec, 3:00 pm", "28 slots left, 12 booked, 2 outlets open", "46 slots left, 4 booked, 2 outlets open",
+      "Sector 63: lunch 18 left, 2 booked; dinner 18 left, 2 booked", "https://compass.codeonto.com/r/AbC123xyz"]),
     ("WHATSAPP_TEMPLATE_GENERIC", "restaurant_offline_alert",
      "Hello, this is an automated alert from your restaurant monitoring service. We noticed {{1}} for {{2}} "
      "at {{3}} on the {{4}} platform.\n\nHere are the details:\n{{5}}\n\n"
      "Please open your dashboard to review this alert and take action if needed. "
      "You will keep receiving these updates whenever something needs your attention.",
-     ["Low reviews (3)", "Foodiness", "5:29 pm, 8 Nov", "Zomato", "Sector 63: 2 star review about late delivery"]),
+     ["Low reviews (3)", "Spice Route", "5:29 pm, 8 Nov", "Zomato", "Sector 63: 2 star review about late delivery"]),
 ]
 
 

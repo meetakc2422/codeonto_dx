@@ -33,7 +33,7 @@ CUT = re.compile(r"\s*\.{3}<[^<>]*Read more\}>$")  # the list shows only the fir
 
 
 def config(account: str) -> dict:
-    return require_env("SOCIALSPORK_DATABASE_URL")
+    return require_env("CODEONTO_DATABASE_URL")
 
 
 # ---- protobuf: the app publishes no schema, so fields are read by number ------------------------------------------

@@ -81,13 +81,13 @@ def _footer(canvas, doc):
     canvas.saveState()
     canvas.setFont(F, 7.5)
     canvas.setFillColor(SOFT)
-    canvas.drawString(MARGIN, 16, "SocialSpork")
+    canvas.drawString(MARGIN, 16, "Codeonto")
     canvas.drawRightString(A4[0] - MARGIN, 16, f"Page {doc.page}")
     canvas.restoreState()
 
 
 def build_sales_pdf(d: dict) -> bytes:
-    story = [_p(f'<font name="{FB}">SocialSpork</font> <font color="#6B7280">· Sales so far today · {escape(d["when"])}</font>', 9.5), Spacer(1, 8),
+    story = [_p(f'<font name="{FB}">Codeonto</font> <font color="#6B7280">· Sales so far today · {escape(d["when"])}</font>', 9.5), Spacer(1, 8),
              _p(escape(d["title"]), 19, FB, lead=23), Spacer(1, 10), _overall(d["overall"]), Spacer(1, 6), _p(escape(d["note"]), 8, color=SOFT)]
     many = len(d["brands"]) > 1
     if many:

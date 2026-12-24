@@ -119,7 +119,7 @@ class GoogleLocation(CatalogOutlet):
 class Client(TimeStamped):
     """The company that pays Codeonto. Owns one or more brands."""
 
-    TEAMS = [("gurgaon", "Gurgaon"), ("malviya_nagar", "Malviya Nagar")]
+    TEAMS = [("team_a", "Team A"), ("team_b", "Team B")]
 
     name = models.CharField(max_length=200)
     team = models.CharField(max_length=20, choices=TEAMS, blank=True, default="", db_default="", help_text="Which of our teams looks after this client. Empty = not given to a team yet")

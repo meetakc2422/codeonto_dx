@@ -126,7 +126,7 @@ def compose(now, brands=None, link: str | None = None) -> dict:
         details += f". Not read lately, so not counted: {', '.join(r['name'] for r in stale[:4])}{f' and {len(stale) - 4} more' if len(stale) > 4 else ''}"
     params = [f"{whose}, {when}", _said(_total(good, "Lunch")), _said(_total(good, "Dinner")), details or "-", link or "(link to the PDF)"]
     return {"rows": rows, "good": len(good), "stale": len(stale), "title": whose, "when": when, "params": params,
-            "preview": f"Dining slots update: {params[0]}.\n\nLunch: {params[1]}\n\nDinner: {params[2]}\n\n{params[3]}\n\nOutlet-wise PDF (link works for 7 days): {params[4]}\n\nSent by SocialSpork."}
+            "preview": f"Dining slots update: {params[0]}.\n\nLunch: {params[1]}\n\nDinner: {params[2]}\n\n{params[3]}\n\nOutlet-wise PDF (link works for 7 days): {params[4]}\n\nSent by Codeonto."}
 
 
 def build_pdf(c: dict) -> bytes:
@@ -157,7 +157,7 @@ def build_pdf(c: dict) -> bytes:
         total += ["–", "–"] if not t else ["Closed" if t["left"] is None else str(t["left"]), str(t["booked"])]
     data.append(["Total", *total, ""])
     style += [("FONT", (0, -1), (-1, -1), FB, 9), ("BACKGROUND", (0, -1), (-1, -1), PANEL)]
-    story = [_p(f'<font name="{FB}">SocialSpork</font> <font color="#6B7280">· Dining slots for today · {escape(c["when"])}</font>', 9.5), Spacer(1, 8),
+    story = [_p(f'<font name="{FB}">Codeonto</font> <font color="#6B7280">· Dining slots for today · {escape(c["when"])}</font>', 9.5), Spacer(1, 8),
              _p(escape(c["title"]), 19, FB, lead=23), Spacer(1, 10), Table(data, colWidths=[W - sum(figs), *figs], repeatRows=2, style=TableStyle(style)),
              Spacer(1, 8), _p(NOTE, 8, color=SOFT)]
     out = io.BytesIO()
@@ -172,7 +172,7 @@ def _with_link(now, brands) -> dict:
     c = compose(now, brands)
     local = now.astimezone(IST)
     path = keep_shared_pdf(build_pdf(c), f"{c['title']} - Dining slots - {local.day} {local:%b %Y %H%M}.pdf")["path"]
-    c["params"][4] = _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + path
+    c["params"][4] = _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + path
     c["preview"] = c["preview"].replace("(link to the PDF)", c["params"][4])
     return c
 

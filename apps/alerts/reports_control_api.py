@@ -19,7 +19,7 @@ from .notify import IST
 
 def _staff(request):
     if not is_staff(request.user):
-        raise PermissionDenied("Only SocialSpork staff can manage reports.")
+        raise PermissionDenied("Only Compass staff can manage reports.")
 
 
 def _report(slug: str) -> InternalReport:

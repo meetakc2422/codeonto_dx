@@ -3317,7 +3317,7 @@ function rcBrandPicker(el, brands, teams, all, team, ids) {
   const groups = new Map();
   brands.forEach((b) => groups.set(b.client, [...(groups.get(b.client) || []), b]));
   const now = all ? "all" : team || "pick";
-  el.innerHTML = `<label>What this number gets <select data-scope class="pf-metric">${[["pick", "Only the brands I pick"], ...teams.map((t) => [t.code, `${t.name} team (${t.brands} brand${t.brands === 1 ? "" : "s"})`]), ["all", "All brands (Codeonto team only)"]].map(([k, l]) => `<option value="${k}" ${k === now ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+  el.innerHTML = `<label>What this number gets <select data-scope class="pf-metric">${[["pick", "Only the brands I pick"], ...teams.map((t) => [t.code, `${t.name} (${t.brands} brand${t.brands === 1 ? "" : "s"})`]), ["all", "All brands (Codeonto team only)"]].map(([k, l]) => `<option value="${k}" ${k === now ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
     <p class="muted" data-teamnote></p>
     <div data-some><input type="search" data-find placeholder="Find a brand or client…" aria-label="Find a brand or client">
       <div class="rc-brands">${[...groups].map(([client, list]) => `<div data-group><small class="muted">${esc(client)}</small>${list.map((b) =>
@@ -3364,7 +3364,7 @@ async function renderReportsControl(page) {
       <h4 style="margin:14px 0 6px">Figures read today <span class="muted">all brands</span></h4>${snap("Zomato", r.zomato, r.collector_time)}${snap("Swiggy", r.swiggy, r.collector_time)}`}
       <h4 style="margin:14px 0 6px">Who gets it</h4>
       <div class="rc-people">${r.recipients.length ? r.recipients.map((p) => `<div class="rc-person" data-person="${p.id}"><span><b>${esc(p.name || "No name")}</b> · ${esc(p.phone)}<br>
-            <span class="${p.all_brands || p.brands.length || teamSize(p) ? "muted" : "bad-text"}">${p.all_brands ? "All brands" : [p.team && `${esc(teamOf(p).name)} team (${teamSize(p)} brand${teamSize(p) === 1 ? "" : "s"})`, esc(p.brands.map((b) => b.name).join(", "))].filter(Boolean).join(" + ") || "No brands picked, so nothing is sent"}</span></span>
+            <span class="${p.all_brands || p.brands.length || teamSize(p) ? "muted" : "bad-text"}">${p.all_brands ? "All brands" : [p.team && `${esc(teamOf(p).name)} (${teamSize(p)} brand${teamSize(p) === 1 ? "" : "s"})`, esc(p.brands.map((b) => b.name).join(", "))].filter(Boolean).join(" + ") || "No brands picked, so nothing is sent"}</span></span>
           <span><button class="btn light" data-rc-see>See message</button> <button class="btn light" data-rc-brands>Change team or brands</button> <button class="btn light" data-rc-test="${esc(p.phone)}">Send a test now</button> <button class="btn light" data-rc-del="${p.id}">Remove</button></span>
           <div class="rc-more" data-rc-more hidden></div></div>`).join("") : '<p class="muted">Nobody yet. Add a WhatsApp number to switch it on.</p>'}</div>
       <h4 style="margin:14px 0 6px">Add a number</h4>
@@ -4351,7 +4351,7 @@ async function menuOutlet(outlet) {
 
 // ---------- staff: which clients open the reports we send ----------
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
-const TEAMS = [["gurgaon", "Gurgaon"], ["malviya_nagar", "Malviya Nagar"]];  // our own teams, as on the server (Client.TEAMS)
+const TEAMS = [["team_a", "Team A"], ["team_b", "Team B"]];  // our own teams, as on the server (Client.TEAMS)
 const teamOptions = (now, none = "No team") => [["", none], ...TEAMS].map(([k, l]) => `<option value="${k}" ${k === (now || "") ? "selected" : ""}>${l}</option>`).join("");
 const pfInTeam = (c) => !portfolioPage.team || (portfolioPage.team === "none" ? !c.team : c.team === portfolioPage.team);
 const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day", week: true, avgs: false };  // week: day columns of the compared day's week only; avgs: the four average columns
@@ -4645,7 +4645,7 @@ async function renderTargets(page) {
       Net sales is the same figure as in Daily figures. Today is not counted until it is over. A day whose sales are not in yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
     <div class="act-pick act-bar"><input type="month" class="pf-month" id="tgMonth" value="${esc(targetPage.month)}">
       <div class="seg">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === targetPage.platform ? "blue" : "light"}" data-tgplat="${k}">${l}</button>`).join("")}</div>
-      <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       <button class="btn light" id="tgSheet" title="Every outlet with its res IDs, ready to fill in">Download target sheet</button>
       <button class="btn blue" id="tgUp">Upload targets</button><input type="file" id="tgFile" accept=".xlsx" hidden></div>
     <div id="tgResult"></div><div id="tgBody"></div>`;
@@ -4734,7 +4734,7 @@ async function renderPortfolio(page) {
       <select id="pfMetrics" class="pf-metric" title="The figure shown">${PF_METRICS.map((x) => `<option value="${x.key}" ${x.key === portfolioPage.metric ? "selected" : ""}>${x.label}</option>`).join("")}</select>
       <div class="seg" id="pfBasis" hidden>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Whole range"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}</div>
       <div class="seg" id="pfPlats">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-platform="${k}">${l}</button>`).join("")}<button class="btn light" id="pfSplit" title="Zomato and Swiggy next to each other for sales, orders, ads and discounts">Side by side</button></div>
-      <select id="pfTeam" class="pf-metric" title="Only the clients of one team (set on the Clients page)">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="pfTeam" class="pf-metric" title="Only the clients of one team (set on the Clients page)">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       <div class="pf-period pf-pick"><button class="btn light" id="pfPickBtn" title="Pick brands or single outlets">All brands &amp; outlets ▾</button>
         <div class="pf-pop pf-pickpop" id="pfPickPop" hidden>
           <input type="search" id="pfPickFind" placeholder="Find a client, brand or outlet">

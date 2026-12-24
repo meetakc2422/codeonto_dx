@@ -165,14 +165,14 @@ def _cells(zomato: list, swiggy: list) -> dict:
 
 
 def _names(brands) -> str:
-    """"Theos", "Theos and Biryani Blues", "Gurgaon team", "5 brands"; "" for every brand."""
+    """"Tandoor", "Tandoor and Biryani House", "Team A", "5 brands"; "" for every brand."""
     if brands is None:
         return ""
     names = list(Brand.objects.filter(id__in=brands).order_by("name").values_list("name", flat=True))
     if len(names) <= 2:
         return " and ".join(names)
     team = next((label for code, label in Client.TEAMS if team_brands(code) == set(brands)), None)
-    return f"{team} team" if team else f"{len(names)} brands"
+    return team if team else f"{len(names)} brands"
 
 
 def pdf_data(day: date, brands=None, final: bool = False) -> dict:
@@ -204,7 +204,7 @@ def make_link(day: date, final: bool = False, brands=None) -> str:
 
     d = pdf_data(day, brands, final)
     path = keep_shared_pdf(build_sales_pdf(d), f"{d['title']} - Sales so far today - {day.day} {day:%b %Y}.pdf")["path"]
-    return _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + path
+    return _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + path
 
 
 def compose(day: date, link: str | None = None, final: bool = False, brands=None) -> dict:
