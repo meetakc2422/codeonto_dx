@@ -3311,21 +3311,26 @@ function syncCell(a) {
 // staff only: which Zomato outlets (by res ID) get review replies sent to Zomato. No row = no replies are ever sent.
 let replyServicePlatform = "zomato";
 // ---------- Reports control: the evening sales report on WhatsApp, each number with its own brands (staff only) ----------
-// which brands a number gets: "All brands", or ticks in a searchable list grouped by client. read() gives what to save
-function rcBrandPicker(el, brands, all, ids) {
+// what a number gets: every brand, one team's (plus any brands ticked), or only the brands ticked in a searchable list. read() gives what to save
+function rcBrandPicker(el, brands, teams, all, team, ids) {
   const picked = new Set(ids);
   const groups = new Map();
   brands.forEach((b) => groups.set(b.client, [...(groups.get(b.client) || []), b]));
-  el.innerHTML = `<label class="rc-check"><input type="checkbox" data-all ${all ? "checked" : ""}> <b>All brands</b> <span class="muted">for the Codeonto team only</span></label>
+  const now = all ? "all" : team || "pick";
+  el.innerHTML = `<label>What this number gets <select data-scope class="pf-metric">${[["pick", "Only the brands I pick"], ...teams.map((t) => [t.code, `${t.name} team (${t.brands} brand${t.brands === 1 ? "" : "s"})`]), ["all", "All brands (Codeonto team only)"]].map(([k, l]) => `<option value="${k}" ${k === now ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+    <p class="muted" data-teamnote></p>
     <div data-some><input type="search" data-find placeholder="Find a brand or client…" aria-label="Find a brand or client">
       <div class="rc-brands">${[...groups].map(([client, list]) => `<div data-group><small class="muted">${esc(client)}</small>${list.map((b) =>
         `<label class="rc-check" data-text="${esc(`${b.name} ${client}`.toLowerCase())}"><input type="checkbox" value="${b.id}" ${picked.has(b.id) ? "checked" : ""}> ${esc(b.name)}</label>`).join("")}</div>`).join("")}</div>
       <small class="muted" data-count></small></div>`;
-  const every = el.querySelector("[data-all]"), boxes = [...el.querySelectorAll(".rc-brands input")];
+  const scope = el.querySelector("[data-scope]"), boxes = [...el.querySelectorAll(".rc-brands input")];
   const draw = () => {
-    el.querySelector("[data-some]").hidden = every.checked;
+    el.querySelector("[data-some]").hidden = scope.value === "all";
+    const t = teams.find((x) => x.code === scope.value);
+    el.querySelector("[data-teamnote]").textContent = !t ? "" : t.brands ? "Follows the Clients page: a client moved to or from this team is added or dropped by itself. Tick brands below only to add others."
+      : "No client is in this team yet. Set each client's team on the Clients page first, or nothing is sent.";
     const names = boxes.filter((x) => x.checked).map((x) => x.parentElement.textContent.trim());
-    el.querySelector("[data-count]").textContent = names.length ? `${names.length} picked: ${names.join(", ")}` : "No brand picked yet";
+    el.querySelector("[data-count]").textContent = names.length ? `${names.length} picked: ${names.join(", ")}` : scope.value === "pick" ? "No brand picked yet" : "No extra brands";
   };
   el.addEventListener("change", draw);
   el.querySelector("[data-find]").addEventListener("input", (e) => {
@@ -3334,7 +3339,7 @@ function rcBrandPicker(el, brands, all, ids) {
     el.querySelectorAll("[data-group]").forEach((g) => { g.hidden = !g.querySelector("label:not([hidden])"); });
   });
   draw();
-  return () => ({ all_brands: every.checked, brands: every.checked ? [] : boxes.filter((x) => x.checked).map((x) => Number(x.value)) });
+  return () => ({ all_brands: scope.value === "all", team: ["all", "pick"].includes(scope.value) ? "" : scope.value, brands: scope.value === "all" ? [] : boxes.filter((x) => x.checked).map((x) => Number(x.value)) });
 }
 
 async function renderReportsControl(page) {
@@ -3344,18 +3349,23 @@ async function renderReportsControl(page) {
   const snap = (name, x, at) => x.read
     ? `<div class="rc-snap"><b>${name}</b><span>${inr(x.sales)} · ${x.orders.toLocaleString("en-IN")} orders · ${x.trading} of ${x.outlets} outlets trading</span><span class="muted">read ${when(x.taken_at)}${x.evening ? "" : " · <b>not the evening reading yet</b>"}${x.whole ? "" : ` · <b>only ${x.outlets} of ${x.expected} outlets were read, so this total is not sent</b>`}</span></div>`
     : `<div class="rc-snap"><b>${name}</b><span class="muted">Nothing read yet today. The collector task reads it at ${at}.</span></div>`;
+  const teamOf = (p) => d.teams.find((t) => t.code === p.team) || { name: p.team, brands: 0 }, teamSize = (p) => (p.team ? teamOf(p).brands : 0);
   const card = (r) => `<div class="card rc-card" data-slug="${esc(r.slug)}" style="margin-bottom:14px">
       <div class="card-head"><h3>${esc(r.name)} <span class="pill ${r.is_active ? "good" : "muted"}">${r.is_active ? "On" : "Off"}</span></h3>
         <button class="btn ${r.is_active ? "light" : "blue"}" data-rc-toggle>${r.is_active ? "Switch off" : "Switch on"}</button></div>
-      <p class="muted">A WhatsApp message with today's sales so far and a link to a PDF, overall and outlet-wise. Each number gets only the brands picked for it. Zomato and Swiggy are shown apart (each app's own sales figure for the day so far).</p>
+      ${r.times ? `<p class="muted">A WhatsApp message with today's dining slots left and booked at lunch and dinner, and a link to a PDF with every outlet. Each number gets only its team or the brands picked for it. Booked is an estimate: the most slots seen for the day minus those left.</p>
+      <div class="rc-row">${r.times.concat("").map((t) => `<label>Send at<input type="time" data-rc-slot value="${esc(t)}"></label>`).join("")}
+        <button class="btn light" data-rc-save>Save times</button>
+        <span class="muted">India time. Clear a time to drop it. Slots are read every 15 minutes: ${r.outlets_read} dining outlet${r.outlets_read === 1 ? "" : "s"} read in the last 45 minutes${r.outlets_stale ? `, <b>${r.outlets_stale} not read</b>` : ""}.</span></div>` : `
+      <p class="muted">A WhatsApp message with today's sales so far and a link to a PDF, overall and outlet-wise. Each number gets only its team or the brands picked for it. Zomato and Swiggy are shown apart (each app's own sales figure for the day so far).</p>
       <div class="rc-row"><label>Send at (India time)<input type="time" data-rc-time value="${esc(r.send_time)}"></label>
         <button class="btn light" data-rc-save>Save time</button>
         <span class="muted">The collector reads both apps at ${esc(r.collector_time)}, and again at 19:58 and 20:15 in case a login failed. A total with outlets missing is never sent: the message waits up to 30 minutes for a full reading, then goes without that app's figure and says so.</span></div>
-      <h4 style="margin:14px 0 6px">Figures read today <span class="muted">all brands</span></h4>${snap("Zomato", r.zomato, r.collector_time)}${snap("Swiggy", r.swiggy, r.collector_time)}
+      <h4 style="margin:14px 0 6px">Figures read today <span class="muted">all brands</span></h4>${snap("Zomato", r.zomato, r.collector_time)}${snap("Swiggy", r.swiggy, r.collector_time)}`}
       <h4 style="margin:14px 0 6px">Who gets it</h4>
       <div class="rc-people">${r.recipients.length ? r.recipients.map((p) => `<div class="rc-person" data-person="${p.id}"><span><b>${esc(p.name || "No name")}</b> · ${esc(p.phone)}<br>
-            <span class="${p.all_brands || p.brands.length ? "muted" : "bad-text"}">${p.all_brands ? "All brands" : p.brands.length ? esc(p.brands.map((b) => b.name).join(", ")) : "No brands picked, so nothing is sent"}</span></span>
-          <span><button class="btn light" data-rc-see>See message</button> <button class="btn light" data-rc-brands>Change brands</button> <button class="btn light" data-rc-test="${esc(p.phone)}">Send a test now</button> <button class="btn light" data-rc-del="${p.id}">Remove</button></span>
+            <span class="${p.all_brands || p.brands.length || teamSize(p) ? "muted" : "bad-text"}">${p.all_brands ? "All brands" : [p.team && `${esc(teamOf(p).name)} team (${teamSize(p)} brand${teamSize(p) === 1 ? "" : "s"})`, esc(p.brands.map((b) => b.name).join(", "))].filter(Boolean).join(" + ") || "No brands picked, so nothing is sent"}</span></span>
+          <span><button class="btn light" data-rc-see>See message</button> <button class="btn light" data-rc-brands>Change team or brands</button> <button class="btn light" data-rc-test="${esc(p.phone)}">Send a test now</button> <button class="btn light" data-rc-del="${p.id}">Remove</button></span>
           <div class="rc-more" data-rc-more hidden></div></div>`).join("") : '<p class="muted">Nobody yet. Add a WhatsApp number to switch it on.</p>'}</div>
       <h4 style="margin:14px 0 6px">Add a number</h4>
       <div class="rc-row"><label>Name<input data-rc-name placeholder="Akash"></label><label>WhatsApp number<input data-rc-phone placeholder="919876543210"></label></div>
@@ -3365,14 +3375,14 @@ async function renderReportsControl(page) {
       <h4 style="margin:14px 0 6px">What went out</h4>
       ${r.history.length ? `<table class="table"><thead><tr><th>When</th><th>To</th><th>Result</th></tr></thead><tbody>${r.history.map((h) => `<tr><td>${when(h.at)}</td><td>${esc(h.phone)}</td><td>${h.status === "failed" ? `<span class="bad">Failed</span> ${esc(h.error)}` : h.status === "test" ? "Test sent" : "Sent"}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Nothing sent yet.</p>'}
     </div>`;
-  page.innerHTML = `<div class="page-head"><h2>Reports control</h2><p class="muted">Reports sent on WhatsApp. Switch each on or off, set when it goes, and choose who gets it and for which brands.</p></div>${d.reports.map(card).join("")}`;
+  page.innerHTML = `<div class="page-head"><h2>Reports control</h2><p class="muted">Reports sent on WhatsApp. Switch each on or off, set when it goes, and choose who gets it, by team or by brand.</p></div>${d.reports.map(card).join("")}`;
   page.querySelectorAll(".rc-card").forEach((el) => {
     const slug = el.dataset.slug, err = el.querySelector("[data-rc-err]");
     const run = async (fn, ok) => { err.textContent = ""; try { await fn(); if (ok) toast(ok); renderReportsControl(page); } catch (x) { err.textContent = userMessage(x); } };
     const on = d.reports.find((r) => r.slug === slug).is_active;
     el.querySelector("[data-rc-toggle]").addEventListener("click", () => run(() => apiJSON(`/staff/reports-control/${slug}`, "PATCH", { is_active: !on }), on ? "Switched off" : "Switched on"));
-    el.querySelector("[data-rc-save]").addEventListener("click", () => run(() => apiJSON(`/staff/reports-control/${slug}`, "PATCH", { send_time: el.querySelector("[data-rc-time]").value }), "Time saved"));
-    const pickNew = rcBrandPicker(el.querySelector("[data-rc-pick]"), d.brands, false, []);
+    el.querySelector("[data-rc-save]").addEventListener("click", () => run(() => apiJSON(`/staff/reports-control/${slug}`, "PATCH", el.querySelector("[data-rc-slot]") ? { send_times: [...el.querySelectorAll("[data-rc-slot]")].map((x) => x.value).filter(Boolean) } : { send_time: el.querySelector("[data-rc-time]").value }), "Time saved"));
+    const pickNew = rcBrandPicker(el.querySelector("[data-rc-pick]"), d.brands, d.teams, false, "", []);
     el.querySelector("[data-rc-add]").addEventListener("click", () => run(() => apiJSON(`/staff/reports-control/${slug}/recipients`, "POST", { name: el.querySelector("[data-rc-name]").value, phone: el.querySelector("[data-rc-phone]").value, ...pickNew() }), "Added"));
     el.querySelectorAll("[data-person]").forEach((row) => {
       const id = Number(row.dataset.person), more = row.querySelector("[data-rc-more]"), path = `/staff/reports-control/${slug}/recipients/${id}`;
@@ -3389,9 +3399,9 @@ async function renderReportsControl(page) {
       });
       row.querySelector("[data-rc-brands]").addEventListener("click", () => {
         if (!open("brands")) return;
-        more.innerHTML = '<div class="rc-pick"></div><div class="rc-row"><button class="btn blue">Save brands</button></div>';
-        const pick = rcBrandPicker(more.querySelector(".rc-pick"), d.brands, p.all_brands, p.brands.map((b) => b.id));
-        more.querySelector("button").addEventListener("click", () => run(() => apiJSON(path, "PATCH", pick()), "Brands saved"));
+        more.innerHTML = '<div class="rc-pick"></div><div class="rc-row"><button class="btn blue">Save</button></div>';
+        const pick = rcBrandPicker(more.querySelector(".rc-pick"), d.brands, d.teams, p.all_brands, p.team, p.brands.map((b) => b.id));
+        more.querySelector("button").addEventListener("click", () => run(() => apiJSON(path, "PATCH", pick()), "Saved"));
       });
     });
     el.querySelectorAll("[data-rc-del]").forEach((b) => b.addEventListener("click", () => run(() => api(`/staff/reports-control/${slug}/recipients/${b.dataset.rcDel}`, {}, { method: "DELETE" }), "Removed")));

@@ -3,11 +3,15 @@
     manage.py send_internal_reports --dry-run     # show what would go out and the message, send nothing
 """
 
+import logging
+
 from django.core.management.base import BaseCommand
 
-from apps.alerts import internal_reports
+from apps.alerts import internal_reports, slot_report
 from apps.alerts.notify import IST
 from django.utils import timezone
+
+log = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
@@ -17,7 +21,12 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **opts):
-        for line in internal_reports.run(dry_run=opts["dry_run"]):
-            self.stdout.write(line)
+        for job in (internal_reports, slot_report):
+            try:
+                for line in job.run(dry_run=opts["dry_run"]):
+                    self.stdout.write(line)
+            except Exception:  # one report's trouble must not stop the other
+                log.exception("%s failed", job.__name__)
+                self.stderr.write(f"{job.__name__} failed, see the log")
         if opts["dry_run"]:
             self.stdout.write("\n" + internal_reports.compose(timezone.now().astimezone(IST).date())["preview"])

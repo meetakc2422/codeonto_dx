@@ -40,6 +40,11 @@ TEMPLATES = [
     ("WHATSAPP_TEMPLATE_SALES_BY_BRAND", "sales_today_by_brand",
      "Sales so far today, {{1}}.\n\nZomato: {{2}}\n\nSwiggy: {{3}}\n\n{{4}}\n\nBrand-wise and outlet-wise PDF (link works for 7 days): {{5}}\n\nSent by SocialSpork.",
      ["Foodiness, 21 Dec, 7:50 pm", "Rs 17.7 L, 3,878 orders, AOV Rs 456, 342 of 756 outlets trading", "Rs 54,619, 124 orders, AOV Rs 440, 24 of 50 outlets trading", "Zomato sales are before discounts, Swiggy are net sales.", "https://app.socialspork.com/r/AbC123xyz"]),
+    # Reports control page: dining slots left and booked, several times a day (apps/alerts/slot_report.py)
+    ("WHATSAPP_TEMPLATE_DINING_REPORT", "dining_slots_update",
+     "Dining slots update: {{1}}.\n\nLunch: {{2}}\n\nDinner: {{3}}\n\n{{4}}\n\nOutlet-wise PDF (link works for 7 days): {{5}}\n\nSent by SocialSpork.",
+     ["Foodiness, 24 Dec, 3:00 pm", "28 slots left, 12 booked, 2 outlets open", "46 slots left, 4 booked, 2 outlets open",
+      "Sector 63: lunch 18 left, 2 booked; dinner 18 left, 2 booked", "https://app.socialspork.com/r/AbC123xyz"]),
     ("WHATSAPP_TEMPLATE_GENERIC", "restaurant_offline_alert",
      "Hello, this is an automated alert from your restaurant monitoring service. We noticed {{1}} for {{2}} "
      "at {{3}} on the {{4}} platform.\n\nHere are the details:\n{{5}}\n\n"

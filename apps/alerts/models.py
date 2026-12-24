@@ -133,13 +133,14 @@ class SalesSnapshot(models.Model):
 
 
 class InternalReport(models.Model):
-    """A sales report sent on WhatsApp to the numbers staff add. One row per report; the Reports control page switches it
+    """A report sent on WhatsApp to the numbers staff add. One row per report; the Reports control page switches it
     on and off and sets the time."""
 
     slug = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=120)
     is_active = models.BooleanField(default=False)
     send_time = models.TimeField(help_text="India time")
+    send_times = models.CharField(max_length=60, blank=True, default="", db_default="", help_text="For a report sent several times a day, e.g. 12:00,15:00")
     updated_by = models.CharField(max_length=150, blank=True)
 
     class Meta:
@@ -152,6 +153,7 @@ class InternalReportRecipient(models.Model):
     phone = models.CharField(max_length=20, help_text="WhatsApp number with country code")
     is_active = models.BooleanField(default=True)
     all_brands = models.BooleanField(default=False, help_text="Gets every brand we manage; otherwise only the brands picked, and nothing when none is")
+    team = models.CharField(max_length=20, blank=True, default="", db_default="", help_text="One of our teams (Client.TEAMS): gets every brand of its clients, as they are now, plus the brands picked")
     brands = models.ManyToManyField("outlets.Brand", blank=True, related_name="+", db_table="internal_report_recipient_brands")
 
     class Meta:
@@ -164,6 +166,7 @@ class InternalReportSend(models.Model):
 
     report = models.ForeignKey(InternalReport, on_delete=models.CASCADE, related_name="sends")
     day = models.DateField()
+    slot = models.CharField(max_length=5, blank=True, default="", db_default="", help_text="The time it was due, for a report sent several times a day")
     phone = models.CharField(max_length=20)
     status = models.CharField(max_length=10, help_text="sent, failed, test")
     summary = models.TextField(blank=True)

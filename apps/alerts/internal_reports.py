@@ -1,7 +1,7 @@
 """The evening sales report sent on WhatsApp, switched on and timed from the Reports control page. Each number is mapped to its brands
 (or to every brand) and gets only those: the totals in the message, and a PDF with the overall figures and one row per outlet.
 
-Today there is one: "Sales so far today". The collector's "Zomato today sales" and "Swiggy today sales" tasks read each
+This is "Sales so far today" (the dining slots one is in slot_report.py). The collector's "Zomato today sales" and "Swiggy today sales" tasks read each
 platform's dashboard at 19:50 and save every outlet's figures for the day so far in sales_snapshots; at the report's time
 (default 20:00) `manage.py send_internal_reports` (cron, every 5 minutes) adds them up over the recipient's brands and WhatsApps
 the total to each active recipient, once a day. A total is only ever sent whole: when a login failed and its outlets are missing,
@@ -15,14 +15,16 @@ from datetime import date, datetime, time, timedelta
 from django.db.models import Count, Max, Sum
 from django.utils import timezone as djtz
 
-from apps.outlets.models import Brand, BrandOutlet
+from apps.outlets.models import Brand, BrandOutlet, Client
 
 from .models import InternalReport, InternalReportRecipient, InternalReportSend, SalesSnapshot
 from .notify import IST, _cfg, _whatsapp
 
 log = logging.getLogger(__name__)
 SLUG = "daily_sales"
-DEFAULTS = {SLUG: {"name": "Sales so far today", "send_time": time(20, 0)}}
+SLOTS_SLUG = "dining_slots"  # slot_report.py composes and sends that one
+DEFAULTS = {SLUG: {"name": "Sales so far today", "send_time": time(20, 0)},
+            SLOTS_SLUG: {"name": "Dining slots", "send_time": time(12, 0), "send_times": "12:00,15:00,18:00,20:00"}}
 WAIT_MINUTES = 30      # how long after the time to wait for a platform's figures
 FRESH_FROM = time(19, 0)  # figures read before this are not the evening ones
 SAME_READING = timedelta(minutes=60)  # rows older than this against the platform's latest are left over from an earlier reading
@@ -37,7 +39,7 @@ TEMPLATE_DEFAULT = "internal_sales_report"
 def reports() -> list[InternalReport]:
     """Every report that exists, creating the ones the code knows about (switched off) the first time."""
     for slug, d in DEFAULTS.items():
-        InternalReport.objects.get_or_create(slug=slug, defaults={"name": d["name"], "send_time": d["send_time"]})
+        InternalReport.objects.get_or_create(slug=slug, defaults=d)
     return list(InternalReport.objects.order_by("id"))
 
 
@@ -51,8 +53,16 @@ def _money(n) -> str:
 
 
 def scope_of(person: InternalReportRecipient) -> tuple[int, ...] | None:
-    """The brand ids this person gets; None = every brand. An empty tuple (no brand picked) gets nothing."""
-    return None if person.all_brands else tuple(sorted(person.brands.filter(is_active=True).values_list("id", flat=True)))
+    """The brand ids this person gets; None = every brand. An empty tuple (no brand picked) gets nothing.
+    A team is looked up at every send, so a client moved to the other team moves to its people too."""
+    if person.all_brands:
+        return None
+    ids = set(person.brands.filter(is_active=True).values_list("id", flat=True))
+    return tuple(sorted(ids | team_brands(person.team))) if person.team else tuple(sorted(ids))
+
+
+def team_brands(team: str) -> set[int]:
+    return set(Brand.objects.filter(is_active=True, client__is_active=True, client__is_demo=False, client__team=team).values_list("id", flat=True)) if team else set()
 
 
 def _in(rows, brands):
@@ -156,11 +166,14 @@ def _cells(zomato: list, swiggy: list) -> dict:
 
 
 def _names(brands) -> str:
-    """"Theos", "Theos and Biryani Blues", "5 brands"; "" for every brand."""
+    """"Theos", "Theos and Biryani Blues", "Gurgaon team", "5 brands"; "" for every brand."""
     if brands is None:
         return ""
     names = list(Brand.objects.filter(id__in=brands).order_by("name").values_list("name", flat=True))
-    return " and ".join(names) if len(names) <= 2 else f"{len(names)} brands"
+    if len(names) <= 2:
+        return " and ".join(names)
+    team = next((label for code, label in Client.TEAMS if team_brands(code) == set(brands)), None)
+    return f"{team} team" if team else f"{len(names)} brands"
 
 
 def pdf_data(day: date, brands=None, final: bool = False) -> dict:
@@ -241,7 +254,7 @@ def run(now=None, dry_run: bool = False) -> list[str]:
     now = (now or djtz.now()).astimezone(IST)
     said = []
     for report in reports():
-        if not report.is_active:
+        if report.slug != SLUG or not report.is_active:
             continue
         due = datetime.combine(now.date(), report.send_time, tzinfo=IST)
         if now < due or now >= due + timedelta(hours=3):
