@@ -4337,7 +4337,7 @@ async function renderPortfolio(page) {
       <div class="seg">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>
       <input type="month" id="pfMonth" class="pf-month"><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}">
       <button class="btn light" id="pfOutlets">Show all outlets</button>
-      <div class="seg" title="What to show under each outlet's name"><span class="muted" style="align-self:center;padding:0 6px">Outlet details</span>${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div><button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
+      <div class="seg" title="What to show under each outlet's name"><span class="muted" style="align-self:center;padding:0 6px">Outlet details</span>${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div><span class="pf-range" title="Leave empty for the month shown. Pick both dates to download any period: a column for each day, a range total, and the comparisons made on the last date."><input type="date" id="pfFrom" aria-label="From"><span class="muted">to</span><input type="date" id="pfTo" aria-label="To"></span><button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
     <div id="pfBody"></div>`;
   page.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => {
     portfolioPage.metric = b.dataset.metric;
@@ -4356,8 +4356,13 @@ async function renderPortfolio(page) {
     if (k === "all") { const on = !(s.ids && s.sub && s.city); s.ids = s.sub = s.city = on; } else s[k] = !s[k];
     drawPortfolioBody(page);
   }));
-  page.querySelector("#pfXlsx").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx",
-    { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }, "client-portfolio"));
+  page.querySelector("#pfXlsx").addEventListener("click", (e) => {
+    const from = page.querySelector("#pfFrom").value, to = page.querySelector("#pfTo").value;
+    if ((from || to) && !(from && to)) return toast("Pick both dates, or clear them to download the month shown.");
+    if (from && to && from > to) return toast("The first date is after the last date.");
+    downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx", from && to ? { from, to, platform: portfolioPage.platform }
+      : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }, "client-portfolio");
+  });
   page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
   page.querySelector("#pfMonth").addEventListener("change", (e) => { if (e.target.value) { portfolioPage.month = e.target.value; portfolioPage.ref = ""; loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this month</h3><p>${esc(userMessage(err))}</p></div>`; }); } });
   await loadPortfolio(page);

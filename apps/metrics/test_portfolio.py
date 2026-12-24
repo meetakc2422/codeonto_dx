@@ -177,3 +177,32 @@ class PortfolioTests(TestCase):
         c.force_authenticate(self.user)
         wb = load_workbook(io.BytesIO(c.get("/api/staff/portfolio/xlsx", {"month": "2026-12", "date": "2026-12-16", "platform": "swiggy"}).content))
         self.assertEqual({x[7] for x in wb["Net sales"].iter_rows(min_row=4, values_only=True)} - {None}, {"Total"})
+
+    def test_excel_for_a_date_range_spanning_two_months(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        c = APIClient()
+        c.force_authenticate(self.user)
+        r = c.get("/api/staff/portfolio/xlsx", {"from": "2026-11-30", "to": "2026-12-16"})
+        self.assertEqual(r.status_code, 200)
+        wb = load_workbook(io.BytesIO(r.content))
+        head = list(wb["Net sales"].iter_rows(min_row=3, max_row=3, values_only=True))[0]
+        self.assertEqual(head[19:21], ("Range total", "Range avg per day"))
+        self.assertEqual(head[21], "Mon, 30 Nov")          # the first day column is the first day picked
+        self.assertEqual(head[-1], "Wed, 16 Dec")         # and the last is the date compared on
+        self.assertEqual(len(head), 21 + 17)
+        rows = {(x[0], x[4], x[7]): x for x in wb["Net sales"].iter_rows(min_row=4, values_only=True) if x[7]}
+        total = rows[("Alpha Foods", "All outlets", "Total")]
+        self.assertEqual(total[19], 900 + 500 + 300)     # 15 Dec Swiggy 300, 16 Dec Zomato 900 + Swiggy 500
+        self.assertEqual(total[20], 1700 / 2)            # over the two days that had figures
+        self.assertIn(("Beta Cafe", "All outlets", "Total"), rows)  # its 30 Nov figure is inside the range, so it is listed
+        self.assertEqual(rows[("Beta Cafe", "All outlets", "Total")][19], 200)
+
+    def test_excel_range_needs_both_dates_in_order(self):
+        c = APIClient()
+        c.force_authenticate(self.user)
+        self.assertEqual(c.get("/api/staff/portfolio/xlsx", {"from": "2026-12-01"}).status_code, 400)
+        self.assertEqual(c.get("/api/staff/portfolio/xlsx", {"from": "2026-12-10", "to": "2026-12-01"}).status_code, 400)
+        self.assertEqual(c.get("/api/staff/portfolio/xlsx", {"from": "2025-01-01", "to": "2026-12-16"}).status_code, 400)

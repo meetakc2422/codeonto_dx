@@ -101,16 +101,16 @@ def _outlet(oid: int, o, series: dict) -> dict:
             "city": (o.city or "").strip(), "zomato_id": o.zomato_id or "", "swiggy_id": o.swiggy_id or "", "series": series}
 
 
-def build(month: date, ref: date, today: date | None = None, platform: str | None = None, split: bool = False) -> dict:
+def build(month: date, ref: date, today: date | None = None, platform: str | None = None, split: bool = False, start: date | None = None) -> dict:
     """split=True also gives every outlet its figures per platform ("platforms"), for the Excel."""
     today = today or date.today()
     last = min(month_days(month)[-1], today)
     week_start = ref - timedelta(days=ref.weekday())  # weeks run Monday to Sunday
     # the month before is loaded whole too: the same weekday last week and the same date last month are compared with each day
-    first = min((month - timedelta(days=1)).replace(day=1), week_start - timedelta(days=7))
+    first = min((month - timedelta(days=1)).replace(day=1), week_start - timedelta(days=7), *([start] if start else []))
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     index = {d: i for i, d in enumerate(days)}
-    shown_from = min(month, week_start)  # a client with figures only before this (the earlier days are there for comparing) is not listed
+    shown_from = min(month, week_start, *([start] if start else []))  # a client with figures only before this (the earlier days are there for comparing) is not listed
     from apps.outlets.models import Client
 
     from apps.outlets.models import BrandOutlet
@@ -222,11 +222,27 @@ def portfolio_xlsx(request):
 
     if not is_staff(request.user):
         raise PermissionDenied("Only SocialSpork staff can see the client portfolio.")
-    month, ref = read_params(request)
-    platform = request.query_params.get("platform") or None
+    start = None
+    qp = request.query_params
+    if qp.get("from") or qp.get("to"):  # a date range: the day columns run from..to, the comparisons are made on `to`
+        try:
+            start, end = date.fromisoformat(qp["from"]), date.fromisoformat(qp["to"])
+        except (KeyError, ValueError):
+            raise ValidationError({"detail": "Pick both dates: ?from=YYYY-MM-DD&to=YYYY-MM-DD"})
+        if start > end:
+            raise ValidationError({"detail": "The first date is after the last date"})
+        if end > date.today():
+            end = date.today()
+            start = min(start, end)
+        if (end - start).days > 400:
+            raise ValidationError({"detail": "Pick a range of at most 400 days"})
+        month, ref = end.replace(day=1), end
+    else:
+        month, ref = read_params(request)
+    platform = qp.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
-    d = build(month, ref, platform=platform, split=True)
+    d = build(month, ref, platform=platform, split=True, start=start)
     days, r = d["days"], d["ref_index"]
     long = lambda iso: date.fromisoformat(iso).strftime("%a, %d %b")
     last_week = (date.fromisoformat(d["ref"]) - timedelta(days=7)).isoformat()
@@ -237,15 +253,17 @@ def portfolio_xlsx(request):
     side = Side(style="medium", color="0B1229")
     wb = Workbook()
     wb.remove(wb.active)
-    month_days_idx = list(range(d["month_from"], len(days)))
+    range_from = days.index(start.isoformat()) if start else None
+    month_days_idx = list(range(range_from, r + 1)) if start else list(range(d["month_from"], len(days)))
+    extra = ["Range total", "Range avg per day"] if start else []
     for key, label, kind, ratio in XLSX_METRICS:
         ws = wb.create_sheet(label[:31])
-        ws.append([f"{label}, {month.strftime('%B %Y')}, compared on {long(d['ref'])}" + (f" ({platform.title()} only)" if platform else " (Zomato and Swiggy)")])
+        ws.append([f"{label}, " + (f"{long(start.isoformat())} to {long(ref.isoformat())}" if start else month.strftime("%B %Y")) + f", compared on {long(d['ref'])}" + (f" ({platform.title()} only)" if platform else " (Zomato and Swiggy)")])
         ws["A1"].font = Font(bold=True, size=13)
         ws.append([])
         ws.append(["Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID", "Platform", f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week",
                    f"{long(last_month)} (same date last month)", "Change vs last month", "WTD (week so far)", "MTD (month so far)",
-                   "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"] + [long(days[i]) for i in month_days_idx])
+                   "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"] + extra + [long(days[i]) for i in month_days_idx])
         for c in ws[3]:
             c.font, c.fill = head_font, head_fill
         ws.freeze_panes = "I4"
@@ -255,15 +273,17 @@ def portfolio_xlsx(request):
             ws.append([label])  # the data point's name, as a band over the block
             band = ws.max_row
             ws.merge_cells(start_row=band, start_column=1, end_row=band, end_column=8)
-            for col in range(1, 9 + 11 + len(month_days_idx)):
+            for col in range(1, 9 + 11 + len(extra) + len(month_days_idx)):
                 ws.cell(row=band, column=col).fill = PatternFill("solid", fgColor="DCE6F5")
             ws.cell(row=band, column=1).font = Font(bold=True, color="0B1229")
             for who, series in rows:
                 f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
                 per_day = [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
-                ws.append([client_name, *parts, who, *f, *per_day])
+                span = _range(series, key, ratio, kind, range_from, r) if start else None
+                more = [] if not start else [span[0], None if ratio else (span[0] / span[1] if span[1] else None)]
+                ws.append([client_name, *parts, who, *f, *more, *per_day])
                 row = ws.max_row
-                for col in range(9, 9 + 11 + len(per_day)):
+                for col in range(9, 9 + 11 + len(more) + len(per_day)):
                     ws.cell(row=row, column=col).number_format = "+0%;-0%;0%" if col in (11, 13, 18, 19) else fmt[kind]
                 for c in ws[row]:
                     if who == "Total":
@@ -273,7 +293,7 @@ def portfolio_xlsx(request):
                     else:
                         c.font = Font(color="475569")
                         c.fill = PatternFill("solid", fgColor="F8FAFC" if who == "Zomato" else "FFF8F1")
-            last = 9 + 11 + len(month_days_idx) - 1
+            last = 9 + 11 + len(extra) + len(month_days_idx) - 1
             for rr in range(band, ws.max_row + 1):  # a box round the whole block
                 for col in range(1, last + 1):
                     c = ws.cell(row=rr, column=col)
@@ -295,10 +315,10 @@ def portfolio_xlsx(request):
                 put(c["name"], [o["brand"], o["city"], o["area"], o["outlet"] or o["name"], o["zomato_id"], o["swiggy_id"]], rows_of(o["series"], o["platforms"]))
         for col, w in zip("ABCDEFGH", (28, 22, 16, 22, 28, 12, 12, 10)):
             ws.column_dimensions[col].width = w
-        for i in range(9, 20 + len(month_days_idx)):
-            ws.column_dimensions[get_column_letter(i)].width = 16 if i < 20 else 12
+        for i in range(9, 20 + len(extra) + len(month_days_idx)):
+            ws.column_dimensions[get_column_letter(i)].width = 16 if i < 20 + len(extra) else 12
     buf = BytesIO()
     wb.save(buf)
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    resp["Content-Disposition"] = f'attachment; filename="client-portfolio_{d["ref"]}.xlsx"'
+    resp["Content-Disposition"] = f'attachment; filename="client-portfolio_{(start.isoformat() + "_to_") if start else ""}{d["ref"]}.xlsx"'
     return resp

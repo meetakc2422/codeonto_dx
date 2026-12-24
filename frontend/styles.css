@@ -2084,6 +2084,8 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .pf-table td.pf-ref, .pf-table th.pf-ref { background: #fdf0e8; }
 .pf-table thead th.pf-ref { background: #fadbc8; color: var(--blue); }
 .pf-table td.pf-none { color: #b8c0cc; }
+.pf-range { display: inline-flex; align-items: center; gap: 6px; }
+.pf-range input { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font: inherit; background: #fff; }
 .pf-tog { border: 0; background: none; cursor: pointer; font-size: 13px; padding: 0 6px 0 0; color: var(--muted, #64748b); }
 .pf-outlet td { background: #fbfcfe; font-size: 12.5px; }
 .pf-outlet td.pf-name { background: #fbfcfe; }
