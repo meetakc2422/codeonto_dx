@@ -58,6 +58,8 @@ class DiningReviewReportTests(TestCase):
         dining_reviews.run(NOW)
         dining_reviews.run(NOW + timedelta(minutes=30))
         self.assertEqual([m.to for m in mail.outbox], [["ops@example.com"]])
+        self.assertTrue(mail.outbox[0].body.startswith("Greetings from SocialSpork,"))
+        self.assertIn("<body>\n<p>Greetings from SocialSpork,</p>", mail.outbox[0].alternatives[0][0])
         self.assertIn("2★ Asha: Stale <b>avocado</b> (No reply yet)", mail.outbox[0].body)
         self.assertIn('<td valign="top">Stale &lt;b&gt;avocado&lt;/b&gt;</td>', mail.outbox[0].alternatives[0][0])
 
@@ -88,13 +90,13 @@ class DiningReviewReportTests(TestCase):
         dining_reviews.run(NOW)
         self.assertEqual([m.to for m in mail.outbox], [["cp@example.com"]])
 
-    def test_nothing_low_or_before_ten_sends_nothing(self):
+    def test_nothing_low_or_before_eight_sends_nothing(self):
         self.person()
         self.review(rating=5)
         self.assertEqual(dining_reviews.run(NOW), [])
         self.review()
-        self.assertEqual(dining_reviews.run(NOW.replace(hour=9, minute=30)), [])
-        self.assertEqual(len(dining_reviews.run(NOW, dry_run=True)), 1)
+        self.assertEqual(dining_reviews.run(NOW.replace(hour=7, minute=30)), [])
+        self.assertEqual(len(dining_reviews.run(NOW.replace(hour=8), dry_run=True)), 1)
         self.assertEqual((len(mail.outbox), AlertDelivery.objects.count()), (0, 0))
 
     def test_whatsapp_fits_the_template_and_counts_the_rest(self):

@@ -1,7 +1,7 @@
 """Yesterday's dine-in reviews of 3 stars or below, sent each morning by WhatsApp or email to the people who ticked it in Alerts
 settings, for the brands or outlets chosen for them there.
 
-Run by send_daily_reports every half hour; the first run from 10:00 India time sends it. Someone whose outlets had no such review
+Run by send_daily_reports every half hour; the first run from 8:00 India time sends it. Someone whose outlets had no such review
 yesterday gets nothing. One message per person per day, logged in alert_deliveries; a failed send is retried, up to MAX_TRIES."""
 
 import io
@@ -27,8 +27,9 @@ from .notify import IST, MAX_TRIES, _cfg, _flat, _whatsapp, in_quiet_hours, reci
 
 log = logging.getLogger(__name__)
 KIND = "dining_reviews"
-SEND_FROM, SEND_UNTIL = time(10), time(20)
+SEND_FROM, SEND_UNTIL = time(8), time(20)
 MAX_STARS = 3
+GREETING = "Greetings from SocialSpork"
 WHATSAPP_CHARS = 420  # the approved template's own text takes the rest of WhatsApp's 1,024
 
 
@@ -89,7 +90,7 @@ def render(rows: list[Review], who: str, day: date) -> tuple[str, str, str]:
     groups = defaultdict(list)
     for r in rows:
         groups[_name(r)].append(r)
-    text = [f"{_title(rows)}, {when}", ""]
+    text = [f"{GREETING},", "", f"{_title(rows)}, {when}", ""]
     for name, found in groups.items():
         text += [name, *(f"  {float(r.rating):g}★ {r.author_name or 'A customer'}: {_said(r)} ({_state(r)})" for r in found), ""]
     text.append(link)
@@ -98,7 +99,7 @@ def render(rows: list[Review], who: str, day: date) -> tuple[str, str, str]:
     head = "".join(f'<th align="left">{h}</th>' for h in ("Outlet", "Stars", "Customer", "Review", "Reply"))
     body = "".join("<tr>" + "".join(f'<td valign="top">{escape(v)}</td>' for v in
                                     (_where(r, many), f"{float(r.rating):g}", r.author_name or "A customer", _said(r), _state(r))) + "</tr>\n" for r in rows)
-    html = (f"<html><body>\n<p><b>{escape(who)}</b><br>{escape(_title(rows))}, {escape(when)}</p>\n"
+    html = (f"<html><body>\n<p>{GREETING},</p>\n<p><b>{escape(who)}</b><br>{escape(_title(rows))}, {escape(when)}</p>\n"
             f'<table border="1" cellpadding="6" cellspacing="0">\n<tr>{head}</tr>\n{body}</table>\n'
             f'<p>The same list is attached as an Excel sheet.</p>\n<p><a href="{escape(link)}">Open reviews</a></p>\n</body></html>')
     return f"{_title(rows)} · {who} · {when}", "\n".join(text), html
