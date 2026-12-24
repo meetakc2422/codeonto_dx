@@ -2132,7 +2132,11 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .rc-snap{display:flex;gap:12px;flex-wrap:wrap;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--line,#e6e8ef)}
 .rc-snap b{min-width:64px}
 .rc-preview{white-space:pre-wrap;background:#f6f7fb;border-radius:8px;padding:10px 12px;font:13px/1.5 inherit;margin:0}
-.rc-person{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line,#e6e8ef)}
+.rc-pick{max-width:560px;font-size:13px} .rc-pick [hidden]{display:none} .rc-pick input[type=search]{width:100%;margin:6px 0}
+.rc-brands{max-height:220px;overflow:auto;border:1px solid var(--line,#e6e8ef);border-radius:8px;padding:6px 10px} .rc-brands small{display:block;margin-top:6px}
+.rc-check{display:flex;gap:7px;align-items:center;padding:3px 0;cursor:pointer}
+.rc-more{flex-basis:100%} .rc-more[hidden]{display:none}
+.rc-person{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line,#e6e8ef)}
 .rc-err{min-height:1em;color:#c2273a}
 
 /* Menu & Discounts: one row per brand, tinted red or green */

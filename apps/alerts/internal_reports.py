@@ -1,8 +1,9 @@
-"""Reports SocialSpork's own team gets on WhatsApp (not clients), switched on and timed from the Reports control page.
+"""The evening sales report sent on WhatsApp, switched on and timed from the Reports control page. Each number is mapped to its brands
+(or to every brand) and gets only those: the totals in the message, and a PDF with the overall figures and one row per outlet.
 
 Today there is one: "Sales so far today". The collector's "Zomato today sales" and "Swiggy today sales" tasks read each
 platform's dashboard at 19:50 and save every outlet's figures for the day so far in sales_snapshots; at the report's time
-(default 20:00) `manage.py send_internal_reports` (cron, every 5 minutes) adds them up over every outlet we manage and WhatsApps
+(default 20:00) `manage.py send_internal_reports` (cron, every 5 minutes) adds them up over the recipient's brands and WhatsApps
 the total to each active recipient, once a day. A total is only ever sent whole: when a login failed and its outlets are missing,
 or the reading is not this evening's, the report waits (the collector reads again at 19:58 and 20:15), and 30 minutes after the
 time it goes out without that platform's figure and says why. Each platform's figure is its own (Zomato Total sales, Swiggy Net sales), so they are shown apart.
@@ -13,6 +14,8 @@ from datetime import date, datetime, time, timedelta
 
 from django.db.models import Count, Max, Sum
 from django.utils import timezone as djtz
+
+from apps.outlets.models import Brand, BrandOutlet
 
 from .models import InternalReport, InternalReportRecipient, InternalReportSend, SalesSnapshot
 from .notify import IST, _cfg, _whatsapp
@@ -26,6 +29,8 @@ SAME_READING = timedelta(minutes=60)  # rows older than this against the platfor
 USUAL_DAYS = 7            # the outlets read on any of these days are the ones today's reading should have
 MISSING_OK = 0.02         # share of them that may be missing (a store the app stopped listing); more means a login failed
 TEMPLATE = "WHATSAPP_TEMPLATE_INTERNAL_SALES"
+# its fixed text still says "Excel" and "internal SocialSpork report": once Meta approves sales_today_by_brand (same five variables, see
+# collector/core/whatsapp_templates.py), set WHATSAPP_TEMPLATE_INTERNAL_SALES to that
 TEMPLATE_DEFAULT = "internal_sales_report"
 
 
@@ -45,32 +50,47 @@ def _money(n) -> str:
     return f"₹{n / 1e5:.2f} L" if n >= 1e5 else f"₹{n:,.0f}"
 
 
-def _reading(day: date, platform: str):
-    """The day's latest reading of one platform: an outlet whose row is from an earlier reading (its login failed since) is left out."""
+def scope_of(person: InternalReportRecipient) -> tuple[int, ...] | None:
+    """The brand ids this person gets; None = every brand. An empty tuple (no brand picked) gets nothing."""
+    return None if person.all_brands else tuple(sorted(person.brands.filter(is_active=True).values_list("id", flat=True)))
+
+
+def _in(rows, brands):
+    return rows if brands is None else rows.filter(outlet__brand_id__in=brands)
+
+
+def _reading(day: date, platform: str, brands=None):
+    """The day's latest reading of one platform: an outlet whose row is from an earlier reading (its login failed since) is left out.
+    Which reading is the latest is judged over every brand, so a brand whose login failed is not shown its old figures as current."""
     rows = SalesSnapshot.objects.filter(day=day, platform=platform, outlet__is_active=True)
     latest = rows.aggregate(t=Max("taken_at"))["t"]
-    return rows.filter(taken_at__gte=latest - SAME_READING) if latest else rows
+    return _in(rows.filter(taken_at__gte=latest - SAME_READING) if latest else rows, brands)
 
 
-def _missing(day: date, platform: str, rows) -> tuple[int, int]:
+def _listed(platform: str, brands) -> bool:
+    """Whether any of these brands' outlets is on the platform at all (a Swiggy-only brand has no Zomato figure to wait for)."""
+    return brands is None or BrandOutlet.objects.filter(brand_id__in=brands, is_active=True, **{f"{platform}__is_active": True}).exists()
+
+
+def _missing(day: date, platform: str, rows, brands=None) -> tuple[int, int]:
     """(outlets that should be in the reading but aren't, outlets that should be), going by what was read in the last week."""
     mapped = {"zomato": "outlet__zomato__is_active", "swiggy": "outlet__swiggy__is_active"}[platform]
-    usual = set(SalesSnapshot.objects.filter(platform=platform, day__gte=day - timedelta(days=USUAL_DAYS), day__lt=day, outlet__is_active=True,
-                                             **{mapped: True}).values_list("outlet_id", flat=True))
+    usual = set(_in(SalesSnapshot.objects.filter(platform=platform, day__gte=day - timedelta(days=USUAL_DAYS), day__lt=day, outlet__is_active=True,
+                                                 **{mapped: True}), brands).values_list("outlet_id", flat=True))
     got = set(rows.values_list("outlet_id", flat=True))
     return len(usual - got), len(usual | got)
 
 
-def platform_figures(day: date, platform: str) -> dict | None:
-    """Totals of the day's latest reading on one platform over every outlet we manage; None when nothing was read."""
-    rows = _reading(day, platform)
+def platform_figures(day: date, platform: str, brands=None) -> dict | None:
+    """Totals of the day's latest reading on one platform over these brands' outlets; None when nothing was read."""
+    rows = _reading(day, platform, brands)
     t = rows.aggregate(sales=Sum("sales"), orders=Sum("orders"), outlets=Count("id"), cancelled=Sum("cancelled"), loss=Sum("cancelled_loss"))
     if not t["outlets"]:
         return None
     taken = max(rows.values_list("taken_at", flat=True))
     trading = rows.filter(orders__gt=0).count()
     out = {"sales": float(t["sales"] or 0), "orders": int(t["orders"] or 0), "outlets": t["outlets"], "trading": trading, "taken_at": taken}
-    out["missing"], out["expected"] = _missing(day, platform, rows)
+    out["missing"], out["expected"] = _missing(day, platform, rows, brands)
     out["aov"] = out["sales"] / out["orders"] if out["orders"] else 0
     if platform == "zomato":
         out["rejecting"] = rows.filter(rejection_pct__gt=0).count()
@@ -106,14 +126,18 @@ def _line(platform: str, f: dict | None, final: bool = False) -> str:
     return s + (f" · {f['cancelled']} cancelled (₹{f['loss']:,.0f} lost)" if f["cancelled"] else "")
 
 
-def _rows(day: date, final: bool = False) -> list[dict]:
+def _rows(day: date, final: bool = False, brands=None) -> list[dict]:
     """One dict per active outlet that has a reading today: its client, brand, place and each platform's snapshot. A platform whose
     total is held back in the message is left out here too."""
     out = {}
-    for sn in [sn for p in ("zomato", "swiggy") if usable(platform_figures(day, p), final) for sn in _reading(day, p).select_related("outlet__brand__client")]:
-        o = sn.outlet
-        row = out.setdefault(o.id, {"client": o.brand.client.name, "brand": o.brand.name, "outlet": o.area or o.outlet_name, "city": o.city, "zomato": None, "swiggy": None})
-        row[sn.platform] = sn
+    for p in ("zomato", "swiggy"):
+        if not usable(platform_figures(day, p, brands), final):
+            continue
+        for sn in _reading(day, p, brands).select_related("outlet__brand__client"):
+            o = sn.outlet
+            row = out.setdefault(o.id, {"client": o.brand.client.name, "brand_id": o.brand_id, "brand": o.brand.name,
+                                        "outlet": o.area or o.outlet_name, "city": o.city, "zomato": None, "swiggy": None})
+            row[sn.platform] = sn
     return sorted(out.values(), key=lambda r: (r["client"].lower(), r["brand"].lower(), r["city"].lower(), r["outlet"].lower()))
 
 
@@ -122,97 +146,75 @@ def _sum(snaps, field):
     return sum(float(getattr(s, field) or 0) for s in snaps if s) if any(snaps) else None
 
 
-def excel_bytes(day: date, final: bool = False) -> bytes:
-    """The day's readings as an Excel file: a Brands sheet and an Outlets sheet, one row each, Zomato and Swiggy side by side."""
-    from io import BytesIO
+def _cells(zomato: list, swiggy: list) -> dict:
+    """{platform: {sales, orders, aov}} over these snapshots, None where nothing was read."""
+    out = {}
+    for name, snaps in (("zomato", zomato), ("swiggy", swiggy)):
+        sales, orders = _sum(snaps, "sales"), _sum(snaps, "orders")
+        out[name] = {"sales": sales, "orders": None if orders is None else int(orders), "aov": sales / orders if orders else None}
+    return out
 
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
 
-    rows = _rows(day, final)
-    wb = Workbook()
-    head = ["Zomato sales", "Zomato orders", "Zomato AOV", "Swiggy net sales", "Swiggy orders", "Swiggy AOV"]
-    fills = [PatternFill("solid", fgColor=c) for c in ("0B1229", "C2273A", "E07312")]
+def _names(brands) -> str:
+    """"Theos", "Theos and Biryani Blues", "5 brands"; "" for every brand."""
+    if brands is None:
+        return ""
+    names = list(Brand.objects.filter(id__in=brands).order_by("name").values_list("name", flat=True))
+    return " and ".join(names) if len(names) <= 2 else f"{len(names)} brands"
 
-    def fill_sheet(ws, lead, items, extra=()):
-        ws.append(lead + head + list(extra))
-        for i, cell in enumerate(ws[1]):
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = fills[0] if i < len(lead) else fills[1] if i < len(lead) + 3 else fills[2] if i < len(lead) + 6 else fills[0]
-            cell.alignment = Alignment(wrap_text=True, vertical="center")
-        for first, z, s, tail in items:
-            zs, ss, zo, so = _sum(z, "sales"), _sum(s, "sales"), _sum(z, "orders"), _sum(s, "orders")
-            ws.append(first + [zs, zo, round(zs / zo) if zo else None, ss, so, round(ss / so) if so else None] + tail)
-        for col in ws.iter_cols(min_col=len(lead) + 1, max_col=len(lead) + 6, min_row=2):
-            for c in col:
-                c.number_format = "#,##0"
-        ws.freeze_panes = ws.cell(2, len(lead) + 1)
-        for i, col in enumerate(ws.columns, 1):
-            ws.column_dimensions[col[0].column_letter].width = 26 if i <= len(lead) else 15
 
-    brands, order = {}, []
+def pdf_data(day: date, brands=None, final: bool = False) -> dict:
+    """What the PDF shows: each platform's overall figures, one entry per brand, and that brand's outlets (highest sales first)."""
+    rows, by_brand = _rows(day, final, brands), {}
     for r in rows:
-        key = (r["client"], r["brand"])
-        if key not in brands:
-            brands[key] = {"z": [], "s": [], "n": 0}
-            order.append(key)
-        brands[key]["z"].append(r["zomato"])
-        brands[key]["s"].append(r["swiggy"])
-        brands[key]["n"] += 1
-    ws = wb.active
-    ws.title = "Brands"
-    items = [([c, b, brands[(c, b)]["n"]], brands[(c, b)]["z"], brands[(c, b)]["s"], []) for c, b in order]
-    items.append((["All brands", "", sum(v["n"] for v in brands.values())], [r["zomato"] for r in rows], [r["swiggy"] for r in rows], []))
-    fill_sheet(ws, ["Client", "Brand", "Outlets read"], items)
-    for c in ws[ws.max_row]:
-        c.font = Font(bold=True)
-
-    ws = wb.create_sheet("Outlets")
-    items = [([r["client"], r["brand"], r["outlet"], r["city"]], [r["zomato"]], [r["swiggy"]],
-              [float(r["zomato"].rejection_pct) if r["zomato"] and r["zomato"].rejection_pct is not None else None,
-               r["swiggy"].cancelled if r["swiggy"] else None]) for r in rows]
-    fill_sheet(ws, ["Client", "Brand", "Outlet", "City"], items, extra=["Zomato rejection %", "Swiggy cancelled orders"])
-
-    ws = wb.create_sheet("Notes")
-    taken = [s.taken_at for r in rows for s in (r["zomato"], r["swiggy"]) if s]
-    ws.append(["Sales so far today, " + f"{day.day} {day:%b %Y}"])
-    ws.append(["Read at", max(taken).astimezone(IST).strftime("%I:%M %p").lstrip("0") if taken else "nothing read"])
-    ws.append(["Zomato sales are the Total sales Zomato shows; Swiggy sales are its Net sales. Each is the app's own figure for the day so far."])
+        by_brand.setdefault(r["brand_id"], []).append(r)
+    sections = []
+    for items in by_brand.values():
+        outlets = [{"name": ", ".join(x for x in (r["outlet"], r["city"]) if x), **_cells([r["zomato"]], [r["swiggy"]]),
+                    "rejected": float(r["zomato"].rejection_pct) if r["zomato"] and r["zomato"].rejection_pct is not None else None,
+                    "cancelled": r["swiggy"].cancelled if r["swiggy"] else None} for r in items]
+        outlets.sort(key=lambda o: -((o["zomato"]["sales"] or 0) + (o["swiggy"]["sales"] or 0)))
+        sections.append({"brand": items[0]["brand"], "client": items[0]["client"], "outlets": outlets,
+                         **_cells([r["zomato"] for r in items], [r["swiggy"] for r in items])})
+    c = compose(day, final=final, brands=brands)
+    overall = []
     for p in ("zomato", "swiggy"):
-        f = platform_figures(day, p)
-        if not usable(f, final):
-            ws.append([f"{p.title()}: {_line(p, f, final)}"])
-    ws.append(["Only outlets mapped to a brand on SocialSpork are listed. Zomato and Swiggy AOV = sales / delivered orders."])
-    ws.column_dimensions["A"].width = 100
-    buf = BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+        f = c[p] if usable(c[p], final) else None
+        overall.append({"platform": p, "line": c["lines"][p], "figures": f})
+    return {"title": _names(brands) or "All brands", "when": c["when"], "overall": overall, "brands": sections, "note": c["params"][3]}
 
 
-def make_link(day: date, final: bool = False) -> str:
-    """Keep today's Excel under a 7-day link and return its full address."""
+def make_link(day: date, final: bool = False, brands=None) -> str:
+    """Keep these brands' PDF under a 7-day link and return its full address."""
     from apps.metrics.report import keep_shared_pdf
 
-    path = keep_shared_pdf(excel_bytes(day, final), f"Sales so far today - {day.day} {day:%b %Y}.xlsx", ext="xlsx")["path"]
+    from .sales_pdf import build_sales_pdf
+
+    d = pdf_data(day, brands, final)
+    path = keep_shared_pdf(build_sales_pdf(d), f"{d['title']} - Sales so far today - {day.day} {day:%b %Y}.pdf")["path"]
     return _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + path
 
 
-def compose(day: date, link: str | None = None, final: bool = False) -> dict:
-    """{params, preview, zomato, swiggy} for the template: [when, Zomato line, Swiggy line, note, Excel link]."""
-    z, s = platform_figures(day, "zomato"), platform_figures(day, "swiggy")
-    taken = max((f["taken_at"] for f in (z, s) if usable(f, final)), default=None)
+def compose(day: date, link: str | None = None, final: bool = False, brands=None) -> dict:
+    """The message for these brands. params for the template: [whose and when, Zomato line, Swiggy line, note, PDF link]."""
+    figs = {p: platform_figures(day, p, brands) for p in ("zomato", "swiggy")}
+    listed = {p: bool(f) or _listed(p, brands) for p, f in figs.items()}
+    lines = {p: _line(p, f, final) if listed[p] else "no outlets on this app" for p, f in figs.items()}
+    taken = max((f["taken_at"] for f in figs.values() if usable(f, final)), default=None)
     when = f"{day.day} {day:%b}" + (f", {taken.astimezone(IST):%I:%M %p}".replace(" 0", " ").lower() if taken else "")
     notes = ["Zomato Total sales and Swiggy Net sales are each app's own figure for the day so far."]
-    for name, f in (("Zomato", z), ("Swiggy", s)):
+    for p, f in figs.items():
         if not usable(f, final):
             continue
         if f["missing"]:
-            notes.append(f"{name}: {f['missing']} of {f['expected']} outlets could not be read and are not counted.")
+            notes.append(f"{p.title()}: {f['missing']} of {f['expected']} outlets could not be read and are not counted.")
         if not fresh(f):
-            notes.append(f"{name} figures are from {f['taken_at'].astimezone(IST):%I:%M %p}, not the evening.".replace(" 0", " "))
-    params = [when, _line("zomato", z, final), _line("swiggy", s, final), " ".join(notes), link or "(link to the brand-wise and outlet-wise Excel)"]
-    preview = f"Sales so far today ({when})\n\nZomato: {params[1]}\nSwiggy: {params[2]}\n\n{params[3]}\n\nBrand-wise and outlet-wise Excel: {params[4]}"
-    return {"params": params, "preview": preview, "zomato": z, "swiggy": s}
+            notes.append(f"{p.title()} figures are from {f['taken_at'].astimezone(IST):%I:%M %p}, not the evening.".replace(" 0", " "))
+    whose = _names(brands)
+    params = [f"{whose}, {when}" if whose else when, lines["zomato"], lines["swiggy"], " ".join(notes), link or "(link to the PDF)"]
+    preview = f"Sales so far today, {params[0]}.\n\nZomato: {params[1]}\n\nSwiggy: {params[2]}\n\n{params[3]}\n\nBrand-wise and outlet-wise PDF: {params[4]}"
+    return {"params": params, "preview": preview, "when": when, "lines": lines, **figs,
+            "waiting": [p for p in figs if listed[p] and not usable(figs[p], final)]}
 
 
 def _send(report: InternalReport, phone: str, day: date, params: list[str], status: str) -> str | None:
@@ -222,10 +224,17 @@ def _send(report: InternalReport, phone: str, day: date, params: list[str], stat
     return error
 
 
+def message_for(person: InternalReportRecipient, now=None) -> dict | None:
+    """The message this person would get from the latest figures, with a working PDF link; None when no brand is picked for them."""
+    day, brands = (now or djtz.now()).astimezone(IST).date(), scope_of(person)
+    return None if brands == () else compose(day, make_link(day, brands=brands), brands=brands)
+
+
 def send_test(report: InternalReport, phone: str, now=None) -> str | None:
-    """Send the latest figures to one number now (does not count as the day's send)."""
+    """Send the latest figures to one of the report's numbers now (does not count as the day's send)."""
     now = (now or djtz.now()).astimezone(IST)
-    return _send(report, phone, now.date(), compose(now.date(), make_link(now.date()))["params"], "test")
+    c = message_for(report.recipients.get(phone=phone), now)
+    return _send(report, phone, now.date(), c["params"], "test") if c else "Pick this number's brands first."
 
 
 def run(now=None, dry_run: bool = False) -> list[str]:
@@ -237,24 +246,26 @@ def run(now=None, dry_run: bool = False) -> list[str]:
         due = datetime.combine(now.date(), report.send_time, tzinfo=IST)
         if now < due or now >= due + timedelta(hours=3):
             continue
-        people = [r.phone for r in report.recipients.filter(is_active=True)]
         done = set(report.sends.filter(day=now.date(), status="sent").values_list("phone", flat=True))
-        todo = [p for p in people if p not in done]
-        if not todo:
-            continue
-        c = compose(now.date(), final=True)
-        waiting = [n for n in ("zomato", "swiggy") if not usable(c[n], True)]
-        if waiting and now < due + timedelta(minutes=WAIT_MINUTES):
-            said.append(f"{report.name}: waiting for {' and '.join(waiting)} figures")
-            continue
-        if not dry_run:
-            c = compose(now.date(), make_link(now.date(), True), True)  # one file for everyone
-        for phone in todo:
-            if report.sends.filter(day=now.date(), phone=phone, status="failed").count() >= 3:
+        by_brands = {}  # people with the same brands share one PDF
+        for r in report.recipients.filter(is_active=True).order_by("id"):
+            if r.phone in done or report.sends.filter(day=now.date(), phone=r.phone, status="failed").count() >= 3:
+                continue
+            by_brands.setdefault(scope_of(r), []).append(r.phone)
+        for brands, phones in by_brands.items():
+            if brands == ():
+                said.append(f"{report.name}: no brands picked for {', '.join(phones)}, nothing sent")
+                continue
+            whose = f"{report.name} ({_names(brands) or 'all brands'})"
+            c = compose(now.date(), final=True, brands=brands)
+            if c["waiting"] and now < due + timedelta(minutes=WAIT_MINUTES):
+                said.append(f"{whose}: waiting for {' and '.join(c['waiting'])} figures")
                 continue
             if dry_run:
-                said.append(f"{report.name}: would send to {phone}")
+                said += [f"{whose}: would send to {phone}" for phone in phones]
                 continue
-            error = _send(report, phone, now.date(), c["params"], "sent")
-            said.append(f"{report.name}: {'FAILED ' + error if error else 'sent to ' + phone}")
+            c = compose(now.date(), make_link(now.date(), True, brands), True, brands)
+            for phone in phones:
+                error = _send(report, phone, now.date(), c["params"], "sent")
+                said.append(f"{whose}: {'FAILED ' + error if error else 'sent to ' + phone}")
     return said

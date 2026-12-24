@@ -133,7 +133,7 @@ class SalesSnapshot(models.Model):
 
 
 class InternalReport(models.Model):
-    """A report SocialSpork's own team gets on WhatsApp (not clients). One row per report; the Reports control page switches it
+    """A sales report sent on WhatsApp to the numbers staff add. One row per report; the Reports control page switches it
     on and off and sets the time."""
 
     slug = models.SlugField(max_length=40, unique=True)
@@ -151,6 +151,8 @@ class InternalReportRecipient(models.Model):
     name = models.CharField(max_length=120, blank=True)
     phone = models.CharField(max_length=20, help_text="WhatsApp number with country code")
     is_active = models.BooleanField(default=True)
+    all_brands = models.BooleanField(default=False, help_text="Gets every brand we manage; otherwise only the brands picked, and nothing when none is")
+    brands = models.ManyToManyField("outlets.Brand", blank=True, related_name="+", db_table="internal_report_recipient_brands")
 
     class Meta:
         db_table = "internal_report_recipients"

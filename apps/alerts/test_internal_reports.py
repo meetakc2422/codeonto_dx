@@ -3,10 +3,8 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 import tempfile
-from io import BytesIO
 
 from django.test import TestCase, override_settings
-from openpyxl import load_workbook
 from rest_framework.test import APIClient
 
 from apps.masters.models import Industry
@@ -15,6 +13,7 @@ from apps.outlets.models import Brand, BrandOutlet, Client, ZomatoOutlet
 from . import internal_reports as ir
 from .models import InternalReport, InternalReportRecipient, InternalReportSend, SalesSnapshot
 from .notify import IST
+from .sales_pdf import build_sales_pdf
 
 DAY = date(2026, 12, 21)
 
@@ -34,7 +33,7 @@ class InternalReportTests(TestCase):
         cls.o2 = BrandOutlet.objects.create(brand=brand, outlet_name="Two")
         cls.gone = BrandOutlet.objects.create(brand=brand, outlet_name="Closed", is_active=False)
         cls.report = ir.reports()[0]
-        InternalReportRecipient.objects.create(report=cls.report, name="Akash", phone="919800000001")
+        InternalReportRecipient.objects.create(report=cls.report, name="Akash", phone="919800000001", all_brands=True)
         cls.user = get_user_model().objects.create_user("ops", password="x", is_staff=True)
         cls.plain = get_user_model().objects.create_user("client", password="x")
 
@@ -82,8 +81,8 @@ class InternalReportTests(TestCase):
     def test_sent_once_a_day_to_each_active_number(self, send):
         self.both()
         InternalReport.objects.filter(pk=self.report.pk).update(is_active=True)
-        InternalReportRecipient.objects.create(report=self.report, phone="919800000002")
-        InternalReportRecipient.objects.create(report=self.report, phone="919800000003", is_active=False)
+        InternalReportRecipient.objects.create(report=self.report, phone="919800000002", all_brands=True)
+        InternalReportRecipient.objects.create(report=self.report, phone="919800000003", all_brands=True, is_active=False)
         ir.run(at(20, 0))
         ir.run(at(20, 5))
         self.assertEqual(sorted(c.args[0] for c in send.call_args_list), ["919800000001", "919800000002"])
@@ -117,8 +116,8 @@ class InternalReportTests(TestCase):
         self.assertEqual(params[1], "figures not available, only 1 of 2 outlets could be read")
         self.assertIn("₹3,000", params[2])
         self.assertNotIn("10,000", " ".join(params))
-        outlets = [[c.value for c in r] for r in load_workbook(BytesIO(ir.excel_bytes(DAY, True)))["Outlets"].iter_rows()]
-        self.assertEqual(outlets[1][4:8], [None, None, None, 3000])  # held back in the Excel too, as blanks and not zeros
+        outlet = ir.pdf_data(DAY, final=True)["brands"][0]["outlets"][0]
+        self.assertEqual((outlet["zomato"]["sales"], outlet["swiggy"]["sales"]), (None, 3000))  # held back in the PDF too, as a blank and not zero
 
     @patch.object(ir, "_whatsapp", return_value=None)
     def test_an_outlet_left_over_from_an_earlier_reading_counts_as_missing_until_read_again(self, send):
@@ -145,7 +144,7 @@ class InternalReportTests(TestCase):
         f = {"missing": 7, "expected": 380, "outlets": 373, "sales": 1.0, "orders": 1, "aov": 1, "trading": 1, "rejecting": 0, "taken_at": at(19, 50)}
         self.assertTrue(ir.whole(f))
         self.assertFalse(ir.whole({**f, "missing": 8}))
-        with patch.object(ir, "platform_figures", side_effect=lambda d, p: f if p == "zomato" else None):
+        with patch.object(ir, "platform_figures", side_effect=lambda d, p, b=None: f if p == "zomato" else None):
             self.assertIn("Zomato: 7 of 380 outlets could not be read", ir.compose(DAY)["params"][3])
 
     @patch.object(ir, "_whatsapp", return_value="HTTP 400: nope")
@@ -177,7 +176,7 @@ class InternalReportTests(TestCase):
         r = c.patch("/api/staff/reports-control/daily_sales", {"is_active": True, "send_time": "20:30"}, format="json")
         self.assertEqual((r.status_code, r.json()["send_time"], r.json()["is_active"]), (200, "20:30", True))
         self.assertEqual(c.patch("/api/staff/reports-control/daily_sales", {"send_time": "late"}, format="json").status_code, 400)
-        add = c.post("/api/staff/reports-control/daily_sales/recipients", {"name": "Ops", "phone": "98765 43210"}, format="json")
+        add = c.post("/api/staff/reports-control/daily_sales/recipients", {"name": "Ops", "phone": "98765 43210", "all_brands": True}, format="json")
         self.assertEqual(add.status_code, 201)
         self.assertIn("919876543210", [p["phone"] for p in add.json()["recipients"]])
         self.assertEqual(c.post("/api/staff/reports-control/daily_sales/recipients", {"phone": "123"}, format="json").status_code, 400)
@@ -193,25 +192,98 @@ class InternalReportTests(TestCase):
         c.delete(f"/api/staff/reports-control/daily_sales/recipients/{p.id}")
         self.assertFalse(InternalReport.objects.get(pk=self.report.pk).is_active)
 
-    def test_excel_is_brand_wise_and_outlet_wise_with_both_platforms_side_by_side(self):
-        self.both()
-        wb = load_workbook(BytesIO(ir.excel_bytes(DAY)))
-        self.assertEqual(wb.sheetnames, ["Brands", "Outlets", "Notes"])
-        b = [[c.value for c in r] for r in wb["Brands"].iter_rows()]
-        self.assertEqual(b[0], ["Client", "Brand", "Outlets read", "Zomato sales", "Zomato orders", "Zomato AOV", "Swiggy net sales", "Swiggy orders", "Swiggy AOV"])
-        self.assertEqual(b[1], ["Alpha", "A1", 2, 15000, 20, 750, 3000, 6, 500])   # the closed outlet is left out
-        self.assertEqual(b[2][:3], ["All brands", None, 2])
-        o = [[c.value for c in r] for r in wb["Outlets"].iter_rows()]
-        self.assertEqual(o[0][-2:], ["Zomato rejection %", "Swiggy cancelled orders"])
-        self.assertEqual([r[2] for r in o[1:]], ["One", "Two"])
-        self.assertEqual(o[1][4:], [10000, 20, 500, 3000, 6, 500, 5, 1])
-        self.assertIsNone(o[2][-1])  # Swiggy never read this outlet
+    # ---- each number gets its own brands ----
+
+    def second_brand(self):
+        b2 = Brand.objects.create(client=Client.objects.create(name="Beta"), name="B2", industry=Industry.objects.first())
+        o = BrandOutlet.objects.create(brand=b2, outlet_name="Three", zomato=ZomatoOutlet.objects.create(res_id="777", name="x"))
+        self.snap(o, "zomato", 7000, 10)
+        return b2
+
+    def person(self, phone, *brands):
+        p = InternalReportRecipient.objects.create(report=self.report, phone=phone)
+        p.brands.set(brands)
+        return p
 
     @patch.object(ir, "_whatsapp", return_value=None)
-    def test_the_message_carries_a_link_to_that_excel(self, send):
+    def test_each_number_gets_only_its_own_brands(self, send):
+        self.both()
+        b2 = self.second_brand()
+        InternalReport.objects.filter(pk=self.report.pk).update(is_active=True)
+        self.person("919800000002", self.o1.brand)
+        self.person("919800000003", b2)
+        self.person("919800000004")  # nothing picked: gets nothing, never everything
+        said = ir.run(at(20, 0))
+        got = {c.args[0]: c.args[2] for c in send.call_args_list}
+        self.assertEqual(sorted(got), ["919800000001", "919800000002", "919800000003"])
+        self.assertTrue(any("no brands picked for 919800000004" in x for x in said))
+        self.assertIn("₹22,000", got["919800000001"][1])
+        self.assertIn("₹15,000", got["919800000002"][1])
+        self.assertTrue(got["919800000002"][0].startswith("A1, 21 Dec"))
+        self.assertIn("₹7,000", got["919800000003"][1])
+        self.assertEqual(got["919800000003"][2], "no outlets on this app")  # not on Swiggy: sent on time, not held until 20:30
+        self.assertEqual(len({p[4] for p in got.values()}), 3)  # three different PDFs
+
+    @patch.object(ir, "_whatsapp", return_value=None)
+    def test_one_brands_missing_outlets_hold_back_only_the_people_who_get_it(self, send):
+        self.usual(self.o1, self.o2)
+        self.snap(self.o1, "zomato", 10000, 20)
+        self.snap(self.o1, "swiggy", 3000, 6)
+        b2 = self.second_brand()
+        InternalReport.objects.filter(pk=self.report.pk).update(is_active=True)
+        self.person("919800000003", b2)
+        ir.run(at(20, 0))
+        self.assertEqual([c.args[0] for c in send.call_args_list], ["919800000003"])
+        ir.run(at(20, 31))
+        self.assertEqual(sorted(c.args[0] for c in send.call_args_list), ["919800000001", "919800000003"])
+
+    def test_the_pdf_has_overall_brand_and_outlet_figures_of_those_brands_only(self):
+        self.both()
+        b2 = self.second_brand()
+        d = ir.pdf_data(DAY)
+        self.assertEqual((d["title"], [b["brand"] for b in d["brands"]]), ("All brands", ["A1", "B2"]))
+        self.assertEqual([o["figures"]["sales"] for o in d["overall"]], [22000, 3000])
+        self.assertEqual(sum(b["zomato"]["sales"] for b in d["brands"]), 22000)  # the brands add up to the overall figure
+        one = ir.pdf_data(DAY, (self.o1.brand_id,))
+        a1 = one["brands"][0]
+        self.assertEqual((one["title"], len(one["brands"])), ("A1", 1))
+        self.assertEqual([o["name"] for o in a1["outlets"]], ["One", "Two"])  # highest sales first, the closed outlet left out
+        self.assertEqual(a1["zomato"], {"sales": 15000, "orders": 20, "aov": 750})
+        self.assertEqual((a1["outlets"][0]["rejected"], a1["outlets"][0]["cancelled"]), (5, 1))
+        self.assertIsNone(a1["outlets"][1]["swiggy"]["sales"])  # Swiggy never read this outlet: blank, not zero
+        self.assertNotIn("B2", str(one))
+        for data in (d, one, ir.pdf_data(DAY, (b2.id,)), ir.pdf_data(DAY - timedelta(days=9))):
+            self.assertTrue(build_sales_pdf(data).startswith(b"%PDF"))
+
+    @patch.object(ir, "_whatsapp", return_value=None)
+    def test_the_message_carries_a_link_to_that_pdf(self, send):
         self.both()
         InternalReport.objects.filter(pk=self.report.pk).update(is_active=True)
         ir.run(at(20, 0))
         link = send.call_args.args[2][4]
         self.assertRegex(link, r"/r/[\w-]{20,}$")
         self.assertEqual(len(send.call_args.args[2]), 5)
+        r = self.client.get("/r/" + link.rsplit("/", 1)[1])
+        self.assertEqual((r.status_code, r["Content-Type"]), (200, "application/pdf"))
+
+    @patch.object(ir, "_whatsapp", return_value=None)
+    def test_brands_are_picked_and_changed_on_the_page(self, send):
+        b2 = self.second_brand()
+        c = APIClient()
+        c.force_authenticate(self.user)
+        base = "/api/staff/reports-control/daily_sales"
+        self.assertEqual([b["name"] for b in c.get("/api/staff/reports-control").json()["brands"]], ["A1", "B2"])
+        self.assertEqual(c.post(f"{base}/recipients", {"phone": "9876543210"}, format="json").status_code, 400)  # brands must be chosen
+        self.assertEqual(c.post(f"{base}/recipients", {"phone": "9876543210", "brands": [999999, "x"]}, format="json").status_code, 400)
+        p = c.post(f"{base}/recipients", {"phone": "9876543210", "brands": [b2.id]}, format="json").json()["recipients"][-1]
+        self.assertEqual((p["all_brands"], [b["name"] for b in p["brands"]]), (False, ["B2"]))
+        url = f"{base}/recipients/{p['id']}"
+        self.assertEqual(c.patch(url, {"brands": []}, format="json").status_code, 400)
+        p = c.patch(url, {"brands": [self.o1.brand_id, b2.id]}, format="json").json()["recipients"][-1]
+        self.assertEqual(len(p["brands"]), 2)
+        m = c.post(f"{url}/message", {}, format="json").json()
+        self.assertIn("A1 and B2", m["message"])
+        self.assertRegex(m["pdf"], r"/r/[\w-]{20,}$")
+        send.assert_not_called()
+        c.force_authenticate(self.plain)
+        self.assertEqual((c.patch(url, {"all_brands": True}, format="json").status_code, c.post(f"{url}/message").status_code), (403, 403))
