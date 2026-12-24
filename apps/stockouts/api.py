@@ -385,9 +385,81 @@ def stock_outs_export(request, brand_id):
         outlet.append([info[oid][0], str(info[oid][1]).title(), len(d["items"]), d["events"], d["now"], round(d["hours"], 1),
                        hm(d["hours"] / d["events"]), hm(d["longest"])])
 
-    for sheet in (ws, dish, outlet):
+    # ---- by city and outlet (with the subzone and the best sellers) and day by day
+    from .loss import best_sellers, service_day
+
+    by_plat = defaultdict(set)
+    for r in rows:
+        by_plat[r.platform_id].add(r.outlet_id)
+    top = {}
+    for plat, ids in by_plat.items():  # the outlet's own best sellers, as the dashboard works them out from its order history
+        for oid, names in best_sellers(ids, service_day(now), plat).items():
+            top[(oid, plat)] = names
+    is_top = lambda r: r.item_name in top.get((r.outlet_id, r.platform_id), ())
+    aware = lambda t: t if t.tzinfo else t.replace(tzinfo=IST)
+    place = {}
+    for r in rows:
+        o = r.outlet
+        place[(r.outlet_id, r.platform_id)] = ((o.city or "Unknown").strip(), (o.area or "").strip(), o.display_name.split(" · ", 1)[-1])
+
+    groups = defaultdict(list)
+    for r in rows:
+        groups[(r.outlet_id, r.platform_id)].append(r)
+    cityws = wb.create_sheet("By city & outlet")
+    cityws.append(["City", "Subzone", "Outlet", "Platform", "Dishes affected", "Stock-outs", "Out now", "Total hours out", "Avg time out",
+                   "Best sellers affected", "Best sellers out longest (hours)"])
+    totals_rows = []
+    by_city = defaultdict(list)
+    for key in groups:
+        by_city[place[key][0]].append(key)
+    grand = [0, 0, 0, 0.0, 0]
+    for city in sorted(by_city):
+        sub = [0, 0, 0, 0.0, 0]
+        for key in sorted(by_city[city], key=lambda k: (place[k][1].lower(), place[k][2].lower(), str(k[1]))):
+            g = groups[key]
+            h = sum(hours(r) for r in g)
+            best_h = defaultdict(float)
+            for r in g:
+                if is_top(r):
+                    best_h[r.item_name] += hours(r)
+            cityws.append([city, place[key][1], place[key][2], str(key[1]).title(), len({r.item_name for r in g}), len(g), sum(bool(r.is_active) for r in g),
+                           round(h, 1), hm(h / len(g)), len(best_h),
+                           "; ".join(f"{n} ({v:.0f})" for n, v in sorted(best_h.items(), key=lambda kv: -kv[1])[:5])])
+            for i, v in enumerate((len({r.item_name for r in g}), len(g), sum(bool(r.is_active) for r in g), h, len(best_h))):
+                sub[i] += v
+        cityws.append([city, "", f"{city} total ({len(by_city[city])} outlet{'' if len(by_city[city]) == 1 else 's'})", "", sub[0], sub[1], sub[2], round(sub[3], 1),
+                       hm(sub[3] / sub[1]) if sub[1] else "—", sub[4], ""])
+        totals_rows.append(cityws.max_row)
+        for i in range(5):
+            grand[i] += sub[i]
+    cityws.append(["", "", "All outlets", "", grand[0], sum(len(g) for g in groups.values()), grand[2], round(grand[3], 1), "", grand[4], ""])
+    totals_rows.append(cityws.max_row)
+    for n in totals_rows:
+        for c in cityws[n]:
+            c.font = Font(bold=True)
+            c.fill = PatternFill("solid", fgColor="EEF2F7")
+
+    dayws = wb.create_sheet("Day wise")
+    dayws.append(["Date", "City", "Subzone", "Outlet", "Platform", "Stock-outs that day", "Dishes out", "Hours out", "Best sellers out", "Best sellers out (names)", "All dishes out (names)"])
+    last_day = min(end, now.date())
+    days = [start + timedelta(days=i) for i in range(max((last_day - start).days + 1, 0))]
+    for key in sorted(groups, key=lambda k: (place[k][0].lower(), place[k][1].lower(), place[k][2].lower(), str(k[1]))):
+        spans = [(aware(r.first_detected_at), aware(r.restored_at) if r.restored_at else now, r) for r in groups[key]]
+        for d in days:
+            a = datetime.combine(d, time.min, tzinfo=IST)
+            b = a + timedelta(days=1)
+            hit = [(max(s, a), min(e, b), r) for s, e, r in spans if s < b and e > a]
+            names = {r.item_name for _, _, r in hit}
+            bests = {r.item_name for _, _, r in hit if is_top(r)}
+            dayws.append([d, place[key][0], place[key][1], place[key][2], str(key[1]).title(), len(hit), len(names),
+                          round(sum((e - s).total_seconds() for s, e, _ in hit) / 3600, 1), len(bests),
+                          "; ".join(sorted(bests))[:1500], "; ".join(sorted(names))[:1500]])
+    for row in dayws.iter_rows(min_row=2, max_col=1):
+        row[0].number_format = "dd mmm yyyy"
+
+    for sheet in (ws, dish, outlet, cityws, dayws):
         for row in sheet.iter_rows():
-            if row[0].value in ("Measure", "Meal", "Platform", "Item", "Outlet"):
+            if row[0].value in ("Measure", "Meal", "Platform", "Item", "Outlet", "City", "Date"):
                 for cell in row:
                     if cell.value is not None:
                         cell.font = Font(bold=True, color="FFFFFF")

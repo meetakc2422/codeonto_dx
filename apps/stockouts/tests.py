@@ -75,6 +75,31 @@ class TopSellers(OutletsBase):
         self.assertEqual(item["day_high"], 1200)  # a whole normal day: 3 burgers at dinner x ₹400
         self.assertEqual(item["day_low"], 480)    # the low end keeps 40% of it
 
+    def test_excel_has_a_city_outlet_sheet_with_best_sellers_and_a_day_wise_sheet(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        from apps.outlets.models import BrandOutlet
+
+        BrandOutlet.objects.filter(pk=self.mine.pk).update(city="Agra", area="Agra Cantt")
+        today = loss.service_day(timezone.now())
+        res = self.as_user(self.owner).get(f"/api/brands/{self.brand_a.pk}/stock-outs/export", {"start": (today - timedelta(days=2)).isoformat(), "end": today.isoformat()})
+        book = load_workbook(BytesIO(res.content))
+        city = list(book["By city & outlet"].iter_rows(values_only=True))
+        self.assertEqual(city[0][:4], ("City", "Subzone", "Outlet", "Platform"))
+        mine = city[1]
+        self.assertEqual((mine[0], mine[1]), ("Agra", "Agra Cantt"))
+        self.assertEqual((mine[4], mine[5], mine[9]), (3, 3, 1))  # the base data's item plus these two; 1 of them a best seller
+        self.assertIn("Hit Burger", mine[10])
+        self.assertTrue(city[2][2].startswith("Agra total"))
+        self.assertEqual(city[-1][2], "All outlets")
+        days = [d for d in book["Day wise"].iter_rows(min_row=2, values_only=True) if d[1] == "Agra"]  # the other outlets have their own rows
+        self.assertEqual(len(days), 3)  # every day of the three asked for, even those with nothing out
+        self.assertEqual([d[5] for d in days], [0, 0, 3])
+        self.assertEqual(days[-1][8], 1)
+        self.assertIn("Hit Burger", days[-1][9])
+
     def test_rate_ignores_days_the_item_was_out(self):
         today = loss.service_day(timezone.now())
         rate, days = loss.meal_rates(self.mine.pk, "Hit Burger", today, set())
