@@ -4474,8 +4474,14 @@ function pfPickDraw(page, draft) {
 }
 
 async function loadPortfolio(page) {
-  const body = page.querySelector("#pfBody");
-  body.innerHTML = '<p class="muted">Loading…</p>';
+  const body = page.querySelector("#pfBody"), ask = (portfolioPage.ask = (portfolioPage.ask || 0) + 1);
+  const said = ["Loading every client's figures…", "This is a big sheet, a few more seconds…"];
+  const old = body.querySelector(".pf-wrap");
+  if (old) {  // a table is up already: keep it, greyed out, with a line on top saying new figures are coming
+    body.querySelector(".pf-wait")?.remove();
+    old.classList.add("pf-stale");
+    old.insertAdjacentHTML("beforebegin", `<div class="pf-wait ld-top" role="status"><span class="ld-ring"></span><b class="ld-msg">Updating the figures…</b></div>`);
+  } else { body.innerHTML = `<div class="card" role="status">${loaderHtml("table", said)}</div>`; runLoader(body); }
   const qs = new URLSearchParams();
   if (portfolioPage.from && portfolioPage.to) { qs.set("from", portfolioPage.from); qs.set("to", portfolioPage.to); }
   else {
@@ -4487,7 +4493,11 @@ async function loadPortfolio(page) {
   const picked = pfPickParams();
   if (picked.brands) qs.set("brands", picked.brands);
   if (picked.outlets) qs.set("outlets", picked.outlets);
-  portfolioPage.data = await api(`/staff/portfolio${qs.toString() ? `?${qs}` : ""}`);
+  let got;
+  try { got = await api(`/staff/portfolio${qs.toString() ? `?${qs}` : ""}`); }
+  catch (e) { if (ask !== portfolioPage.ask) return; throw e; }
+  if (ask !== portfolioPage.ask) return;  // something else was picked meanwhile: its answer is the one to show
+  portfolioPage.data = got;
   portfolioPage.month = portfolioPage.data.month;
   portfolioPage.ref = portfolioPage.data.ref;
   if (portfolioPage.data.options) portfolioPage.options = portfolioPage.data.options;
@@ -4500,9 +4510,9 @@ async function loadPortfolio(page) {
 }
 
 async function renderPortfolio(page) {
-  page.innerHTML = `<div class="page-head"><h2>Client portfolio</h2><p class="muted">Every client on one sheet. Click a day to compare it.</p>
+  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Every client on one sheet. Click a day to compare it.</p>
       <details class="muted"><summary>How to read this</summary><p>Every client on one sheet, a column for each day. Click a day to compare it with the same day last week, the same date last month, and the week and month so far (weeks run Monday to Sunday).
-      Zomato and Swiggy are added together unless you pick one: net sales is Zomato Sales (already after its discounts) plus Swiggy Net Sales; gross sales adds each app's discounts back. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can show too small a discount and a gross sales figure that is too low. A dash means no figures for that day yet.</p></details></div>
+      Zomato and Swiggy are added together unless you pick one: net sales is Zomato Sales (already after its discounts) plus Swiggy Net Sales; gross sales adds each app's discounts back. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can show too small a discount and a gross sales figure that is too low. A dash means no figures for that day yet.</p></details></div></div>
     <div class="act-pick act-bar"><div class="pf-period"><button class="btn light" id="pfPeriod" title="Pick a month, a date range or a quick period"></button>
         <div class="pf-pop" id="pfPop" hidden>
           <div class="pf-presets">${[["tw", "This week"], ["7", "Last 7 days"], ["14", "Last 14 days"], ["30", "Last 30 days"], ["tm", "This month"], ["lm", "Last month"]].map(([k, l]) => `<button class="btn light" data-preset="${k}">${l}</button>`).join("")}</div>
@@ -6624,7 +6634,7 @@ function h2hHtml(d) {
 }
 
 function loaderHtml(kind, msgs) {
-  const sk = kind === "rows"
+  const sk = kind === "table" ? `<div class="ld-table">${`<div>${"<i></i>".repeat(8)}</div>`.repeat(10)}</div>` : kind === "rows"
     ? `<div class="ld-rows">${"<div class=\"ld-row\"><i class=\"ld-thumb\"></i><span><i></i><i></i><i></i></span><i class=\"ld-btn\"></i></div>".repeat(5)}</div>`
     : `<div class="ld-tiles"><i></i><i></i><i></i><i></i></div><div class="ld-cols"><span><i></i><i></i><i></i><i></i></span><span><i></i><i></i><i></i><i></i><i></i></span></div>`;
   return `<div class="ld" data-msgs="${esc(msgs.join("|"))}"><div class="ld-top"><span class="ld-ring"></span><b class="ld-msg">${esc(msgs[0])}</b></div>${sk}</div>`;
