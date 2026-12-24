@@ -4197,6 +4197,7 @@ const PF_METRICS = [
   { key: "ads_pct", label: "Ads % of net sales", kind: "pct", num: "ad_spend", den: "net_sales", lower: true },
 ];
 const pfMetric = () => PF_METRICS.find((m) => m.key === portfolioPage.metric) || PF_METRICS[0];
+const pfShift = (iso, n) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const pfWeekStart = (iso) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 // {value, n}: the figure over days from..to (a ratio is total over total), and how many of those days had figures
@@ -4225,15 +4226,25 @@ function pfDeltaCell(pct, m) {
   return `<span class="${cls}">${pct > 0 ? "+" : ""}${pct.toFixed(0)}%</span>`;
 }
 
+// the change against the same weekday last week: a big arrow and a plain percentage, green when better, red when worse
+function pfChangeCell(pct, m) {
+  if (pct == null) return '<span class="muted">–</span>';
+  const good = m.neutral ? null : m.lower ? pct < 0 : pct > 0;
+  const same = Math.abs(pct) < 0.5, cls = same || good == null ? "pf-flat" : good ? "pf-up" : "pf-down";
+  return `<span class="pf-chg ${cls}">${same ? "▬" : pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(0)}%</span>`;
+}
+
 // one sheet row's figures for the chosen metric and reference day
 function pfRow(client, m, d) {
   const s = client.series, r = d.ref_index;
   const day = r == null ? null : pfDay(s, m, r);
+  const back = r == null ? -1 : d.days.indexOf(pfShift(d.days[r], -7));  // the same weekday last week
+  const lw = back < 0 ? null : pfDay(s, m, back);
   const wtd = r == null ? { value: null, n: 0 } : pfRange(s, m, d.week_from, r);
   const mtd = r == null ? { value: null, n: 0 } : pfRange(s, m, d.month_from, r);
   // a total is compared with the average day; a ratio is already an average, so it is compared as it is
   const avg = (x) => (m.num ? x.value : x.n ? x.value / x.n : null);
-  return { client, day, wtd: wtd.value, mtd: mtd.value, wtdAvg: avg(wtd), mtdAvg: avg(mtd),
+  return { client, day, lw, dl: pfDelta(day, lw), wtd: wtd.value, mtd: mtd.value, wtdAvg: avg(wtd), mtdAvg: avg(mtd),
            dw: pfDelta(day, avg(wtd)), dm: pfDelta(day, avg(mtd)) };
 }
 
@@ -4254,11 +4265,12 @@ function drawPortfolioBody(page) {
     return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}">${pfFmt(v, m)}</td>`;
   }).join("");
   const line = (client, r, cls) => `<tr class="${cls}"><td class="pf-name" title="${esc(client.name)}">${esc(client.name)}</td>
-    <td class="pf-sum">${pfFmt(r.day, m)}</td><td class="pf-sum">${pfFmt(r.wtd, m)}</td><td class="pf-sum">${pfFmt(r.mtd, m)}</td>
+    <td class="pf-sum">${pfFmt(r.day, m)}</td><td class="pf-lw">${pfFmt(r.lw, m)}</td><td class="pf-lw">${pfChangeCell(r.dl, m)}</td><td class="pf-sum">${pfFmt(r.wtd, m)}</td><td class="pf-sum">${pfFmt(r.mtd, m)}</td>
     <td>${m.num ? "–" : pfFmt(r.wtdAvg, m)}</td><td>${m.num ? "–" : pfFmt(r.mtdAvg, m)}</td><td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>${cells(client, r)}</tr>`;
   const refLabel = d.ref_index == null ? "–" : new Date(d.ref + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  const lastWeekLabel = d.ref_index == null ? "–" : new Date(pfShift(d.ref, -7) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   page.querySelector("#pfBody").innerHTML = rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
-      ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>day</small>`)}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
+      ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>the day</small>`)}${th("lw", `${lastWeekLabel}<small>same day last week</small>`, "pf-lw")}${th("dl", "Change<small>vs last week</small>", "pf-lw")}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
       <th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}${dayHead}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "")).join("")}</tbody></table></div>`
     : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>';
@@ -4272,7 +4284,7 @@ function drawPortfolioBody(page) {
 
 async function setPortfolioRef(page, iso) {
   const d = portfolioPage.data, week = pfWeekStart(iso);
-  if (!d.days.includes(week)) { portfolioPage.ref = iso; return loadPortfolio(page); }  // its week began in the month before the figures we hold
+  if (!d.days.includes(week) || !d.days.includes(pfShift(iso, -7))) { portfolioPage.ref = iso; return loadPortfolio(page); }  // its week began in the month before the figures we hold
   Object.assign(d, { ref: iso, ref_index: d.days.indexOf(iso), week_from: d.days.indexOf(week) });
   portfolioPage.ref = iso;
   drawPortfolioBody(page);
@@ -4293,7 +4305,7 @@ async function loadPortfolio(page) {
 }
 
 async function renderPortfolio(page) {
-  page.innerHTML = `<div class="page-head"><h2>Client portfolio</h2><p class="muted">Every client on one sheet, a column for each day. Click a day to compare it with the week and the month so far (weeks run Monday to Sunday).
+  page.innerHTML = `<div class="page-head"><h2>Client portfolio</h2><p class="muted">Every client on one sheet, a column for each day. Click a day to compare it with the same day last week, and with the week and month so far (weeks run Monday to Sunday).
       Zomato and Swiggy are added together unless you pick one: net sales is Zomato sales less its discounts plus Swiggy net sales; gross sales is Zomato sales plus Swiggy net sales and discounts. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can look low. A dash means no figures for that day yet.</p></div>
     <div class="act-pick act-bar"><div class="seg">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>
       <div class="seg">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>

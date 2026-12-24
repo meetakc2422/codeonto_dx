@@ -86,7 +86,7 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     today = today or date.today()
     last = min(month_days(month)[-1], today)
     week_start = ref - timedelta(days=ref.weekday())  # weeks run Monday to Sunday
-    first = min(month, week_start)
+    first = min(month, week_start - timedelta(days=7))  # a week earlier than the week so far: the same weekday last week is compared too
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     index = {d: i for i, d in enumerate(days)}
     from apps.outlets.models import Client
