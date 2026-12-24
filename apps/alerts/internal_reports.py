@@ -31,9 +31,8 @@ SAME_READING = timedelta(minutes=60)  # rows older than this against the platfor
 USUAL_DAYS = 7            # the outlets read on any of these days are the ones today's reading should have
 MISSING_OK = 0.02         # share of them that may be missing (a store the app stopped listing); more means a login failed
 TEMPLATE = "WHATSAPP_TEMPLATE_INTERNAL_SALES"
-# its fixed text still says "Excel" and "internal SocialSpork report": once Meta approves sales_today_by_brand (same five variables, see
-# collector/core/whatsapp_templates.py), set WHATSAPP_TEMPLATE_INTERNAL_SALES to that
-TEMPLATE_DEFAULT = "internal_sales_report"
+# approved by Meta on 24 Dec 2026; its text suits clients too (the older internal_sales_report says "Excel" and "internal")
+TEMPLATE_DEFAULT = "sales_today_by_brand"
 
 
 def reports() -> list[InternalReport]:
