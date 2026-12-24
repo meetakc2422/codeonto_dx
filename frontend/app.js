@@ -4344,7 +4344,7 @@ async function menuOutlet(outlet) {
 const TEAMS = [["gurgaon", "Gurgaon"], ["malviya_nagar", "Malviya Nagar"]];  // our own teams, as on the server (Client.TEAMS)
 const teamOptions = (now, none = "No team") => [["", none], ...TEAMS].map(([k, l]) => `<option value="${k}" ${k === (now || "") ? "selected" : ""}>${l}</option>`).join("");
 const pfInTeam = (c) => !portfolioPage.team || (portfolioPage.team === "none" ? !c.team : c.team === portfolioPage.team);
-const portfolioPage = { team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day", week: true, avgs: false };  // week: day columns of the compared day's week only; avgs: the four average columns
+const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day", week: true, avgs: false };  // week: day columns of the compared day's week only; avgs: the four average columns
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4614,10 +4614,106 @@ async function loadPortfolio(page) {
   drawPortfolioBody(page);
 }
 
+// the two views of the portfolio: the daily sheet, and the month's targets
+const pfTabs = (on) => `<div class="seg pf-tabs">${[["", "Daily figures"], ["targets", "Targets"]].map(([k, l]) => `<button class="btn ${k === on ? "blue" : "light"}" data-pftab="${k}">${l}</button>`).join("")}</div>`;
+function pfTabClicks(page) {
+  page.querySelectorAll("[data-pftab]").forEach((b) => b.addEventListener("click", () => {
+    if (portfolioPage.tab === b.dataset.pftab) return;
+    portfolioPage.tab = b.dataset.pftab;
+    portfolioPage.ask = (portfolioPage.ask || 0) + 1;  // an answer still on its way for the other view is dropped
+    renderPortfolio(page).catch((err) => toast(userMessage(err)));
+  }));
+}
+
+// monthly net sales targets by res ID, divided over the days by weekday, against what was sold
+const targetPage = { month: "", platform: "", open: new Set(), days: new Set(), result: null, ask: 0 };
+async function renderTargets(page) {
+  const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  if (!targetPage.month) targetPage.month = ym(new Date());
+  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Each outlet's monthly net sales target, divided over the days, and how much of it is reached.</p>
+      <details class="muted"><summary>How to read this</summary><p>Download the target sheet, fill in the last column and upload it. The month is divided by weekday: a Monday gets less than a Saturday, following how each outlet and all outlets together sold in the 8 weeks before the month. The days add up to the month's target.
+      Net sales is the same figure as in Daily figures. Today is not counted until it is over. A day whose sales are not in yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
+    <div class="act-pick act-bar"><input type="month" class="pf-month" id="tgMonth" value="${esc(targetPage.month)}">
+      <div class="seg">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === targetPage.platform ? "blue" : "light"}" data-tgplat="${k}">${l}</button>`).join("")}</div>
+      <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button class="btn light" id="tgSheet" title="Every outlet with its res IDs, ready to fill in">Download target sheet</button>
+      <button class="btn blue" id="tgUp">Upload targets</button><input type="file" id="tgFile" accept=".xlsx" hidden></div>
+    <div id="tgResult"></div><div id="tgBody"></div>`;
+  pfTabClicks(page);
+  const again = () => renderPortfolio(page).catch((err) => toast(userMessage(err)));
+  page.querySelector("#tgMonth").addEventListener("change", (e) => { if (e.target.value) { targetPage.month = e.target.value; targetPage.result = null; again(); } });
+  page.querySelectorAll("[data-tgplat]").forEach((b) => b.addEventListener("click", () => { targetPage.platform = b.dataset.tgplat; again(); }));
+  page.querySelector("#tgTeam").addEventListener("change", (e) => {
+    portfolioPage.team = e.target.value;
+    portfolioPage.options.filter((c) => !pfInTeam(c)).forEach((c) => c.brands.forEach((b) => b.outlets.forEach((o) => portfolioPage.pick.delete(o.id))));
+    again();
+  });
+  page.querySelector("#tgSheet").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/targets/sheet", { month: targetPage.month, team: portfolioPage.team }, `sales-targets-${targetPage.month}`));
+  const file = page.querySelector("#tgFile"), up = page.querySelector("#tgUp");
+  up.addEventListener("click", () => file.click());
+  file.addEventListener("change", async () => {
+    if (!file.files[0]) return;
+    const fd = new FormData();
+    fd.append("file", file.files[0]);
+    up.disabled = true; up.textContent = "Uploading…";
+    try {
+      const r = await api("/staff/targets", { month: targetPage.month }, { method: "POST", body: fd });
+      targetPage.result = r;
+      if (r.months.length && !r.months.includes(targetPage.month)) targetPage.month = r.months[0];  // show the month that was uploaded
+      again();
+    } catch (err) { toast(userMessage(err)); up.disabled = false; up.textContent = "Upload targets"; file.value = ""; }
+  });
+  const res = targetPage.result;
+  if (res) page.querySelector("#tgResult").innerHTML = `<div class="card tg-result"><b>${res.saved} target${res.saved === 1 ? "" : "s"} saved</b>${res.removed ? `, ${res.removed} removed` : ""}${res.blank ? ` <span class="muted">· ${res.blank} rows had no target and were left as they are</span>` : ""}
+    ${res.problems.length ? `<p class="pf-down">${res.problems.length} row${res.problems.length === 1 ? " was" : "s were"} not saved:</p><ul>${res.problems.slice(0, 50).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${res.problems.length > 50 ? `<p class="muted">and ${res.problems.length - 50} more</p>` : ""}` : ""}</div>`;
+  const body = page.querySelector("#tgBody"), ask = ++targetPage.ask;
+  body.innerHTML = '<div class="card"><p class="muted">Loading…</p></div>';
+  let d;
+  try { d = await api("/staff/targets", { month: targetPage.month, platform: targetPage.platform, team: portfolioPage.team }); }
+  catch (err) { if (ask === targetPage.ask) body.innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; return; }
+  if (ask === targetPage.ask && body.isConnected) drawTargets(body, d);
+}
+
+function drawTargets(body, d) {
+  const month = new Date(`${d.month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  if (!d.clients.length) {
+    body.innerHTML = `<div class="card empty-state"><h3>No targets for ${esc(month)} yet</h3><p>Press Download target sheet, fill in the last column, and upload it.</p></div>`;
+    return;
+  }
+  const money = (v) => (v == null ? '<span class="muted">–</span>' : `₹${inr.format(Math.round(v))}`);
+  const tone = (p) => (p >= 100 ? "pf-up" : p >= 90 ? "tg-near" : "pf-down");
+  const pct = (p, none = "–") => (p == null ? `<span class="muted">${none}</span>` : `<span class="pf-chg ${tone(p)}">${Math.round(p * 10) / 10}%</span>`);
+  const dayName = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  const last = d.elapsed ? dayName(d.days[d.elapsed - 1]) : "", over = d.elapsed === d.days.length;
+  const cells = (r) => `<td class="pf-sum">${money(r.target)}</td><td>${money(d.elapsed ? r.due : null)}</td><td>${money(r.sold)}${r.missing ? `<small class="tg-gap" title="${r.missing} outlet-day${r.missing === 1 ? "" : "s"} without sales figures: left out of Reached">Some sales not in yet</small>` : ""}</td><td>${pct(r.pct, d.elapsed ? "No sales yet" : "–")}</td>
+    ${d.elapsed ? `<td>${money(r.last_target)}</td><td>${money(r.last_sold)}</td><td>${pct(r.last_pct, "Not in yet")}</td>` : ""}
+    ${over ? "" : `<td>${r.need_day == null ? money(r.plan_day) : r.need_day === 0 ? '<span class="pf-up">Reached</span>' : `<b>${money(r.need_day)}</b><small class="muted">planned ${money(r.plan_day)}</small>`}</td><td>${money(r.likely)}${r.likely != null ? `<small class="muted">${Math.round((100 * r.likely) / r.target)}% of target</small>` : ""}</td>`}`;
+  const cols = 5 + (d.elapsed ? 3 : 0) + (over ? 0 : 2);
+  const strip = (r) => `<tr class="tg-daysrow"><td colspan="${cols}"><div class="tg-days">${r.days.map(([t, a, need, of], i) => `<div class="tg-day ${a == null ? "" : a >= of ? "ok" : "low"}"><b>${esc(dayName(d.days[i]))}</b>
+      <span>Target ${money(a == null ? t : of)}</span>${a != null && t - of > 1 ? '<span class="tg-gap">Some sales not in yet</span>' : ""}${i < d.elapsed ? `<span>${a == null ? "Not in yet" : `Sold ${money(a)}`}</span>` : need == null ? "" : `<span>Now needed ${money(need)}</span>`}</div>`).join("")}</div></td></tr>`;
+  const daysBtn = (k) => `<button class="btn light tg-btn" data-tgdays="${k}">${targetPage.days.has(k) ? "Hide days" : "Day by day"}</button>`;
+  const draw = () => {
+    const rows = d.clients.map((c) => {
+      const open = targetPage.open.has(c.id), k = `c${c.id}`;
+      return `<tr><td class="pf-name"><button class="pf-tog" data-tgopen="${c.id}" aria-label="Show outlets">${open ? "▾" : "▸"}</button><b>${esc(c.name)}</b>${daysBtn(k)}</td>${cells(c)}</tr>${targetPage.days.has(k) ? strip(c) : ""}
+        ${open ? c.outlets.map((o) => `<tr class="pf-outlet"><td class="pf-name pf-oname"><span>${esc(o.name)}</span>${daysBtn(`o${o.id}`)}</td>${cells(o)}</tr>${targetPage.days.has(`o${o.id}`) ? strip(o) : ""}`).join("") : ""}`;
+    }).join("");
+    body.innerHTML = `${d.no_target ? `<p class="muted">${d.no_target} res ID${d.no_target === 1 ? " has" : "s have"} sales this month but no target, and ${d.no_target === 1 ? "is" : "are"} not counted here.</p>` : ""}
+      <div class="pf-wrap"><table class="pf-table tg-table"><thead><tr><th class="pf-name">Client</th><th>${esc(month)} target</th><th>Target so far${last ? `<small>till ${esc(last)}</small>` : ""}</th><th>Net sales so far</th><th>Reached</th>
+      ${d.elapsed ? `<th>Target<small>${esc(last)}</small></th><th>Net sales<small>${esc(last)}</small></th><th>Reached<small>${esc(last)}</small></th>` : ""}${over ? "" : "<th>Needed per day<small>for the days left</small></th><th>Likely month end</th>"}</tr></thead>
+      <tbody>${rows}<tr class="pf-total"><td class="pf-name">All clients (${d.clients.length})${daysBtn("all")}</td>${cells(d.total)}</tr>${targetPage.days.has("all") ? strip(d.total) : ""}</tbody></table></div>`;
+    const flip = (set, k) => { set.has(k) ? set.delete(k) : set.add(k); draw(); };
+    body.querySelectorAll("[data-tgopen]").forEach((b) => b.addEventListener("click", () => flip(targetPage.open, Number(b.dataset.tgopen))));
+    body.querySelectorAll("[data-tgdays]").forEach((b) => b.addEventListener("click", () => flip(targetPage.days, b.dataset.tgdays)));
+  };
+  draw();
+}
+
 async function renderPortfolio(page) {
+  if (portfolioPage.tab === "targets") return renderTargets(page);
   page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Every client on one sheet. Click a day to compare it.</p>
       <details class="muted"><summary>How to read this</summary><p>Every client on one sheet, a column for each day. Click a day to compare it with the same day last week, the same date last month, and the week and month so far (weeks run Monday to Sunday).
-      Zomato and Swiggy are added together unless you pick one: net sales is Zomato Sales (already after its discounts) plus Swiggy Net Sales; gross sales adds each app's discounts back. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can show too small a discount and a gross sales figure that is too low. A dash means no figures for that day yet.</p></details></div></div>
+      Zomato and Swiggy are added together unless you pick one: net sales is Zomato Sales (already after its discounts) plus Swiggy Net Sales; gross sales adds each app's discounts back. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can show too small a discount and a gross sales figure that is too low. A dash means no figures for that day yet.</p></details></div>${pfTabs("")}</div>
     <div class="act-pick act-bar"><div class="pf-period"><button class="btn light" id="pfPeriod" title="Pick a month, a date range or a quick period"></button>
         <div class="pf-pop" id="pfPop" hidden>
           <div class="pf-presets">${[["tw", "This week"], ["7", "Last 7 days"], ["14", "Last 14 days"], ["30", "Last 30 days"], ["tm", "This month"], ["lm", "Last month"]].map(([k, l]) => `<button class="btn light" data-preset="${k}">${l}</button>`).join("")}</div>
@@ -4647,6 +4743,7 @@ async function renderPortfolio(page) {
         </div></div>
       <button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
     <div id="pfBody"></div>`;
+  pfTabClicks(page);
   page.querySelector("#pfMetrics").addEventListener("change", (e) => { portfolioPage.metric = e.target.value; drawPortfolioBody(page); });
   page.querySelectorAll("[data-platform]").forEach((b) => b.addEventListener("click", () => {
     if (portfolioPage.platform === b.dataset.platform && !portfolioPage.split) return;
