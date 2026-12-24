@@ -288,7 +288,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${SHOW_CONSULT ? navLink("consult", "Consultations") : ""}<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${navLink("internal_menu", "Menu & Discounts")}${navLink("reports_control", "Reports control")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${navLink("internal_menu", "Menu & Discounts")}${navLink("reports_control", "Reports control")}<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${SHOW_CONSULT ? navLink("consult", "Consultations") : ""}`;
   $("#sidebar").innerHTML = html;
 }
 
