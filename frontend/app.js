@@ -4183,7 +4183,7 @@ async function menuOutlet(outlet) {
 
 // ---------- staff: which clients open the reports we send ----------
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
-const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false };
+const portfolioPage = { month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true } };
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4269,8 +4269,11 @@ function drawPortfolioBody(page) {
     return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}">${pfFmt(v, m)}</td>`;
   }).join("");
   const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id);
-  const outletMain = (o) => [o.outlet, o.area && o.area.toLowerCase() !== (o.outlet || "").toLowerCase() ? o.area : ""].filter(Boolean).join(" · ") || o.name;
-  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}</span><small>${esc([outlet.brand, outlet.city].filter(Boolean).join(" · "))}</small></td>`
+  const outletMain = (o) => { const b = o.brand || "", n = o.outlet || ""; return n && b && !n.toLowerCase().includes(b.toLowerCase()) && !b.toLowerCase().includes(n.toLowerCase()) ? `${b} · ${n}` : n || b || o.name; };
+  const sh = portfolioPage.show, pl = portfolioPage.platform;
+  const outletDetail = (o) => [sh.sub && o.area, sh.city && o.city,
+    sh.ids && [(!pl || pl === "zomato") && o.zomato_id ? `Zomato ${o.zomato_id}` : "", (!pl || pl === "swiggy") && o.swiggy_id ? `Swiggy ${o.swiggy_id}` : ""].filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
+  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}</span>${outletDetail(outlet) ? `<small>${esc(outletDetail(outlet))}</small>` : ""}</td>`
     : `<td class="pf-name" title="${esc(client.name)}">${client.outlets?.length ? `<button class="pf-tog" data-tog="${client.id}" title="${isOpen(client) ? "Hide" : "Show"} this client's ${client.outlets.length} outlet${client.outlets.length === 1 ? "" : "s"}">${isOpen(client) ? "▾" : "▸"}</button>` : ""}${esc(client.name)}${client.outlets?.length ? ` <small class="muted">${client.outlets.length}</small>` : ""}</td>`;
   const line = (client, r, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}
     <td class="pf-sum">${pfFmt(r.day, m)}</td><td class="pf-lw">${pfFmt(r.lw, m)}</td><td class="pf-lw">${pfChangeCell(r.dl, m)}</td><td class="pf-lm">${pfFmt(r.lm, m)}</td><td class="pf-lm">${pfChangeCell(r.dlm, m)}</td><td class="pf-sum">${pfFmt(r.wtd, m)}</td><td class="pf-sum">${pfFmt(r.mtd, m)}</td>
@@ -4301,6 +4304,8 @@ function drawPortfolioBody(page) {
   }));
   const allBtn = page.querySelector("#pfOutlets");
   if (allBtn) allBtn.textContent = portfolioPage.all ? "Hide all outlets" : "Show all outlets";
+  const s = portfolioPage.show, every = s.ids && s.sub && s.city;
+  page.querySelectorAll("[data-show]").forEach((b) => { const k = b.dataset.show, on = k === "all" ? every : s[k]; b.classList.toggle("blue", on); b.classList.toggle("light", !on); });
 }
 
 async function setPortfolioRef(page, iso) {
@@ -4331,7 +4336,8 @@ async function renderPortfolio(page) {
     <div class="act-pick act-bar"><div class="seg">${PF_METRICS.map((x) => `<button class="btn ${x.key === portfolioPage.metric ? "blue" : "light"}" data-metric="${x.key}">${x.label}</button>`).join("")}</div>
       <div class="seg">${[["", "All"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === portfolioPage.platform ? "blue" : "light"}" data-platform="${k}">${l}</button>`).join("")}</div>
       <input type="month" id="pfMonth" class="pf-month"><input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}">
-      <button class="btn light" id="pfOutlets">Show all outlets</button><button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
+      <button class="btn light" id="pfOutlets">Show all outlets</button>
+      <div class="seg" title="What to show under each outlet's name"><span class="muted" style="align-self:center;padding:0 6px">Outlet details</span>${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div><button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
     <div id="pfBody"></div>`;
   page.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => {
     portfolioPage.metric = b.dataset.metric;
@@ -4345,6 +4351,11 @@ async function renderPortfolio(page) {
     loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; });
   }));
   page.querySelector("#pfOutlets").addEventListener("click", () => { portfolioPage.all = !portfolioPage.all; portfolioPage.open.clear(); drawPortfolioBody(page); });
+  page.querySelectorAll("[data-show]").forEach((b) => b.addEventListener("click", () => {
+    const s = portfolioPage.show, k = b.dataset.show;
+    if (k === "all") { const on = !(s.ids && s.sub && s.city); s.ids = s.sub = s.city = on; } else s[k] = !s[k];
+    drawPortfolioBody(page);
+  }));
   page.querySelector("#pfXlsx").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx",
     { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }, "client-portfolio"));
   page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
