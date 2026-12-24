@@ -3315,7 +3315,7 @@ async function renderReportsControl(page) {
   const when = (v) => (v ? new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }) : "");
   const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
   const snap = (name, x, at) => x.read
-    ? `<div class="rc-snap"><b>${name}</b><span>${inr(x.sales)} · ${x.orders.toLocaleString("en-IN")} orders · ${x.trading} of ${x.outlets} outlets trading</span><span class="muted">read ${when(x.taken_at)}${x.evening ? "" : " · <b>not the evening reading yet</b>"}</span></div>`
+    ? `<div class="rc-snap"><b>${name}</b><span>${inr(x.sales)} · ${x.orders.toLocaleString("en-IN")} orders · ${x.trading} of ${x.outlets} outlets trading</span><span class="muted">read ${when(x.taken_at)}${x.evening ? "" : " · <b>not the evening reading yet</b>"}${x.whole ? "" : ` · <b>only ${x.outlets} of ${x.expected} outlets were read, so this total is not sent</b>`}</span></div>`
     : `<div class="rc-snap"><b>${name}</b><span class="muted">Nothing read yet today. The collector task reads it at ${at}.</span></div>`;
   const card = (r) => `<div class="card rc-card" data-slug="${esc(r.slug)}" style="margin-bottom:14px">
       <div class="card-head"><h3>${esc(r.name)} <span class="pill ${r.is_active ? "good" : "muted"}">${r.is_active ? "On" : "Off"}</span></h3>
@@ -3323,7 +3323,7 @@ async function renderReportsControl(page) {
       <p class="muted">For the SocialSpork team only, never sent to clients. WhatsApp message with today's sales so far across every outlet we manage, Zomato and Swiggy shown apart (each app's own sales figure for the day so far).</p>
       <div class="rc-row"><label>Send at (India time)<input type="time" data-rc-time value="${esc(r.send_time)}"></label>
         <button class="btn light" data-rc-save>Save time</button>
-        <span class="muted">The collector reads both apps at ${esc(r.collector_time)}. If one is missing 30 minutes after the send time, the message goes without it and says so.</span></div>
+        <span class="muted">The collector reads both apps at ${esc(r.collector_time)}. and again at 19:58 and 20:15 in case a login failed. A total with outlets missing is never sent: the message waits up to 30 minutes for a full reading, then goes without that app's figure and says so.</span></div>
       <h4 style="margin:14px 0 6px">Figures read today</h4>${snap("Zomato", r.zomato, r.collector_time)}${snap("Swiggy", r.swiggy, r.collector_time)}
       <h4 style="margin:14px 0 6px">Message as it would go now</h4><pre class="rc-preview">${esc(r.preview)}</pre>
       <h4 style="margin:14px 0 6px">Who gets it</h4>

@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 from rest_framework.test import APIClient
 
 from apps.masters.models import Industry
-from apps.outlets.models import Brand, BrandOutlet, Client
+from apps.outlets.models import Brand, BrandOutlet, Client, ZomatoOutlet
 
 from . import internal_reports as ir
 from .models import InternalReport, InternalReportRecipient, InternalReportSend, SalesSnapshot
@@ -97,6 +97,56 @@ class InternalReportTests(TestCase):
         send.assert_not_called()
         ir.run(at(20, 31))
         self.assertEqual(send.call_args.args[2][2], "figures not available")
+
+    def usual(self, *outlets):
+        """What was read yesterday, so what today's reading should have."""
+        for i, o in enumerate(outlets):
+            o.zomato = ZomatoOutlet.objects.create(res_id=str(900 + i), name="x")
+            o.save()
+            SalesSnapshot.objects.create(outlet=o, platform="zomato", day=DAY - timedelta(days=1), taken_at=at(19, 50) - timedelta(days=1), sales=1, orders=1)
+
+    @patch.object(ir, "_whatsapp", return_value=None)
+    def test_a_total_with_a_logins_outlets_missing_is_never_sent(self, send):
+        self.usual(self.o1, self.o2)
+        self.snap(self.o1, "zomato", 10000, 20)
+        self.snap(self.o1, "swiggy", 3000, 6)
+        InternalReport.objects.filter(pk=self.report.pk).update(is_active=True)
+        self.assertIn("waiting for zomato", ir.run(at(20, 0))[0])
+        ir.run(at(20, 31))
+        params = send.call_args.args[2]
+        self.assertEqual(params[1], "figures not available, only 1 of 2 outlets could be read")
+        self.assertIn("₹3,000", params[2])
+        self.assertNotIn("10,000", " ".join(params))
+        outlets = [[c.value for c in r] for r in load_workbook(BytesIO(ir.excel_bytes(DAY, True)))["Outlets"].iter_rows()]
+        self.assertEqual(outlets[1][4:8], [None, None, None, 3000])  # held back in the Excel too, as blanks and not zeros
+
+    @patch.object(ir, "_whatsapp", return_value=None)
+    def test_an_outlet_left_over_from_an_earlier_reading_counts_as_missing_until_read_again(self, send):
+        self.usual(self.o1, self.o2)
+        self.snap(self.o1, "zomato", 10000, 20)
+        old = self.snap(self.o2, "zomato", 700, 1, at(11, 20))
+        self.snap(self.o1, "swiggy", 3000, 6)
+        InternalReport.objects.filter(pk=self.report.pk).update(is_active=True)
+        self.assertIn("waiting for zomato", ir.run(at(20, 0))[0])
+        SalesSnapshot.objects.filter(pk=old.pk).update(sales=5000, taken_at=at(20, 15))
+        ir.run(at(20, 20))
+        self.assertIn("₹15,000", send.call_args.args[2][1])
+
+    @patch.object(ir, "_whatsapp", return_value=None)
+    def test_the_real_send_never_uses_a_daytime_reading_but_a_test_does(self, send):
+        self.both(when=at(11, 20))
+        InternalReport.objects.filter(pk=self.report.pk).update(is_active=True)
+        ir.send_test(self.report, "919800000001", at(11, 25))
+        self.assertIn("₹15,000", send.call_args.args[2][1])
+        ir.run(at(20, 31))
+        self.assertEqual(send.call_args.args[2][1], "figures not available, last read at 11:20 AM")
+
+    def test_a_stray_missing_outlet_is_mentioned_not_blocking(self):
+        f = {"missing": 7, "expected": 380, "outlets": 373, "sales": 1.0, "orders": 1, "aov": 1, "trading": 1, "rejecting": 0, "taken_at": at(19, 50)}
+        self.assertTrue(ir.whole(f))
+        self.assertFalse(ir.whole({**f, "missing": 8}))
+        with patch.object(ir, "platform_figures", side_effect=lambda d, p: f if p == "zomato" else None):
+            self.assertIn("Zomato: 7 of 380 outlets could not be read", ir.compose(DAY)["params"][3])
 
     @patch.object(ir, "_whatsapp", return_value="HTTP 400: nope")
     def test_failures_are_logged_and_retried_a_few_times_only(self, send):

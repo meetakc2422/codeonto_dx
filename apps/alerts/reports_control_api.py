@@ -37,7 +37,7 @@ def _snap(f: dict | None) -> dict:
     if not f:
         return {"read": False}
     return {"read": True, "taken_at": f["taken_at"], "outlets": f["outlets"], "trading": f["trading"], "sales": round(f["sales"]),
-            "orders": f["orders"], "evening": ir.fresh(f)}
+            "orders": f["orders"], "evening": ir.fresh(f), "whole": ir.whole(f), "expected": f["expected"]}
 
 
 def _row(r: InternalReport, today) -> dict:
