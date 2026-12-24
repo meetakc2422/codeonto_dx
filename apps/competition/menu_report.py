@@ -12,6 +12,8 @@ from openpyxl.styles import Font
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
+from apps.consult.models import ZomatoMenuScore
+from apps.metrics.models import MetricDaily
 from apps.metrics.report import keep_shared_pdf
 from apps.outlets.models import BrandOutlet
 from apps.outlets.staff_api import IsStaff
@@ -37,6 +39,18 @@ def _sheet(wb, title, head, rows, widths):
     return ws
 
 
+def _scores(outlet_ids) -> dict:
+    """{(outlet id, app): (score, what top restaurants nearby score or None, the day it is from)}: Zomato's own score where the collector has
+    it, else the figure in the daily business report; Swiggy's from its business report (the latest day each outlet has)."""
+    out = {}
+    for m in ZomatoMenuScore.objects.filter(outlet_id__in=outlet_ids).order_by("-day"):
+        out.setdefault((m.outlet_id, "zomato"), (m.score, m.area_top, m.day))
+    for outlet_id, platform, day, value in (MetricDaily.objects.filter(outlet_id__in=outlet_ids, kpi__code="menu_score", platform_id__in=("zomato", "swiggy"))
+                                            .order_by("-metric_date").values_list("outlet_id", "platform_id", "metric_date", "value")):
+        out.setdefault((outlet_id, platform), (round(float(value)) if value is not None else None, None, day))
+    return out
+
+
 def build() -> tuple[bytes, str]:
     """(the Excel file, the summary text) for every watched outlet as the last menu check left it."""
     d = _overview()
@@ -46,9 +60,19 @@ def build() -> tuple[bytes, str]:
     wb.remove(wb.active)
     red = lambda o: o["no_photo"] or o["no_desc"] or o["changes"]
     ordered = sorted(outlets.values(), key=lambda o: (not red(o), o["brand"], o["name"]))
-    _sheet(wb, "Outlets", ["Client", "Brand", "Outlet", "Dishes without a photo", "Dishes without a description", "Open changes", "Status", "Last checked"],
-           [[names[o["id"]].brand.client.name, o["brand"], o["name"], o["no_photo"], o["no_desc"], o["changes"], "Needs attention" if red(o) else "All good",
-             o["checked_at"].replace(tzinfo=None) if o["checked_at"] else None] for o in ordered], (24, 24, 34, 14, 16, 12, 16, 18))
+    scores = _scores(list(outlets))
+    rows = []
+    for o in ordered:
+        row = [names[o["id"]].brand.client.name, o["brand"], o["name"]]
+        for app in ("zomato", "swiggy"):
+            sc = scores.get((o["id"], app))
+            a = o["apps"].get(app)
+            row += [sc[0] if sc else None, sc[1] if sc else None, a["no_photo"] if a else None, a["no_desc"] if a else None, a["changes"] if a else None]
+        rows.append(row + ["Needs attention" if red(o) else "All good", o["checked_at"].replace(tzinfo=None) if o["checked_at"] else None])
+    _sheet(wb, "Outlets", ["Client", "Brand", "Outlet",
+                           "Zomato menu score", "Zomato: top nearby", "Zomato: no photo", "Zomato: no description", "Zomato: changes",
+                           "Swiggy menu score", "Swiggy: top nearby", "Swiggy: no photo", "Swiggy: no description", "Swiggy: changes",
+                           "Status", "Last checked"], rows, (24, 24, 34, 11, 11, 11, 13, 11, 11, 11, 11, 13, 11, 16, 18))
     dishes = []
     for m in OutletMenu.objects.filter(outlet_id__in=outlets).order_by("platform"):
         o = outlets[m.outlet_id]

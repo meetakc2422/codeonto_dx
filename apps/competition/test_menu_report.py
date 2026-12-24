@@ -26,6 +26,15 @@ class MenuReportShare(TestCase):
         OutletMenu.objects.create(outlet=self.ok, platform="zomato", checked_at=now(), items={"1": {"name": "Ramen", "photo": True, "desc": True}})
         OutletMenu.objects.create(outlet=self.bad, platform="zomato", checked_at=now(), items={"1": {"name": "Gyoza", "photo": False, "desc": True}})
         MenuChange.objects.create(outlet=self.bad, platform="zomato", item_id="1", dish="Gyoza", kind="price", old="200", new="250", seen_at=now())
+        from datetime import date
+
+        from apps.consult.models import ZomatoMenuScore
+        from apps.masters.models import Kpi, Module, Platform
+        from apps.metrics.models import MetricDaily
+
+        ZomatoMenuScore.objects.create(outlet=self.bad, day=date.today(), score=72, area_top=85, fetched_at=now())
+        kpi = Kpi.objects.filter(code="menu_score").first() or Kpi.objects.create(code="menu_score", name="Menu Score", module=Module.objects.first(), unit="percent", aggregation="weighted_avg")
+        MetricDaily.objects.create(outlet=self.bad, platform_id="swiggy", kpi=kpi, metric_date=date.today(), value=55)
         self.api = APIClient()
         self.api.force_authenticate(get_user_model().objects.create_user("ops", password="x", is_staff=True))
 
@@ -42,6 +51,10 @@ class MenuReportShare(TestCase):
             self.assertIn("attachment", f["Content-Disposition"])
             wb = load_workbook(io.BytesIO(b"".join(f.streaming_content)))
         outlets = list(wb["Outlets"].values)
+        self.assertEqual(outlets[0][3:6], ("Zomato menu score", "Zomato: top nearby", "Zomato: no photo"))
+        self.assertEqual([x[3:5] for x in outlets[1:]], [(72, 85), (None, None)])  # the outlet with a saved score
+        self.assertEqual(outlets[1][5], 1)  # Gyoza has no photo on Zomato
+        self.assertEqual(outlets[1][8], 55)  # Swiggy score from the business report
         self.assertEqual([x[2].split(" · ")[1] for x in outlets[1:]], ["Bad", "Good"])  # the one needing attention first
         self.assertEqual([x[3] for x in wb["Dishes to fix"].values][1:], ["Gyoza"])
         self.assertEqual([x[4] for x in wb["Open changes"].values][1:], ["Price changed"])
