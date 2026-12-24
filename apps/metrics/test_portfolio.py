@@ -144,7 +144,7 @@ class PortfolioTests(TestCase):
         wb = load_workbook(io.BytesIO(r.content))
         self.assertEqual(wb.sheetnames[:3], ["Net sales", "Gross sales", "Orders"])
         self.assertEqual(len(wb.sheetnames), 9)
-        rows = list(wb["Net sales"].iter_rows(min_row=3, values_only=True))
+        rows = [x for x in wb["Net sales"].iter_rows(min_row=3, values_only=True) if x[7] is not None or x[0] == "Client"]  # without each block's name band
         self.assertEqual(rows[0][:8], ("Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID", "Platform"))
         body = {(x[0], x[4], x[7]): x for x in rows[1:]}
         day, wtd = 8, 13
@@ -161,7 +161,9 @@ class PortfolioTests(TestCase):
         self.assertNotIn("Demo Co", {k[0] for k in body})
         self.assertEqual(rows[1][0], "All clients (1)")  # Beta Cafe has only a November figure
         # a ratio sheet is a ratio, not a sum
-        roas = {(x[0], x[4], x[7]): x for x in wb["Ad return"].iter_rows(min_row=4, values_only=True)}
+        roas = {(x[0], x[4], x[7]): x for x in wb["Ad return"].iter_rows(min_row=4, values_only=True) if x[7]}
+        band = [x[0] for x in wb["Ad return"].iter_rows(min_row=4, max_row=4, values_only=True)]
+        self.assertEqual(band, ["Ad return"])  # each block starts with the data point's name
         self.assertAlmostEqual(roas[("Alpha Foods", "All outlets", "Total")][8], 5.0)
         self.assertAlmostEqual(roas[("Alpha Foods", "All outlets", "Zomato")][8], 5.0)
         self.assertIsNone(roas[("Alpha Foods", "All outlets", "Swiggy")][8])  # Swiggy ran no ads
@@ -174,4 +176,4 @@ class PortfolioTests(TestCase):
         c = APIClient()
         c.force_authenticate(self.user)
         wb = load_workbook(io.BytesIO(c.get("/api/staff/portfolio/xlsx", {"month": "2026-12", "date": "2026-12-16", "platform": "swiggy"}).content))
-        self.assertEqual({x[7] for x in wb["Net sales"].iter_rows(min_row=4, values_only=True)}, {"Total"})
+        self.assertEqual({x[7] for x in wb["Net sales"].iter_rows(min_row=4, values_only=True)} - {None}, {"Total"})

@@ -217,7 +217,7 @@ def portfolio_xlsx(request):
 
     from django.http import HttpResponse
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill
+    from openpyxl.styles import Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
 
     if not is_staff(request.user):
@@ -234,6 +234,7 @@ def portfolio_xlsx(request):
     last_month = prev.replace(day=min(date.fromisoformat(d["ref"]).day, prev.day)).isoformat()
     fmt = {"inr": "#,##0", "count": "#,##0", "pct": '0.0"%"', "x": '0.00"x"'}
     head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0B1229")
+    side = Side(style="medium", color="0B1229")
     wb = Workbook()
     wb.remove(wb.active)
     month_days_idx = list(range(d["month_from"], len(days)))
@@ -251,6 +252,12 @@ def portfolio_xlsx(request):
 
         def put(client_name, parts, rows, bold=False):
             """One entity (the whole list, a client or an outlet) as a Total row, with its Zomato and Swiggy rows underneath."""
+            ws.append([label])  # the data point's name, as a band over the block
+            band = ws.max_row
+            ws.merge_cells(start_row=band, start_column=1, end_row=band, end_column=8)
+            for col in range(1, 9 + 11 + len(month_days_idx)):
+                ws.cell(row=band, column=col).fill = PatternFill("solid", fgColor="DCE6F5")
+            ws.cell(row=band, column=1).font = Font(bold=True, color="0B1229")
             for who, series in rows:
                 f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
                 per_day = [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
@@ -266,6 +273,12 @@ def portfolio_xlsx(request):
                     else:
                         c.font = Font(color="475569")
                         c.fill = PatternFill("solid", fgColor="F8FAFC" if who == "Zomato" else "FFF8F1")
+            last = 9 + 11 + len(month_days_idx) - 1
+            for rr in range(band, ws.max_row + 1):  # a box round the whole block
+                for col in range(1, last + 1):
+                    c = ws.cell(row=rr, column=col)
+                    c.border = Border(left=side if col == 1 else None, right=side if col == last else None,
+                                      top=side if rr == band else None, bottom=side if rr == ws.max_row else None)
 
         def rows_of(total, plats):
             rows = [("Total", total)]
