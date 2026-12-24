@@ -82,8 +82,14 @@ class DiningReviewReportTests(TestCase):
         params = send.call_args.args[2]
         self.assertEqual(params[0], "12 dining reviews of 3 stars or below")
         self.assertLess(len(params[4]), 450)
-        shown = params[4].count("star,")
+        shown = params[4].count("★ by Asha,")
         self.assertIn(f"+{12 - shown} more", params[4])
+
+    def test_whatsapp_bullets_name_the_customer(self):
+        self.review(rating=3, body="Bad toast\nCold | coffee")
+        self.review(outlet=self.noida, rating=1, body="")
+        text = dining_reviews.whatsapp_text(dining_reviews.low_reviews([self.cp.id, self.noida.id], NOW.date() - timedelta(days=1)))
+        self.assertEqual(text, '• Noida: 1★ by Asha, "No comment, rating only" • CP: 3★ by Asha, "Bad toast Cold | coffee"')
 
     def test_the_setting_can_be_saved_from_the_page(self):
         from apps.alerts.recipients_api import TOGGLES

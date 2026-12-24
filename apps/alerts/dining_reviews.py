@@ -48,17 +48,20 @@ def _title(rows) -> str:
 
 
 def whatsapp_text(rows: list[Review]) -> str:
-    """As many reviews as fit, the lowest rated first, then how many more."""
+    """As many reviews as fit, the lowest rated first, then how many more. Bullets on one line: WhatsApp refuses line breaks
+    inside a template's values. The brand is named only when there are several (the message already names a single one)."""
+    many = len({r.outlet.brand_id for r in rows}) > 1
     lines, used = [], 0
     ordered = sorted(rows, key=lambda r: (r.rating, _name(r)))
     for i, r in enumerate(ordered):
-        line = f"{_name(r)}: {float(r.rating):g} star, \"{_flat(_said(r), 110)}\""
-        if lines and used + len(line) + 15 > WHATSAPP_CHARS:
-            lines.append(f"+{len(ordered) - i} more")
+        where = _name(r) if many else r.outlet.area or r.outlet.outlet_name
+        line = f"• {where}: {float(r.rating):g}★ by {_flat(r.author_name or 'a customer', 30)}, \"{_flat(_said(r), 110)}\""
+        if lines and used + len(line) + 12 > WHATSAPP_CHARS:
+            lines.append(f"• +{len(ordered) - i} more")
             break
         lines.append(line)
-        used += len(line) + 3
-    return "\n".join(lines)
+        used += len(line) + 1
+    return " ".join(lines)
 
 
 def render(rows: list[Review], who: str, day: date) -> tuple[str, str, str]:
