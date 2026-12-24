@@ -234,6 +234,7 @@ def figures(series, days, key, ratio, kind, ref_index, week_from, month_from):
 def portfolio_xlsx(request):
     """The portfolio page as Excel: one sheet per figure (net sales, gross sales, orders, ...), each with a row per client and, under it,
     a row per outlet, with the same columns as the page and a column for every day of the month."""
+    from copy import copy
     from io import BytesIO
 
     from django.http import HttpResponse
@@ -259,10 +260,26 @@ def portfolio_xlsx(request):
     head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0B1229")
     side = Side(style="medium", color="0B1229")
     wb = Workbook()
-    wb.remove(wb.active)
+    scratch = wb.active  # a sheet to make cell styles on, removed again before saving
     range_from = days.index(start.isoformat()) if start else None
+    styles = {}
+
+    def style(look, role, nf, last):
+        """A cell style, made once and shared: setting fonts, fills and borders cell by cell is far too slow for a whole portfolio."""
+        key = (look, role, nf, last)
+        if key not in styles:
+            c = scratch.cell(row=1, column=1)
+            c.font = Font(bold=look in ("total", "total_g", "band"), color="475569" if look in ("zomato", "swiggy") else "0B1229")
+            fill = {"band": "DCE6F5", "total_g": "EAF7EF", "zomato": "F8FAFC", "swiggy": "FFF8F1"}.get(look)
+            c.fill = PatternFill("solid", fgColor=fill) if fill else PatternFill()
+            c.border = Border(top=side if look == "band" else None, bottom=side if last else None)
+            c.number_format = "General" if role == "text" or nf is None else "+0%;-0%;0%" if role == "pct" else nf
+            styles[key] = copy(c._style)
+        return styles[key]
+
     month_days_idx = list(range(range_from, r + 1)) if start else list(range(d["month_from"], len(days)))
     extra = ["Range total", "Range avg per day"] if start else []
+    ncols = 8 + 11 + len(extra) + len(month_days_idx)
     for key, label, kind, ratio in XLSX_METRICS:
         ws = wb.create_sheet(label[:31])
         ws.append([f"{label}, " + (f"{long(start.isoformat())} to {long(ref.isoformat())}" if start else month.strftime("%B %Y")) + f", compared on {long(d['ref'])}" + (f" ({platform.title()} only)" if platform else " (Zomato and Swiggy)")])
@@ -276,36 +293,22 @@ def portfolio_xlsx(request):
         ws.freeze_panes = "I4"
 
         def put(client_name, parts, rows, bold=False):
-            """One entity (the whole list, a client or an outlet) as a Total row, with its Zomato and Swiggy rows underneath."""
-            ws.append([label])  # the data point's name, as a band over the block
-            band = ws.max_row
-            ws.merge_cells(start_row=band, start_column=1, end_row=band, end_column=8)
-            for col in range(1, 9 + 11 + len(extra) + len(month_days_idx)):
-                ws.cell(row=band, column=col).fill = PatternFill("solid", fgColor="DCE6F5")
-            ws.cell(row=band, column=1).font = Font(bold=True, color="0B1229")
-            for who, series in rows:
+            """One entity (the whole list, a client or an outlet) as a band naming the data point, then a Total row with its Zomato and Swiggy rows underneath."""
+            ws.append([label] + [None] * (ncols - 1))  # the name sits in the first cell and reads across the empty ones next to it
+            row = ws._current_row
+            for col in range(1, ncols + 1):
+                ws.cell(row=row, column=col)._style = style("band", "text", None, False)
+            for n, (who, series) in enumerate(rows):
                 f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
                 per_day = [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
                 span = _range(series, key, ratio, kind, range_from, r) if start else None
                 more = [] if not start else [span[0], None if ratio else (span[0] / span[1] if span[1] else None)]
                 ws.append([client_name, *parts, who, *f, *more, *per_day])
-                row = ws.max_row
-                for col in range(9, 9 + 11 + len(more) + len(per_day)):
-                    ws.cell(row=row, column=col).number_format = "+0%;-0%;0%" if col in (11, 13, 18, 19) else fmt[kind]
-                for c in ws[row]:
-                    if who == "Total":
-                        c.font = Font(bold=True)
-                        if bold:
-                            c.fill = PatternFill("solid", fgColor="EAF7EF")
-                    else:
-                        c.font = Font(color="475569")
-                        c.fill = PatternFill("solid", fgColor="F8FAFC" if who == "Zomato" else "FFF8F1")
-            last = 9 + 11 + len(extra) + len(month_days_idx) - 1
-            for rr in range(band, ws.max_row + 1):  # a box round the whole block
-                for col in range(1, last + 1):
-                    c = ws.cell(row=rr, column=col)
-                    c.border = Border(left=side if col == 1 else None, right=side if col == last else None,
-                                      top=side if rr == band else None, bottom=side if rr == ws.max_row else None)
+                last = n == len(rows) - 1
+                look = ("total_g" if bold else "total") if who == "Total" else who.lower()
+                row = ws._current_row
+                for col in range(1, ncols + 1):
+                    ws.cell(row=row, column=col)._style = style(look, "text" if col < 9 else "pct" if col in (11, 13, 18, 19) else "value", fmt[kind], last)
 
         def rows_of(total, plats):
             rows = [("Total", total)]
@@ -324,6 +327,7 @@ def portfolio_xlsx(request):
             ws.column_dimensions[col].width = w
         for i in range(9, 20 + len(extra) + len(month_days_idx)):
             ws.column_dimensions[get_column_letter(i)].width = 16 if i < 20 + len(extra) else 12
+    wb.remove(scratch)
     buf = BytesIO()
     wb.save(buf)
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
