@@ -3989,7 +3989,10 @@ function menuCard(attr, title, rows, sub) {
     if (!read_.length) return "";
     const total = (k) => read_.reduce((n, a) => n + a[k], 0), name = p === "zomato" ? "Zomato" : "Swiggy";
     const wrong = [total("changes") && `${total("changes")} changed`, total("no_photo") && `${total("no_photo")} without a photo`, total("no_desc") && `${total("no_desc")} without a description`].filter(Boolean).join(", ");
-    return `<span class="mn-app ${wrong ? "mn-wrong" : "mn-fine"}"><img class="pill-icon" src="assets/${p}.png" alt="${name}" title="${name}">${wrong || "All good"}</span>`;
+    // Zomato's own menu score: one outlet's, or the average of those the brand has a score for
+    const sc = p === "zomato" ? rows.map((r) => r.zomato_score).filter(Boolean) : [];
+    const score = sc.length ? `<b class="mn-sc" title="Zomato menu score${sc.length > 1 ? `, average of ${sc.length} of ${rows.length} outlets` : ""}${sc[0].top && sc.length === 1 ? ` · top nearby ${sc[0].top}` : ""}">Score ${Math.round(sc.reduce((n, x) => n + x.score, 0) / sc.length)}</b> · ` : "";
+    return `<span class="mn-app ${wrong ? "mn-wrong" : "mn-fine"}"><img class="pill-icon" src="assets/${p}.png" alt="${name}" title="${name}">${score}${wrong || "All good"}</span>`;
   }).join("");
   return `<button class="mn-card mn-${state_}" ${attr}><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}${said || "<span>Not checked yet</span>"}</button>`;
 }
@@ -4145,7 +4148,7 @@ async function menuOutlet(outlet) {
     ${rows.map((c) => `<tr><td>${esc(c.dish)}<div class="muted">${PN[c.platform]}</div></td><td>${LOST[c.kind] || esc(c.kind)}</td><td>${was(c)}</td>
       <td class="nowrap">${closed ? `${c.closed_how === "ok" ? "Marked OK" : "Back on the menu"}<div class="muted">${timeAgo(c.fixed_at)}</div>` : timeAgo(c.seen_at)}</td>
       <td>${closed ? "" : `<button class="btn light" data-ok="${c.id}" title="The change was meant">It's fine</button>`}</td></tr>`).join("")}</tbody></table></div>`;
-  const gaps = (a) => `<h4 class="act-sub">${PN[a.platform]}: without a photo or description <span class="muted">checked ${timeAgo(a.checked_at)}</span></h4>
+  const gaps = (a) => `<h4 class="act-sub">${PN[a.platform]}: without a photo or description <span class="muted">checked ${timeAgo(a.checked_at)}</span>${a.score ? ` <span class="muted">· menu score <b>${a.score.score}</b>${a.score.top ? ` (top nearby ${a.score.top})` : ""}</span>` : ""}</h4>
     ${a.dishes.length ? `<div class="table-wrap"><table class="ov-table"><thead><tr><th>Dish</th><th>Photo</th><th>Description</th><th>Note</th></tr></thead><tbody>
     ${a.dishes.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.photo ? '<b class="ld-weak">Missing</b>' : "Yes"}</td><td>${x.desc ? '<b class="ld-weak">Missing</b>' : "Yes"}</td>
       <td><div class="mn-noterow" data-app="${a.platform}" data-dish="${esc(x.name)}"><input type="text" class="mn-note" maxlength="500" placeholder="Add a note" aria-label="Note for ${esc(x.name)}" value="${esc(x.note)}">

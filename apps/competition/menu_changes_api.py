@@ -44,8 +44,14 @@ def _overview() -> dict:
     watched = MenuWatch.objects.values("outlet_id")
     for o in BrandOutlet.objects.filter(is_active=True, id__in=watched).select_related("brand").order_by("brand__name", "outlet_name"):
         out[o.id] = {"id": o.id, "brand_id": o.brand_id, "brand": o.brand.name, "name": o.display_name,
-                     "checked_at": None, "no_photo": 0, "no_desc": 0, "changes": 0, "apps": {}}
+                     "checked_at": None, "no_photo": 0, "no_desc": 0, "changes": 0, "apps": {}, "zomato_score": None}
     menus = list(OutletMenu.objects.filter(outlet_id__in=out))
+    # Zomato's own menu score, the latest the collector saved for each outlet (what top restaurants nearby score comes with it)
+    from apps.consult.models import ZomatoMenuScore
+
+    for m in ZomatoMenuScore.objects.filter(outlet_id__in=out).order_by("-day"):
+        if not out[m.outlet_id].get("zomato_score"):
+            out[m.outlet_id]["zomato_score"] = {"score": m.score, "top": m.area_top, "day": m.day}
     # per app: when it was last read, and how many watched outlets that have a listing there have never given a menu (closed, not live, or not placed)
     checked = {}
     for m in menus:
@@ -82,7 +88,11 @@ def menu_changes(request):
     notes = {(n.platform, n.dish): {"note": n.note, "note_by": n.by.get_full_name() or n.by.get_username() if n.by else "", "note_at": n.updated_at,
                                    "quiet_until": n.quiet_until}
              for n in MenuNote.objects.filter(outlet_id=outlet).select_related("by")}
+    from apps.consult.models import ZomatoMenuScore
+
+    score = ZomatoMenuScore.objects.filter(outlet_id=outlet).order_by("-day").first()
     apps = [{"platform": m.platform, "checked_at": m.checked_at,
+             "score": {"score": score.score, "top": score.area_top, "day": score.day} if score and m.platform == "zomato" else None,
              "dishes": [{**d, **notes.get((m.platform, d["name"][:300]), {"note": "", "quiet_until": None})} for d in gaps(m.items)]}
             for m in OutletMenu.objects.filter(outlet_id=outlet).order_by("platform")]
     return Response({"apps": apps, "open": [_row(c) for c in changes.filter(fixed_at__isnull=True).order_by("-seen_at")[:SHOWN]],

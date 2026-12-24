@@ -89,11 +89,14 @@ def build() -> tuple[bytes, str]:
     bad = [o for o in ordered if red(o)]
     when = timezone.localtime(d["last_check"]).strftime("%d %b, %I:%M %p").lstrip("0") if d["last_check"] else "not yet"
     lines = [f"Menu check, {when}", f"{len(bad)} of {len(outlets)} outlets need attention"]
-    by_brand = {}
+    by_brand, zomato = {}, {}
     for o in bad:
         by_brand[o["brand"]] = by_brand.get(o["brand"], 0) + 1
+    for o in outlets.values():  # Zomato menu score, averaged over the brand's watched outlets that have one
+        if (o["id"], "zomato") in scores:
+            zomato.setdefault(o["brand"], []).append(scores[(o["id"], "zomato")][0])
     top = sorted(by_brand.items(), key=lambda kv: -kv[1])
-    lines += [f"• {brand}: {n}" for brand, n in top[:5]]
+    lines += [f"• {brand}: {n}" + (f" · Zomato score {round(sum(zomato[brand]) / len(zomato[brand]))}" if zomato.get(brand) else "") for brand, n in top[:5]]
     if len(top) > 5:
         lines.append(f"+ {len(top) - 5} more brands")
     return buf.getvalue(), "\n".join(lines)
