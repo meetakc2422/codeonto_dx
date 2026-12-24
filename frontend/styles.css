@@ -2126,3 +2126,12 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .pf-chg.pf-up { background: #dcf5e4; } .pf-chg.pf-down { background: #fde2e2; } .pf-chg.pf-flat { background: #eef0f4; color: var(--muted); }
 .pf-up { color: var(--green); font-weight: 600; }
 .pf-down { color: var(--red); font-weight: 600; }
+
+/* Reports control */
+.rc-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:8px 0}
+.rc-row label{display:flex;flex-direction:column;gap:3px;font-size:12px}
+.rc-snap{display:flex;gap:12px;flex-wrap:wrap;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--line,#e6e8ef)}
+.rc-snap b{min-width:64px}
+.rc-preview{white-space:pre-wrap;background:#f6f7fb;border-radius:8px;padding:10px 12px;font:13px/1.5 inherit;margin:0}
+.rc-person{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line,#e6e8ef)}
+.rc-err{min-height:1em;color:#c2273a}

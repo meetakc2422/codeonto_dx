@@ -108,3 +108,67 @@ class ReportOpen(models.Model):
         db_table = "report_opens"
         ordering = ["-opened_at"]
         indexes = [models.Index(fields=["opened_at"])]
+
+
+class SalesSnapshot(models.Model):
+    """One outlet's sales on one platform for a day, read part-way through that day (the 8 pm job reads "today so far" from the
+    Zomato owner-hub report and Swiggy's partner dashboard). Kept apart from metric_daily, which holds the final, settled figures.
+    Zomato's sales are before discounts ("Total sales"); Swiggy's are net sales, as each dashboard shows them."""
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="sales_snapshots")
+    platform = models.CharField(max_length=10)
+    day = models.DateField()
+    taken_at = models.DateTimeField()
+    sales = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    orders = models.IntegerField(default=0)
+    aov = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    rejection_pct = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True, help_text="Zomato: share of orders rejected so far")
+    cancelled = models.IntegerField(null=True, blank=True, help_text="Swiggy: restaurant-cancelled orders so far")
+    cancelled_loss = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        db_table = "sales_snapshots"
+        constraints = [models.UniqueConstraint(fields=["outlet", "platform", "day"], name="uniq_sales_snapshot")]
+        indexes = [models.Index(fields=["day", "platform"])]
+
+
+class InternalReport(models.Model):
+    """A report SocialSpork's own team gets on WhatsApp (not clients). One row per report; the Reports control page switches it
+    on and off and sets the time."""
+
+    slug = models.SlugField(max_length=40, unique=True)
+    name = models.CharField(max_length=120)
+    is_active = models.BooleanField(default=False)
+    send_time = models.TimeField(help_text="India time")
+    updated_by = models.CharField(max_length=150, blank=True)
+
+    class Meta:
+        db_table = "internal_reports"
+
+
+class InternalReportRecipient(models.Model):
+    report = models.ForeignKey(InternalReport, on_delete=models.CASCADE, related_name="recipients")
+    name = models.CharField(max_length=120, blank=True)
+    phone = models.CharField(max_length=20, help_text="WhatsApp number with country code")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "internal_report_recipients"
+        constraints = [models.UniqueConstraint(fields=["report", "phone"], name="uniq_internal_recipient")]
+
+
+class InternalReportSend(models.Model):
+    """One send (or attempt) to one person on one day: keeps a report from going out twice, and is what the page's history shows."""
+
+    report = models.ForeignKey(InternalReport, on_delete=models.CASCADE, related_name="sends")
+    day = models.DateField()
+    phone = models.CharField(max_length=20)
+    status = models.CharField(max_length=10, help_text="sent, failed, test")
+    summary = models.TextField(blank=True)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "internal_report_sends"
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["report", "day"])]

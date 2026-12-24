@@ -11,6 +11,7 @@ const ICONS = {
   activity: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   discounts: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
   report_opens: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  reports_control: '<path d="M12 2v3M5 5l2 2M19 5l-2 2"/><path d="M6 17h12l-1.5-2.5V10a4.5 4.5 0 0 0-9 0v4.5z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   portfolio: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>',
   internal_menu: '<path d="M7 3v8a2 2 0 0 0 4 0V3M9 3v18M17 3c-2 2-3 4.5-3 8h3v10"/>',
   reply_service: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h7M8.5 14.5h4"/>',
@@ -286,7 +287,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${navLink("internal_menu", "Menu & Discounts")}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${navLink("consult", "Consultations")}<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${navLink("internal_menu", "Menu & Discounts")}${navLink("reports_control", "Reports control")}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -481,6 +482,13 @@ async function render() {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
     try { await renderPortfolio(page); }
+    catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
+    return;
+  }
+  if (route === "reports_control") {
+    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
+    $("#filters").style.display = "none";
+    try { await renderReportsControl(page); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
@@ -3301,6 +3309,44 @@ function syncCell(a) {
 
 // staff only: which Zomato outlets (by res ID) get review replies sent to Zomato. No row = no replies are ever sent.
 let replyServicePlatform = "zomato";
+// ---------- Reports control: the team's own WhatsApp reports (staff only) ----------
+async function renderReportsControl(page) {
+  const d = await api("/staff/reports-control");
+  const when = (v) => (v ? new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }) : "");
+  const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
+  const snap = (name, x, at) => x.read
+    ? `<div class="rc-snap"><b>${name}</b><span>${inr(x.sales)} · ${x.orders.toLocaleString("en-IN")} orders · ${x.trading} of ${x.outlets} outlets trading</span><span class="muted">read ${when(x.taken_at)}${x.evening ? "" : " · <b>not the evening reading yet</b>"}</span></div>`
+    : `<div class="rc-snap"><b>${name}</b><span class="muted">Nothing read yet today. The collector task reads it at ${at}.</span></div>`;
+  const card = (r) => `<div class="card rc-card" data-slug="${esc(r.slug)}" style="margin-bottom:14px">
+      <div class="card-head"><h3>${esc(r.name)} <span class="pill ${r.is_active ? "good" : "muted"}">${r.is_active ? "On" : "Off"}</span></h3>
+        <button class="btn ${r.is_active ? "light" : "blue"}" data-rc-toggle>${r.is_active ? "Switch off" : "Switch on"}</button></div>
+      <p class="muted">For the SocialSpork team only, never sent to clients. WhatsApp message with today's sales so far across every outlet we manage, Zomato and Swiggy shown apart (Zomato's figure is before discounts, Swiggy's is net sales).</p>
+      <div class="rc-row"><label>Send at (India time)<input type="time" data-rc-time value="${esc(r.send_time)}"></label>
+        <button class="btn light" data-rc-save>Save time</button>
+        <span class="muted">The collector reads both apps at ${esc(r.collector_time)}. If one is missing 30 minutes after the send time, the message goes without it and says so.</span></div>
+      <h4 style="margin:14px 0 6px">Figures read today</h4>${snap("Zomato", r.zomato, r.collector_time)}${snap("Swiggy", r.swiggy, r.collector_time)}
+      <h4 style="margin:14px 0 6px">Message as it would go now</h4><pre class="rc-preview">${esc(r.preview)}</pre>
+      <h4 style="margin:14px 0 6px">Who gets it</h4>
+      <div class="rc-people">${r.recipients.length ? r.recipients.map((p) => `<div class="rc-person"><span><b>${esc(p.name || "No name")}</b> · ${esc(p.phone)}</span>
+          <span><button class="btn light" data-rc-test="${esc(p.phone)}">Send a test now</button> <button class="btn light" data-rc-del="${p.id}">Remove</button></span></div>`).join("") : '<p class="muted">Nobody yet. Add a WhatsApp number to switch it on.</p>'}</div>
+      <div class="rc-row"><label>Name<input data-rc-name placeholder="Akash"></label><label>WhatsApp number<input data-rc-phone placeholder="919876543210"></label><button class="btn light" data-rc-add>Add</button></div>
+      <p class="rc-err muted" data-rc-err></p>
+      <h4 style="margin:14px 0 6px">What went out</h4>
+      ${r.history.length ? `<table class="table"><thead><tr><th>When</th><th>To</th><th>Result</th></tr></thead><tbody>${r.history.map((h) => `<tr><td>${when(h.at)}</td><td>${esc(h.phone)}</td><td>${h.status === "failed" ? `<span class="bad">Failed</span> ${esc(h.error)}` : h.status === "test" ? "Test sent" : "Sent"}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Nothing sent yet.</p>'}
+    </div>`;
+  page.innerHTML = `<div class="page-head"><h2>Reports control</h2><p class="muted">Reports the SocialSpork team gets on WhatsApp. Switch each on or off, set when it goes, and choose who gets it.</p></div>${d.reports.map(card).join("")}`;
+  page.querySelectorAll(".rc-card").forEach((el) => {
+    const slug = el.dataset.slug, err = el.querySelector("[data-rc-err]");
+    const run = async (fn, ok) => { err.textContent = ""; try { await fn(); if (ok) toast(ok); renderReportsControl(page); } catch (x) { err.textContent = userMessage(x); } };
+    const on = d.reports.find((r) => r.slug === slug).is_active;
+    el.querySelector("[data-rc-toggle]").addEventListener("click", () => run(() => apiJSON(`/staff/reports-control/${slug}`, "PATCH", { is_active: !on }), on ? "Switched off" : "Switched on"));
+    el.querySelector("[data-rc-save]").addEventListener("click", () => run(() => apiJSON(`/staff/reports-control/${slug}`, "PATCH", { send_time: el.querySelector("[data-rc-time]").value }), "Time saved"));
+    el.querySelector("[data-rc-add]").addEventListener("click", () => run(() => apiJSON(`/staff/reports-control/${slug}/recipients`, "POST", { name: el.querySelector("[data-rc-name]").value, phone: el.querySelector("[data-rc-phone]").value }), "Added"));
+    el.querySelectorAll("[data-rc-del]").forEach((b) => b.addEventListener("click", () => run(() => api(`/staff/reports-control/${slug}/recipients/${b.dataset.rcDel}`, {}, { method: "DELETE" }), "Removed")));
+    el.querySelectorAll("[data-rc-test]").forEach((b) => b.addEventListener("click", () => run(() => apiJSON(`/staff/reports-control/${slug}/test`, "POST", { phone: b.dataset.rcTest }), "Test sent")));
+  });
+}
+
 async function renderReplyService(page) {
   const plat = replyServicePlatform, swiggy = plat === "swiggy";
   const d = await api(`/staff/reply-service?platform=${plat}`);

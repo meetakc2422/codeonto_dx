@@ -35,6 +35,10 @@ TEMPLATES = [
     ("WHATSAPP_TEMPLATE_ONLINE", "zomato_outage_resolved_alert",
      "Outage resolved for {{1}}: {{2}} outlet(s) are live on Zomato again as of {{3}}.\n\n{{4}}\n\nOpen your dashboard for details.",
      ["Foodiness", "1", "6:02 pm, 8 Nov", "Sector 63 (Noida), was offline 33 min"]),
+    # internal only (Reports control page): sent to the SocialSpork team's own numbers, never to clients
+    ("WHATSAPP_TEMPLATE_INTERNAL_SALES", "internal_sales_today",
+     "Sales so far today, {{1}}.\n\nZomato: {{2}}\n\nSwiggy: {{3}}\n\n{{4}}\n\nThis is an internal SocialSpork report.",
+     ["21 Dec, 8:00 pm", "Rs 17.7 L, 3,878 orders, AOV Rs 456, 342 of 756 outlets trading", "Rs 54,619, 124 orders, AOV Rs 440, 24 of 50 outlets trading", "Zomato sales are before discounts, Swiggy are net sales."]),
     ("WHATSAPP_TEMPLATE_GENERIC", "restaurant_offline_alert",
      "Hello, this is an automated alert from your restaurant monitoring service. We noticed {{1}} for {{2}} "
      "at {{3}} on the {{4}} platform.\n\nHere are the details:\n{{5}}\n\n"
