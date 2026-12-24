@@ -358,6 +358,19 @@ def _gemini_raw(prompt: str, temperature: float = 0.9, max_tokens: int = 1024) -
         return None
 
 
+LOW_RATING = 3  # a rating up to this gets the outlet's contact line (its call to action), when it has one
+
+
+def with_contact(text: str, rating, contact: str) -> str:
+    """The reply with the outlet's contact line under it for a rating of 3 or below; unchanged for better ratings, no rating, or no line."""
+    contact = " ".join((contact or "").split())
+    try:
+        low = rating is not None and float(rating) <= LOW_RATING
+    except (TypeError, ValueError):
+        low = False
+    return f"{text}\n\n{contact}" if contact and low else text
+
+
 def with_sign_off(text: str, sign_off: str, brand: str) -> str:
     """The reply with the outlet's sign-off on its own lines ({brand} = the brand name); Zomato keeps line breaks."""
     sign_off = sign_off.replace("{brand}", (brand or "").strip()).strip()
@@ -438,7 +451,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
 
 def _run(accounts: list[str]) -> bool:
     with db.transaction() as cur:
-        cur.execute("SELECT id, res_id, mode, hold_risky, instructions, max_per_day, sign_off FROM reply_service WHERE is_active AND platform = 'zomato'")
+        cur.execute("SELECT id, res_id, mode, hold_risky, instructions, max_per_day, sign_off, low_rating_contact FROM reply_service WHERE is_active AND platform = 'zomato'")
         rules = cur.fetchall()
         cur.execute("SELECT count(*) AS n FROM review_replies rp JOIN reviews r ON r.id = rp.review_id WHERE rp.status = 'approved' AND r.platform = 'zomato'")
         waiting = cur.fetchone()["n"]
@@ -544,7 +557,7 @@ def _run(accounts: list[str]) -> bool:
                 break
             if not text:
                 continue
-            body = with_sign_off(text, rule.get("sign_off") or "", store["brand"])
+            body = with_sign_off(with_contact(text, rv.get("rating"), rule.get("low_rating_contact") or ""), rule.get("sign_off") or "", store["brand"])
             with db.transaction() as cur:
                 cur.execute("INSERT INTO review_replies (review_id, body, source, status, error, created_at) VALUES (%s, %s, 'ai', 'approved', '', now()) RETURNING id",
                             (rv["id"], body))

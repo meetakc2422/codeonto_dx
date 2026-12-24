@@ -11,6 +11,16 @@ class ReplyRulesTests(unittest.TestCase):
         self.assertEqual(replies.with_sign_off(GOOD, "Warm regards,\nTeam {brand}", "Louis Burger"), GOOD + "\n\nWarm regards,\nTeam Louis Burger")
         self.assertEqual(replies.with_sign_off(GOOD, "", "Louis Burger"), GOOD)
 
+    def test_contact_line_only_for_three_stars_and_below(self):
+        line = "Please call us on +91 98100 00000 or write to care@greedys.in."
+        self.assertEqual(replies.with_contact(GOOD, 3, line), GOOD + "\n\n" + line)
+        self.assertEqual(replies.with_contact(GOOD, "2.5", line), GOOD + "\n\n" + line)
+        self.assertEqual(replies.with_contact(GOOD, 4, line), GOOD)
+        self.assertEqual(replies.with_contact(GOOD, None, line), GOOD)
+        self.assertEqual(replies.with_contact(GOOD, 1, ""), GOOD)
+        # it goes above the sign-off
+        self.assertEqual(replies.with_sign_off(replies.with_contact(GOOD, 1, line), "Team {brand}", "Greedy's"), f"{GOOD}\n\n{line}\n\nTeam Greedy's")
+
     def test_stock_phrases_and_long_replies_are_rejected(self):
         self.assertTrue(replies.valid_reply(GOOD))
         self.assertFalse(replies.valid_reply("That cold burger completely breaks the heart of our kitchen crew. We hope to see you again soon."))

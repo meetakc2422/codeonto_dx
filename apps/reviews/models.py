@@ -93,6 +93,8 @@ class ReplyService(models.Model):
     mode = models.CharField(max_length=10, choices=MODES, default="manual")
     hold_risky = models.BooleanField(default=True, help_text="AI mode: leave food-safety, refund and legal reviews for a person")
     instructions = models.TextField(blank=True, help_text="AI mode: extra wording rules, e.g. a contact number or a signature")
+    low_rating_contact = models.CharField(max_length=400, blank=True, help_text="AI mode, Zomato: a line with the restaurant's number and/or email, added to the reply "
+                                          "for a rating of 3 or below (a call to action), above the sign-off. Empty = none")
     max_per_day = models.PositiveSmallIntegerField(default=60, help_text="Most automatic replies for this outlet per day")
     sign_off = models.CharField(max_length=200, blank=True, default=SIGN_OFF,
                                 help_text="AI mode: added under every automatic reply; {brand} becomes the brand name. Empty = no sign-off")

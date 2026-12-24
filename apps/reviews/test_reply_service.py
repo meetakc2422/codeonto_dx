@@ -33,6 +33,14 @@ class ReplyServicePickerTests(TestCase):
         self.web.post("/api/staff/reply-service", {"res_ids": ["333"], "mode": "ai", "sign_off": ""}, format="json")
         self.assertEqual(ReplyService.objects.get(res_id="333").sign_off, "")  # empty = no sign-off
 
+    def test_contact_line_for_low_ratings_is_saved_tidied_and_cleared(self):
+        self.web.force_authenticate(get_user_model().objects.create_user("s", password="x", is_staff=True))
+        r = self.web.post("/api/staff/reply-service", {"res_ids": ["222"], "mode": "ai", "low_rating_contact": "  Call us on 98100 00000\n or write to care@x.in "}, format="json")
+        self.assertEqual(r.json()["saved"][0]["low_rating_contact"], "Call us on 98100 00000 or write to care@x.in")
+        self.assertEqual(ReplyService.objects.get(res_id="222").low_rating_contact, "Call us on 98100 00000 or write to care@x.in")
+        self.web.post("/api/staff/reply-service", {"res_ids": ["222"], "mode": "ai"}, format="json")
+        self.assertEqual(ReplyService.objects.get(res_id="222").low_rating_contact, "")
+
     def test_not_for_clients(self):
         self.web.force_authenticate(get_user_model().objects.create_user("c", password="x"))
         self.assertEqual(self.web.get("/api/staff/reply-service").status_code, 403)

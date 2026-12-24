@@ -34,7 +34,7 @@ def _row(r: ReplyService, outlets: dict) -> dict:
     o = outlets.get(r.res_id)
     return {"id": r.id, "res_id": r.res_id, "outlet": o["name"] if o else "Not mapped to an outlet", "city": o["city"] if o else "",
             "client": o["client"] if o else "", "mapped": bool(o), "mode": r.mode, "hold_risky": r.hold_risky,
-            "instructions": r.instructions, "sign_off": r.sign_off, "max_per_day": r.max_per_day, "is_active": r.is_active, "enabled_by": r.enabled_by,
+            "instructions": r.instructions, "sign_off": r.sign_off, "low_rating_contact": r.low_rating_contact, "max_per_day": r.max_per_day, "is_active": r.is_active, "enabled_by": r.enabled_by,
             "updated_at": r.updated_at}
 
 
@@ -59,6 +59,7 @@ def reply_service(request):
             row, _ = ReplyService.objects.update_or_create(platform=platform, res_id=res_id, defaults={
                 "mode": mode, "hold_risky": bool(d.get("hold_risky", True)), "instructions": str(d.get("instructions") or "")[:2000],
                 "sign_off": str(d["sign_off"])[:200].strip() if d.get("sign_off") is not None else ReplyService.SIGN_OFF,
+                "low_rating_contact": " ".join(str(d.get("low_rating_contact") or "").split())[:400],
                 "max_per_day": max(1, min(int(d.get("max_per_day") or 60), 500)), "is_active": bool(d.get("is_active", True)),
                 "enabled_by": request.user.get_username()})
             saved.append(_row(row, outlets))
