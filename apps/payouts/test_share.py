@@ -80,13 +80,25 @@ class StatementPdfTests(TestCase):
 
     def test_cycles_spill_onto_a_second_page_that_adds_all_of_them_up(self):
         first, last = share.statement_pages(self.groups()[0])
-        self.assertEqual((len(first["cycles"]), first["combined"], len(last["cycles"]), last["combined"]), (7, False, 2, True))
-        self.assertEqual(last["rows"][0][1], ["Total orders", "2", "2", "18"])
-        self.assertTrue(last["rows"][-1][1][-1].endswith("544"), last["rows"][-1])  # 9 x 60.40 added before rounding
+        self.assertEqual((len(first["cycles"]), first["combined"], len(last["cycles"]), last["combined"]), (5, False, 4, True))
+        self.assertEqual(last["rows"][0][1][-2:], ["18", ""])
+        self.assertTrue(last["rows"][-1][1][-2].endswith("544"), last["rows"][-1])  # 9 x 60.40 added before rounding
         labels = [r[0] for _, r in first["rows"]]
         self.assertIn("Item Total", labels)
         self.assertNotIn("Nothing", labels)
-        self.assertEqual(next(r for _, r in first["rows"] if r[0] == "(B) Total Fees")[1], "-")  # the first cycle has no such line
+        fees = lambda page: next(r for _, r in page["rows"] if r[0] == "(B) Total Fees")
+        self.assertEqual(fees(first)[1:3], ["-", ""])  # the first cycle has no such line
+
+    def test_every_line_has_its_share_of_net_sales(self):
+        first, last = share.statement_pages(self.groups()[0])
+        shares = {r[0]: (r[4], last["rows"][n][1][-1]) for n, (_, r) in enumerate(first["rows"])}  # the second cycle's, and Combined
+        self.assertEqual(shares, {"Total orders": ("", ""), "(A) Total Customer Paid": ("100.0%", "100.0%"), "Item Total": ("100.0%", "100.0%"),
+                                  "(B) Total Fees": ("39.6%", "39.6%"), "Net payout": ("60.4%", "60.4%")})
+        PayoutCycle.objects.update(breakdown=[{"id": "gross_order_value", "label": "Gross order value (A)", "value": 200}, {"id": "net_order_value_subtotal", "label": "Net order value (A+B)", "value": 80}])
+        self.assertEqual(share._net_sales(PayoutCycle.objects.first()), 80)
+        PayoutCycle.objects.update(breakdown=[])
+        self.assertIsNone(share._net_sales(PayoutCycle.objects.first()))
+        self.assertTrue(share.build_statement_pdf("t", "s", self.groups()).startswith(b"%PDF"))
 
     def test_only_ticked_cycles_and_no_combined_column_for_one(self):
         page, = share.statement_pages(self.groups({self.cycles[3].id})[0])
