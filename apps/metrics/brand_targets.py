@@ -19,8 +19,10 @@ from django.db import connection, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.formatting.rule import DataBarRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.properties import PageSetupProperties
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
@@ -90,6 +92,33 @@ def figures(target, now: dict, before: dict, n_days: int, elapsed: int, before_d
     }
 
 
+def status(r: dict, over: bool) -> str | None:
+    """In one word how a row with a target is going; None without a target or before there is anything to compare."""
+    if not r["target"] or r["now"]["total"] is None:
+        return None
+    if over:
+        return "reached" if r["now"]["total"] >= r["target"] else "near_miss" if r["reached"] >= 90 else "missed"
+    if r["need_now"] == 0:
+        return "reached"
+    return None if r["pace"] is None else "on" if r["pace"] >= 0 else "near" if r["pace"] >= -10 else "behind"
+
+
+def group(rows: list[dict], n_days: int, elapsed: int) -> dict:
+    """Several brands as one row. When any of them has a target only those are added up, so that the sales and the target are of the same brands."""
+    rows = [r for r in rows if r["target"]] or rows
+    grown = [r for r in rows if r["growth"] is not None]
+    paced = [r for r in rows if r["target"] and r["avg"] is not None]
+    add = lambda get: _sum(get(r) for r in rows)
+    target, sold = add(lambda r: r["target"]), add(lambda r: r["now"]["total"])
+    return {
+        "target": target, "need": add(lambda r: r["need"]),
+        "last": {p: add(lambda r, p=p: r["last"][p]) for p in (*APPS, "total")}, "now": {p: add(lambda r, p=p: r["now"][p]) for p in (*APPS, "total")},
+        "growth": _pct(sum(r["target"] for r in grown), sum(r["last"]["total"] for r in grown)) if grown else None,
+        "avg": add(lambda r: r["avg"]), "pace": _pct(sum(r["avg"] for r in paced), sum(r["target"] for r in paced) / n_days) if paced else None,
+        "reached": round(100 * (sold or 0) / target, 1) if target and elapsed else None,
+        "need_now": add(lambda r: r["need_now"]), "missing": sum(r["missing"] for r in rows)}
+
+
 def build(month: date, today: date | None = None, only: set[int] | None = None) -> dict:
     today = today or timezone.localdate()
     days = month_days(month)
@@ -97,7 +126,9 @@ def build(month: date, today: date | None = None, only: set[int] | None = None) 
     elapsed = sum(d < today for d in days)
     sales: dict = defaultdict(lambda: defaultdict(float))   # (brand, app) -> day -> net sales
     outlets: dict = defaultdict(set)                        # (brand, outlet, app) -> days with figures this month
-    brand_of = dict(BrandOutlet.objects.filter(brand__client__is_demo=False).values_list("id", "brand_id"))
+    by_outlet: dict = defaultdict(lambda: defaultdict(float))  # (outlet, app) -> day -> net sales
+    places = {o.id: o for o in BrandOutlet.objects.filter(brand__client__is_demo=False).select_related("brand")}
+    brand_of = {i: o.brand_id for i, o in places.items()}
     end = min(days[-1], today - timedelta(days=1))
     with connection.cursor() as cur:
         cur.execute(_SQL, {"start": prev, "end": end, "platform": None})
@@ -105,32 +136,42 @@ def build(month: date, today: date | None = None, only: set[int] | None = None) 
             if net is None or outlet_id not in brand_of:
                 continue
             sales[(brand_of[outlet_id], app)][day] += float(net)
+            by_outlet[(outlet_id, app)][day] += float(net)
             if day >= month:
                 outlets[(brand_of[outlet_id], outlet_id, app)].add(day)
-    missing: dict = defaultdict(int)
-    for (brand_id, _, _), had in outlets.items():
-        missing[brand_id] += (end - min(had)).days + 1 - len(had)
+    missing, gaps = defaultdict(int), defaultdict(int)      # days without figures: per brand, per outlet
+    for (brand_id, outlet_id, _), had in outlets.items():
+        n = (end - min(had)).days + 1 - len(had)
+        missing[brand_id] += n
+        gaps[outlet_id] += n
     saved = {t.brand_id: float(t.amount) for t in BrandTarget.objects.filter(month=month)}
     prev_end, none = month - timedelta(days=1), {"sold": None, "days": 0, "avg": None}
-    rows = []
-    for b in _brands(only):
-        now = {p: _app(sales.get((b.id, p), {}), month, end) if elapsed else none for p in APPS}
-        before = {p: _app(sales.get((b.id, p), {}), prev, min(prev_end, end)) if prev <= end else none for p in APPS}
-        rows.append({"id": b.id, "name": b.name, "client": b.client.name, "missing": missing[b.id],
-                     **figures(saved.get(b.id), now, before, len(days), elapsed, (month - prev).days, prev_end < today)})
+    over, before_days = elapsed == len(days), (month - prev).days
+
+    def row(source, k, target, missed):
+        """The figures of a brand or an outlet, from its days in source."""
+        now = {p: _app(source.get((k, p), {}), month, end) if elapsed else none for p in APPS}
+        before = {p: _app(source.get((k, p), {}), prev, min(prev_end, end)) if prev <= end else none for p in APPS}
+        r = {"missing": missed, **figures(target, now, before, len(days), elapsed, before_days, prev_end < today)}
+        return {**r, "status": status(r, over)}
+
+    inside: dict = defaultdict(list)                        # brand -> its outlets with sales in these two months
+    for oid in {oid for oid, _ in by_outlet}:
+        o = places[oid]
+        inside[o.brand_id].append({"id": oid, "name": o.area or o.outlet_name or o.display_name, "city": o.city or "", **row(by_outlet, oid, None, gaps[oid])})
+    for found in inside.values():
+        found.sort(key=lambda o: (-(o["now"]["total"] or 0), -(o["last"]["total"] or 0), o["name"].lower()))
+    rows = [{"id": b.id, "name": b.name, "client": b.client.name, "client_id": b.client_id, **row(sales, b.id, saved.get(b.id), missing[b.id]), "outlets": inside.get(b.id, [])}
+            for b in _brands(only)]
+    clients = []
+    for cid in dict.fromkeys(r["client_id"] for r in rows):
+        mine = [r for r in rows if r["client_id"] == cid]
+        g = {k: v for k, v in mine[0].items() if k not in ("id", "name", "client", "client_id", "outlets")} if len(mine) == 1 else group(mine, len(days), elapsed)
+        clients.append({"id": cid, "name": mine[0]["client"], **g, "status": status(g, over), "brands": [r["id"] for r in mine]})
+    clients.sort(key=lambda c: (c["target"] is None, c["pace"] is None, c["pace"] or 0, c["name"].lower()))  # the furthest behind first, those without a target last
     with_target = [r for r in rows if r["target"]]
-    grown = [r for r in with_target if r["growth"] is not None]
-    paced = [r for r in with_target if r["avg"] is not None]
-    add = lambda get: _sum(get(r) for r in with_target)
-    total = None if not with_target else {
-        "target": add(lambda r: r["target"]), "need": add(lambda r: r["need"]),
-        "last": {p: add(lambda r, p=p: r["last"][p]) for p in (*APPS, "total")}, "now": {p: add(lambda r, p=p: r["now"][p]) for p in (*APPS, "total")},
-        "growth": _pct(sum(r["target"] for r in grown), sum(r["last"]["total"] for r in grown)) if grown else None,
-        "avg": add(lambda r: r["avg"]), "pace": _pct(sum(r["avg"] for r in paced), sum(r["target"] for r in paced) / len(days)) if paced else None,
-        "reached": round(100 * sum(r["now"]["total"] or 0 for r in with_target) / sum(r["target"] for r in with_target), 1) if elapsed else None,
-        "need_now": add(lambda r: r["need_now"]), "missing": sum(r["missing"] for r in with_target)}
-    return {"month": month.isoformat()[:7], "last_month": prev.isoformat()[:7], "last_days": (month - prev).days, "last_over": prev_end < today, "days": len(days), "elapsed": elapsed,
-            "till": end.isoformat() if elapsed else None, "rows": rows, "total": total}
+    return {"month": month.isoformat()[:7], "last_month": prev.isoformat()[:7], "last_days": before_days, "last_over": prev_end < today, "days": len(days), "elapsed": elapsed,
+            "till": end.isoformat() if elapsed else None, "rows": rows, "clients": clients, "total": group(with_target, len(days), elapsed) if with_target else None}
 
 
 # ---------- the sheet ----------
@@ -256,43 +297,150 @@ def match_names(request):
     return Response(out)
 
 
+RUPEES = '[>=10000000]"₹"##\\,##\\,##\\,##0;[>=100000]"₹"##\\,##\\,##0;"₹"#,##0'   # 1,00,000 as India writes it
+SIGNED = "+0.0%;-0.0%;0.0%"
+STATUS = {"reached": ("Reached", "CDEFD9", "146C3A"), "on": ("On track", "E3F6EA", "17803F"), "near": ("Slightly behind", "FFF3C4", "8A5A00"), "behind": ("Behind", "FBDDDD", "B42318"),
+          "near_miss": ("Just missed", "FFF3C4", "8A5A00"), "missed": ("Missed", "FBDDDD", "B42318")}
+
+
 @api_view(["GET"])
 @permission_classes([IsStaff])
 def brand_targets_xlsx(request):
-    """The page as Excel, which is also the sheet to fill in: a brand without a target has an empty cell, and the file can be uploaded again."""
+    """The page as Excel, which is also the sheet to fill in: a brand without a target has an empty cell, and the file can be uploaded again.
+    Only a brand's own row has its name under Brand; the rows that add up have it empty, which is how the upload skips them."""
     month = _read_month(request)
     d = build(month, only=read_filter(request))
-    prev = _month(d["last_month"])
+    resp = HttpResponse(_book(month, d), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="brand-targets_{month:%Y-%m}.xlsx"'
+    return resp
+
+
+def _book(month: date, d: dict) -> bytes:
+    prev, over = _month(d["last_month"]), d["elapsed"] == d["days"]
     m, p = f"{month:%B}", f"{prev:%B}"
-    head = ["Client", "Brand", "Month", "Net sales target", "Needed per day", f"Zomato {m} sales", f"Swiggy {m} sales", f"{m} sales so far", "Reached", "Average per day", "Ahead or behind",
-            "Needed per day now", f"Zomato {p} sales", f"Swiggy {p} sales", f"{p} sales total", f"Planned growth over {p}"]
+    till = date.fromisoformat(d["till"]) if d["till"] else None
+    navy, white, thin = PatternFill("solid", fgColor="0B1229"), Font(bold=True, color="FFFFFF"), Side(style="thin", color="E2E8F0")
+    pc = lambda v: None if v is None else v / 100
+    # (heading, width, number format, value of a row), by group
+    groups = [
+        (f"{m} target", "1D4E89", [("Net sales target", 17, RUPEES, lambda r: r["target"]), ("Needed per day", 15, RUPEES, lambda r: r["need"])]),
+        (f"{m} so far" if till and not over else f"{m} sales", "17803F", [
+            (f"{m} sales so far", 17, RUPEES, lambda r: r["now"]["total"]), ("Reached", 16, "0.0%", lambda r: pc(r["reached"])), ("Status", 16, "@", lambda r: STATUS[r["status"]][0] if r.get("status") else None),
+            ("Average per day", 15, RUPEES, lambda r: r["avg"]), ("Ahead or behind", 13, SIGNED, lambda r: pc(r["pace"])), ("Needed per day now", 15, RUPEES, lambda r: r["need_now"]),
+            (f"Zomato {m} sales", 16, RUPEES, lambda r: r["now"]["zomato"]), (f"Swiggy {m} sales", 16, RUPEES, lambda r: r["now"]["swiggy"])]),
+        (f"{p}, for reference", "64748B", [(f"{p} sales total", 16, RUPEES, lambda r: r["last"]["total"]), (f"Planned growth over {p}", 16, SIGNED, lambda r: pc(r["growth"])),
+                                           (f"Zomato {p} sales", 16, RUPEES, lambda r: r["last"]["zomato"]), (f"Swiggy {p} sales", 16, RUPEES, lambda r: r["last"]["swiggy"])])]
+    cols = [c for _, _, cs in groups for c in cs]
     wb = Workbook()
     ws = wb.active
     ws.title = "Brand targets"
-    ws.append(head)
-    pc = lambda v: None if v is None else v / 100
-    line = lambda r: [r["target"], r["need"], r["now"]["zomato"], r["now"]["swiggy"], r["now"]["total"], pc(r["reached"]), r["avg"], pc(r["pace"]), r["need_now"],
-                      r["last"]["zomato"], r["last"]["swiggy"], r["last"]["total"], pc(r["growth"])]
-    for r in d["rows"]:
-        ws.append([r["client"], r["name"], f"{month:%b %Y}", *line(r)])
-    if d["total"]:
-        ws.append([None, "Total", None, *line(d["total"])])
-    good, bad = PatternFill("solid", fgColor="D9F2E3"), PatternFill("solid", fgColor="FBE0E0")
-    for row in ws.iter_rows():
-        last = d["total"] and row[0].row == ws.max_row
-        for c in row:
-            c.font = Font(bold=c.row == 1 or bool(last))
-            if c.data_type == "f":  # a name that starts with "=" is words, never a formula
-                c.data_type = "s"
-            if c.row > 1:
-                c.number_format = "@" if c.column <= 3 else "+0.0%;-0.0%;0.0%" if c.column in (11, 16) else "0.0%" if c.column == 9 else "#,##0"
-                if c.column == 11 and c.value is not None:
-                    c.fill = good if c.value >= 0 else bad
-    for i, w in enumerate((26, 28, 11, 17) + (17,) * 12, 1):
+    ws.sheet_view.showGridLines = False
+    n = 3 + len(cols)
+
+    def text(cell, value):
+        cell.value = value
+        if cell.data_type == "f":  # a name that starts with "=" is words, never a formula
+            cell.data_type = "s"
+
+    for r in (1, 2):
+        for c in range(1, n + 1):
+            ws.cell(r, c).fill = navy
+    ws["A1"], ws["A2"] = f"SocialSpork  |  Delivery targets, {month:%B %Y}", (f"Net sales on Zomato and Swiggy together, till {till.day} {till:%b %Y}" if till else "The month has not started") + ". To set targets, fill in Net sales target and upload this file."
+    ws["A1"].font, ws["A2"].font = Font(bold=True, size=16, color="FFFFFF"), Font(color="CBD5E1")
+    ws.row_dimensions[1].height = 28
+    t = d["total"]
+    if t:
+        cards = [("Total target", t["target"], RUPEES), ("Sold so far", t["now"]["total"], RUPEES), ("Reached", pc(t["reached"]), "0.0%"), ("Ahead or behind", pc(t["pace"]), SIGNED), ("Needed per day now", t["need_now"], RUPEES)]
+        for col, (label, value, nf) in zip((1, 2, 4, 6, 8), [c for c in cards if c[1] is not None]):
+            a, b = ws.cell(4, col, label), ws.cell(5, col, value)
+            a.font, b.font, b.number_format, b.alignment = Font(size=10, color="64748B"), Font(bold=True, size=15), nf, Alignment(horizontal="left")
+        ws.row_dimensions[5].height = 24
+    top, head = 7, 8
+    col = 4
+    for c in range(1, 4):
+        ws.cell(top, c).fill = navy
+    for title, colour, cs in groups:
+        ws.merge_cells(start_row=top, start_column=col, end_row=top, end_column=col + len(cs) - 1)
+        c = ws.cell(top, col, title)
+        c.font, c.fill, c.alignment = white, PatternFill("solid", fgColor=colour), Alignment(horizontal="center")
+        for i in range(col, col + len(cs)):
+            h = ws.cell(head, i, cs[i - col][0])
+            h.font, h.fill = white, PatternFill("solid", fgColor=colour)
+        col += len(cs)
+    for i, (label, w) in enumerate((("Client", 30), ("Brand", 30), ("Month", 11)), 1):
+        c = ws.cell(head, i, label)
+        c.font, c.fill = white, navy
         ws.column_dimensions[get_column_letter(i)].width = w
-    ws.freeze_panes = "C2"
+    for i, c in enumerate(cols, 4):
+        ws.column_dimensions[get_column_letter(i)].width = c[1]
+    for c in ws[head]:
+        c.alignment = Alignment(wrap_text=True, vertical="center", horizontal="left" if c.column <= 3 else "center")
+    ws.row_dimensions[head].height = 34
+    at = {c[0]: i for i, c in enumerate(cols, 4)}
+
+    def put(client, brand, r, look=""):
+        row = ws.max_row + 1
+        for i, v in enumerate((client, brand, f"{month:%b %Y}" if brand else None), 1):
+            text(ws.cell(row, i), v)
+            ws.cell(row, i).number_format = "@"  # stays text, so Excel doesn't turn "Jan 2027" into a date
+        for i, (_, _, nf, get) in enumerate(cols, 4):
+            c = ws.cell(row, i, get(r))
+            c.number_format = nf
+        shade = {"total": "DCE8F7", "client": "F1F5F9"}.get(look)
+        for c in ws[row]:
+            c.border = Border(bottom=thin)
+            c.font = Font(bold=bool(look) or c.column == at["Net sales target"])
+            if shade:
+                c.fill = PatternFill("solid", fgColor=shade)
+        if brand and not r["target"]:
+            ws.cell(row, at["Net sales target"]).fill = PatternFill("solid", fgColor="FFFBE6")  # to fill in
+        if r.get("status"):
+            _, back, ink = STATUS[r["status"]]
+            for k in ("Status", "Ahead or behind"):
+                c = ws.cell(row, at[k])
+                c.fill, c.font = PatternFill("solid", fgColor=back), Font(bold=True, color=ink)
+            ws.cell(row, at["Status"]).alignment = Alignment(horizontal="center")
+
+    if t:
+        put(f"All brands with a target ({sum(bool(r['target']) for r in d['rows'])})", None, {**t, "status": status(t, over)}, "total")
+    by_id, split = {r["id"]: r for r in d["rows"]}, False
+    for c in d["clients"]:
+        if not c["target"] and not split:
+            split = True
+            if t:
+                row = ws.max_row + 1
+                ws.cell(row, 1, "No target yet: fill in the yellow cells").font = Font(bold=True, color="8A5A00")
+                ws.row_dimensions[row].height = 26
+                ws.cell(row, 1).alignment = Alignment(vertical="bottom")
+        brands = [by_id[i] for i in c["brands"]]
+        if len(brands) > 1:
+            having = sum(bool(b["target"]) for b in brands)
+            put(f"{c['name']}: {having} of {len(brands)} brands with a target" if 0 < having < len(brands) else f"{c['name']}: {len(brands)} brands together", None, c, "client")
+        for b in brands:
+            put(c["name"], b["name"], b)
+    if ws.max_row > head:
+        k = get_column_letter(at["Reached"])
+        ws.conditional_formatting.add(f"{k}{head + 1}:{k}{ws.max_row}", DataBarRule(start_type="num", start_value=0, end_type="num", end_value=1, color="9BD5B0"))
+    ws.freeze_panes = ws.cell(head + 1, 3)
+
+    out = wb.create_sheet("Outlets")
+    out.sheet_view.showGridLines = False
+    out.append(["Client", "Brand", "Outlet", "City", f"{m} sales so far", "Average per day", f"Zomato {m} sales", f"Swiggy {m} sales", f"{p} sales total", f"Zomato {p} sales", f"Swiggy {p} sales"])
+    for c in out[1]:
+        c.font, c.fill, c.alignment = white, navy, Alignment(wrap_text=True, vertical="center")
+        out.column_dimensions[c.column_letter].width = 28 if c.column <= 3 else 16
+    for c in d["clients"]:
+        for b in (by_id[i] for i in c["brands"]):
+            for o in b["outlets"]:
+                row = out.max_row + 1
+                for i, v in enumerate((c["name"], b["name"], o["name"], o["city"]), 1):
+                    text(out.cell(row, i), v)
+                for i, v in enumerate((o["now"]["total"], o["avg"], o["now"]["zomato"], o["now"]["swiggy"], o["last"]["total"], o["last"]["zomato"], o["last"]["swiggy"]), 5):
+                    out.cell(row, i, v).number_format = RUPEES
+    out.freeze_panes = "D2"
+    out.auto_filter.ref = out.dimensions
+    ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 1, 0
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
     buf = BytesIO()
     wb.save(buf)
-    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    resp["Content-Disposition"] = f'attachment; filename="brand-targets_{month:%Y-%m}.xlsx"'
-    return resp
+    return buf.getvalue()

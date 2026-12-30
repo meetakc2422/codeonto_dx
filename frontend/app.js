@@ -4979,17 +4979,27 @@ function pfTabClicks(page) {
 }
 
 // monthly net sales targets by res ID, divided over the days by weekday, against what was sold
-const targetPage = { by: "brand", q: "", sort: { key: "pace", dir: -1 }, brandResult: null, month: "", platform: "", open: new Set(), days: new Set(), result: null, ask: 0 };
+const targetPage = { by: "brand", q: "", only: "", shown: new Set(), sort: { key: "pace", dir: 1 }, brandResult: null, month: "", platform: "", open: new Set(), days: new Set(), result: null, ask: 0 };
 const tgBy = () => `<div class="seg">${[["brand", "By brand"], ["outlet", "By outlet"]].map(([k, l]) => `<button class="btn ${k === targetPage.by ? "blue" : "light"}" data-tgby="${k}">${l}</button>`).join("")}</div>`;
 const tgTeams = () => `<select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+// Safari has no month picker, it shows "2026-12" as plain text: a list of months instead
+const tgMonths = () => {
+  const now = new Date(), list = [];
+  for (let i = 3; i >= -12; i--) { const d = new Date(now.getFullYear(), now.getMonth() + i, 1); list.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`); }
+  if (!list.includes(targetPage.month)) list.push(targetPage.month);
+  return `<select id="tgMonth" class="pf-metric" aria-label="Month">${list.map((v) => `<option value="${esc(v)}" ${v === targetPage.month ? "selected" : ""}>${new Date(`${v}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</option>`).join("")}</select>`;
+};
+const TG_STATUS = { reached: "Reached", on: "On track", near: "Slightly behind", behind: "Behind", near_miss: "Just missed", missed: "Missed" };
 // one net sales target per brand and month, Zomato and Swiggy together, in the columns of the team's own sheet
 async function renderBrandTargets(page) {
-  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Each brand's monthly net sales target, Zomato and Swiggy together, and how it is going.</p>
+  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Monthly net sales targets, Zomato and Swiggy together. Click a client to see its brands and outlets.</p>
       <details class="muted"><summary>How to read this</summary><p>Upload your own target sheet: it needs a Brand column and a Target column, other columns are not read. Or download the Excel here, fill in Net sales target and upload it. An empty target leaves the saved one as it is; 0 removes it.
       Needed per day is the target divided by the days of the month. Average per day is net sales so far divided by the days that are over; today is not counted. When an app's last days are not in yet, it is averaged up to its last day. Ahead or behind compares the two: +10% means the brand sells 10% more a day than its target needs. Now needed is what is left of the target, divided over the days left, today included.
+      A client with several brands is its brands added up. If only some of them have a target, only those are added, so sales and target are of the same brands. What is still needed is also added up brand by brand: a brand past its target does not cover for another.
+      On track: selling at least what a day needs. Slightly behind: up to 10% less. Behind: more than 10% less. The dark line on the bar is where the sales should be by now.
       The month before is shown at the end, only for reference: what was really sold, not a target. Planned growth is this month's target against those sales. It is a dash when that month is not over, or when many of its days have no figures.</p></details></div>${pfTabs("targets")}</div>
-    <div class="act-pick act-bar">${tgBy()}<input type="month" class="pf-month" id="tgMonth" value="${esc(targetPage.month)}">${tgTeams()}
-      <input type="search" id="tgFind" placeholder="Find a brand or client" value="${esc(targetPage.q)}">
+    <div class="act-pick act-bar">${tgBy()}${tgMonths()}${tgTeams()}
+      <input type="search" id="tgFind" placeholder="Find a client, brand or outlet" value="${esc(targetPage.q)}">
       <button class="btn light" id="tgSheet" title="This table as Excel; fill in the targets and upload it again">Download Excel</button>
       <button class="btn blue" id="tgUp">Upload targets</button><input type="file" id="tgFile" accept=".xlsx" hidden></div>
     <div id="tgResult"></div><div id="tgBody"></div>`;
@@ -5020,7 +5030,7 @@ async function renderBrandTargets(page) {
   catch (err) { if (ask === targetPage.ask) body.innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; return; }
   if (ask !== targetPage.ask || !body.isConnected) return;
   drawBrandTargets(body, d);
-  page.querySelector("#tgFind").addEventListener("input", (e) => { targetPage.q = e.target.value; drawBrandTargets(body, d); });
+  page.querySelector("#tgFind").addEventListener("input", (e) => { targetPage.q = e.target.value; targetPage.shown.clear(); drawBrandTargets(body, d); });
 }
 
 // what an upload did, and the names it could not match: pick the brand once, and it is remembered
@@ -5048,42 +5058,90 @@ function drawTargetResult(box, again) {
 
 function drawBrandTargets(body, d) {
   const name = (ym) => new Date(`${ym}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long" }), month = name(d.month), last = name(d.last_month);
-  const q = targetPage.q.trim().toLowerCase(), hit = (r) => !q || r.name.toLowerCase().includes(q) || r.client.toLowerCase().includes(q);
-  const rows = d.rows.filter((r) => hit(r) && (r.target || r.now.total || r.last.total)), without = rows.filter((r) => !r.target).length;
-  const none = without ? `<p class="muted tg-note">${d.total ? `${plural(without, "brand")} ${without === 1 ? "has" : "have"} no target for ${esc(month)} yet.` : `No targets for ${esc(month)} yet. Press <b>Upload targets</b> and pick your target sheet to fill in the target columns.`}</p>` : "";
-  if (!rows.length) {
-    body.innerHTML = `<div class="card empty-state"><h3>${d.rows.length && q ? "No brand matches" : "No brands to show"}</h3><p>Try another name, team or month.</p></div>`;
+  const over = d.elapsed === d.days, started = d.elapsed > 0, left = d.days - d.elapsed, due = (100 * d.elapsed) / d.days;
+  const till = started ? new Date(`${d.till}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "";
+  const byId = new Map(d.rows.map((r) => [r.id, r])), has = (r) => r.target || r.now.total || r.last.total;
+  const q = targetPage.q.trim().toLowerCase(), hit = (t) => String(t || "").toLowerCase().includes(q);
+  const all = d.clients.map((c) => ({ ...c, rows: c.brands.map((id) => byId.get(id)).filter(has) })).filter((c) => c.rows.length);
+  const outletHit = (b) => b.outlets.some((o) => hit(o.name) || hit(o.city));
+  const found = all.filter((c) => !q || hit(c.name) || c.rows.some((b) => hit(b.name) || outletHit(b)));
+  const dash = '<span class="muted">–</span>', money = (v) => (v == null ? dash : `₹${inr.format(Math.round(v))}`), signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+  if (!found.length) {
+    body.innerHTML = `<div class="card empty-state"><h3>${all.length ? "Nothing matches" : "No brands to show"}</h3><p>Try another name, team or month.</p></div>`;
     return;
   }
-  const dash = '<span class="muted">–</span>', money = (v) => (v == null ? dash : `₹${inr.format(Math.round(v))}`);
-  const signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
-  const tone = (p) => (p >= 0 ? "pf-up" : p >= -10 ? "tg-near" : "pf-down");
-  const over = d.elapsed === d.days, started = d.elapsed > 0;
-  const till = started ? new Date(`${d.till}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "";
-  const get = { name: (r) => r.name.toLowerCase(), lz: (r) => r.last.zomato, ls: (r) => r.last.swiggy, lt: (r) => r.last.total, target: (r) => r.target, growth: (r) => r.growth, need: (r) => r.need,
-    nz: (r) => r.now.zomato, ns: (r) => r.now.swiggy, nt: (r) => r.now.total, reached: (r) => r.reached, avg: (r) => r.avg, pace: (r) => r.pace, need_now: (r) => r.need_now };
-  if (!started && ["nz", "ns", "nt", "reached", "avg", "pace", "need_now"].includes(targetPage.sort.key)) targetPage.sort = { key: "name", dir: 1 };
+  const keys = over ? ["missed", "near_miss", "reached"] : ["behind", "near", "on", "reached"], n = (k) => found.filter((c) => c.status === k).length;
+  if (targetPage.only && !n(targetPage.only)) targetPage.only = "";
+  const only = targetPage.only, withT = found.filter((c) => c.target && (!only || c.status === only)), without = only ? [] : found.filter((c) => !c.target);
+  const get = { name: (r) => r.name.toLowerCase(), target: (r) => r.target, nt: (r) => r.now.total, reached: (r) => r.reached, avg: (r) => r.avg, pace: (r) => r.pace, need_now: (r) => r.need_now, lt: (r) => r.last.total, growth: (r) => r.growth };
+  if (!started && ["nt", "reached", "avg", "pace", "need_now"].includes(targetPage.sort.key)) targetPage.sort = { key: "target", dir: -1 };
   const { key, dir } = targetPage.sort;
-  rows.sort((a, b) => { const x = get[key](a), y = get[key](b); if (x == null && y == null) return (b.now.total ?? b.last.total ?? 0) - (a.now.total ?? a.last.total ?? 0); if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  const order = (list) => [...list].sort((a, b) => { const x = get[key](a), y = get[key](b); if (x == null && y == null) return (b.now.total ?? b.last.total ?? 0) - (a.now.total ?? a.last.total ?? 0); if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
   const th = (k, label, small = "", cls = "") => `<th data-tgsort="${k}" class="${cls}">${label}${key === k ? (dir > 0 ? " ▲" : " ▼") : ""}${small ? `<small>${small}</small>` : ""}</th>`;
-  const cells = (r) => `<td class="pf-sum tg-line">${money(r.target)}</td><td>${money(r.need)}</td>
-    ${started ? `<td class="tg-line">${money(r.now.zomato)}</td><td>${money(r.now.swiggy)}</td><td class="pf-sum">${money(r.now.total)}${r.missing ? `<small class="tg-gap" title="${r.missing} day${r.missing === 1 ? "" : "s"} of an outlet on an app without sales figures">Some sales not in yet</small>` : ""}</td><td>${r.reached == null ? dash : `${r.reached.toFixed(1)}%`}</td>
-    <td>${money(r.avg)}</td><td>${r.pace == null ? dash : `<span class="pf-chg ${tone(r.pace)}">${signed(r.pace)}</span>`}</td>${over ? "" : `<td>${r.need_now === 0 ? '<span class="pf-up">Reached</span>' : `<b>${money(r.need_now)}</b>`}</td>`}` : ""}
-    <td class="tg-line">${money(r.last.zomato)}</td><td>${money(r.last.swiggy)}</td><td class="pf-sum">${money(r.last.total)}${r.last.days != null && r.last.days < d.last_days && d.last_over ? `<small class="tg-gap">${r.last.days ? `${r.last.days} of ${d.last_days} days` : "No sales read"}</small>` : ""}</td><td>${r.growth == null ? dash : signed(r.growth)}</td>`;
-  const all = !q && d.total ? `<tr class="pf-total"><td class="pf-name">All brands with a target (${d.rows.filter((r) => r.target).length})</td>${cells({ ...d.total, last: { ...d.total.last, days: null } })}</tr>` : "";
-  const draw = () => {
-    body.innerHTML = `${none}<div class="pf-wrap"><table class="pf-table tg-table tg-brands"><thead>
-      <tr class="tg-groups"><th class="pf-name"></th><th colspan="2" class="tg-line">${esc(month)} target</th>${started ? `<th colspan="${over ? 6 : 7}" class="tg-line">${esc(month)} actual sales${over ? "" : `, till ${till}`}</th>` : ""}<th colspan="4" class="tg-line">${esc(last)} actual sales, for reference</th></tr>
-      <tr>${th("name", "Brand", "", "pf-name")}${th("target", "Target", "whole month", "tg-line")}${th("need", "Needed per day", `${d.days} days`)}
-      ${started ? `${th("nz", "Zomato", "", "tg-line")}${th("ns", "Swiggy")}${th("nt", "Total")}${th("reached", "Reached", "of the target")}${th("avg", "Average per day", "so far")}${th("pace", "Ahead or behind", "average vs needed")}${over ? "" : th("need_now", "Now needed", `per day, ${plural(d.days - d.elapsed, "day")} left`)}` : ""}
-      ${th("lz", "Zomato", "", "tg-line")}${th("ls", "Swiggy")}${th("lt", "Total")}${th("growth", "Planned growth", `${esc(month)} target vs ${esc(last)}`)}</tr></thead>
-      <tbody>${all}${rows.map((r) => `<tr><td class="pf-name" title="${esc(r.name)}">${esc(r.name)}${r.client !== r.name ? `<small class="muted">${esc(r.client)}</small>` : ""}</td>${cells(r)}</tr>`).join("")}</tbody></table></div>`;
+  const apps = (x) => (x.zomato == null && x.swiggy == null ? "" : `<small class="tb-apps"><span title="Zomato"><i class="z"></i>${x.zomato == null ? "–" : money(x.zomato)}</span><span title="Swiggy"><i class="s"></i>${x.swiggy == null ? "–" : money(x.swiggy)}</span></small>`);
+  const bar = (r) => (r.reached == null ? dash : `<div class="tb-prog"><div class="tb-bar ${r.status || ""}" title="${r.reached.toFixed(1)}% of the target${over ? "" : `, ${due.toFixed(0)}% of the month is over`}"><i style="width:${Math.min(100, Math.max(0, r.reached))}%"></i>${over ? "" : `<b style="left:${due}%"></b>`}</div><span>${r.reached.toFixed(1)}%</span></div>`);
+  const chip = (r) => (r.status ? `<span class="tb-chip ${r.status}">${TG_STATUS[r.status]}</span>${r.pace == null ? "" : `<small>${signed(r.pace)}</small>`}` : dash);
+  const gap = (r) => (r.missing ? `<small class="tg-gap" title="${plural(r.missing, "day")} of an outlet on an app without sales figures">Some sales not in yet</small>` : "");
+  const lastGap = (r) => (r.last.days != null && r.last.days < d.last_days && d.last_over ? `<small class="tg-gap">${r.last.days ? `${r.last.days} of ${d.last_days} days` : "No sales read"}</small>` : "");
+  // plain: an outlet, or a brand without a target: there is nothing to compare its sales with
+  const cells = (r, outlet = false) => `<td>${r.target ? `<b>${money(r.target)}</b><small>${money(r.need)} a day</small>` : outlet ? "" : '<span class="muted">No target</span>'}</td>
+    ${started ? `<td><b>${money(r.now.total)}</b>${apps(r.now)}${gap(r)}</td><td class="tb-left">${r.target ? bar(r) : ""}</td><td>${money(r.avg)}</td><td class="tb-mid">${r.target ? chip(r) : ""}</td>${over ? "" : `<td>${!r.target ? "" : r.need_now === 0 ? '<span class="pf-up">Nothing more</span>' : `<b>${money(r.need_now)}</b>`}</td>`}` : ""}
+    <td class="tg-line">${money(r.last.total)}${apps(r.last)}${lastGap(r)}</td><td>${r.growth == null ? (outlet || !r.target ? "" : dash) : signed(r.growth)}</td>`;
+  // a search opens what it found inside a client or brand
+  const cid = (c) => `c${c.id}`, bid = (b) => `b${b.id}`;
+  const isOpen = (id, forced) => (targetPage.shown.has(id) ? !forced : forced);
+  const many = (c) => c.rows.length > 1;
+  const cOpen = (c) => isOpen(cid(c), !!q && !hit(c.name)), bOpen = (b) => isOpen(bid(b), !!q && !hit(b.name) && outletHit(b));
+  const outlets = (b, deep) => (b.outlets.length ? b.outlets.map((o) => `<tr class="tb-outlet"><td class="pf-name ${deep ? "deep" : ""}">${esc(o.name)}${o.city ? `<small class="muted">${esc(o.city)}</small>` : ""}</td>${cells(o, true)}</tr>`).join("")
+    : `<tr class="tb-outlet"><td class="pf-name ${deep ? "deep" : ""}"><span class="muted">No outlet has sales in these two months</span></td><td colspan="${!started ? 3 : over ? 7 : 8}"></td></tr>`);
+  const tog = (id, open, what) => `<button class="tb-tog" data-tbopen="${id}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} ${esc(what)}">${open ? "▾" : "▸"}</button>`;
+  const line = (c) => {
+    const open = cOpen(c), b0 = c.rows[0], having = c.rows.filter((b) => b.target).length;
+    const late = many(c) ? c.rows.filter((b) => ["behind", "missed"].includes(b.status)).length : 0;
+    const small = many(c) ? `${c.rows.length} brands${having && having < c.rows.length ? `, ${having} with a target` : ""}${late && !["behind", "missed"].includes(c.status) ? ` · <span class="pf-down">${late} ${over ? "missed" : "behind"}</span>` : ""}`
+      : `${b0.name !== c.name ? `${esc(b0.name)} · ` : ""}${plural(b0.outlets.length, "outlet")}`;
+    const head = `<tr class="tb-client ${open ? "open" : ""}" data-tbrow="${cid(c)}"><td class="pf-name"><div>${tog(cid(c), open, c.name)}<span><b title="${esc(c.name)}">${esc(c.name)}</b><small class="muted">${small}</small></span></div></td>${cells(c)}</tr>`;
+    if (!open) return head;
+    if (!many(c)) return head + outlets(b0, false);
+    return head + order(c.rows).map((b) => { const on = bOpen(b); return `<tr class="tb-brand" data-tbrow="${bid(b)}"><td class="pf-name"><div>${tog(bid(b), on, b.name)}<span><b title="${esc(b.name)}">${esc(b.name)}</b><small class="muted">${plural(b.outlets.length, "outlet")}</small></span></div></td>${cells(b)}</tr>${on ? outlets(b, true) : ""}`; }).join("");
   };
-  pfKeepPlace(body, draw);
+  const table = (list) => `<div class="pf-wrap"><table class="pf-table tb-table"><thead><tr>${th("name", "Client", "", "pf-name")}${th("target", `${esc(month)} target`, "and per day")}
+      ${started ? `${th("nt", over ? "Sold" : "Sold so far", over ? "whole month" : `till ${till}`)}${th("reached", "Progress", "of the target", "tb-left")}${th("avg", "Average per day", over ? "" : "so far")}${th("pace", "Status", "average vs needed", "tb-mid")}${over ? "" : th("need_now", "Needed per day now", `${plural(left, "day")} left`)}` : ""}
+      ${th("lt", `${esc(last)} sales`, "for reference", "tg-line")}${th("growth", "Planned growth", `target vs ${esc(last)}`)}</tr></thead><tbody>${order(list).map(line).join("")}</tbody></table></div>`;
+  const t = d.total, card = (label, value, small = "", cls = "", tip = "") => `<div class="tb-card ${cls}" ${tip ? `title="${tip}"` : ""}><span>${label}</span><b>${value}</b>${small ? `<small>${small}</small>` : ""}</div>`;
+  const cards = t && !q ? `<div class="tb-cards">${card(`${esc(month)} target`, money(t.target), `${plural(d.rows.filter((r) => r.target).length, "brand")} with a target`)}
+    ${started ? `${card(over ? "Sold" : "Sold so far", money(t.now.total), `${over ? "whole month" : `till ${till}`}${t.missing ? ", some sales not in yet" : ""}`)}
+    ${card("Reached", `${t.reached.toFixed(1)}%`, bar({ ...t, status: "" }), "wide")}
+    ${t.pace == null ? "" : card("Average per day", money(t.avg), `<span class="${t.pace >= 0 ? "pf-up" : "pf-down"}">${signed(t.pace)}</span> against ${money(t.need)} needed`)}
+    ${over ? "" : card("Needed per day now", money(t.need_now), `for the ${plural(left, "day")} left`, "", "Added up brand by brand: a brand past its target does not cover for another")}` : card("Needed per day", money(t.need), `over ${d.days} days`)}</div>` : "";
+  const chips = started && found.some((c) => c.status) ? `<div class="tb-chips"><button class="${only ? "" : "sel"}" data-tbonly="">All ${found.filter((c) => c.target).length}</button>${keys.filter(n).map((k) => `<button class="tb-chip ${k} ${only === k ? "sel" : ""}" data-tbonly="${k}" aria-pressed="${only === k}">${TG_STATUS[k]} ${n(k)}</button>`).join("")}` : '<div class="tb-chips">';
+  const ids = [...withT, ...without].flatMap((c) => [cid(c), ...(many(c) ? c.rows.map(bid) : [])]);
+  const anyOpen = [...withT, ...without].some((c) => cOpen(c));
+  const y = [...body.querySelectorAll(".pf-wrap")].map((w) => [w.scrollTop, w.scrollLeft]);
+  body.innerHTML = `${cards}${chips}<button class="btn light tb-all" data-tball>${anyOpen ? "Close all" : "Open all"}</button></div>
+    ${withT.length ? table(withT) : t || q ? "" : `<p class="muted tg-note">No targets for ${esc(month)} yet. Press <b>Upload targets</b> and pick your target sheet.</p>`}
+    ${without.length ? (withT.length ? `<details class="tb-none" ${targetPage.none || q ? "open" : ""}><summary><b>No target yet</b> <span class="muted">${plural(without.length, "client")}, not in the totals above</span></summary>${table(without)}</details>` : table(without)) : ""}`;
+  body.querySelectorAll(".pf-wrap").forEach((w, i) => { if (y[i]) [w.scrollTop, w.scrollLeft] = y[i]; });
+  const redraw = () => drawBrandTargets(body, d);
+  body.querySelector(".tb-none")?.addEventListener("toggle", (e) => { if (!q) targetPage.none = e.target.open; });
+  body.querySelectorAll("[data-tbonly]").forEach((b) => b.addEventListener("click", () => { targetPage.only = b.dataset.tbonly === only ? "" : b.dataset.tbonly; redraw(); }));
+  body.querySelector("[data-tball]").addEventListener("click", () => {
+    targetPage.shown.clear();
+    // what a search opens by itself counts as open already
+    const forced = new Set([...withT, ...without].flatMap((c) => [...(q && !hit(c.name) ? [cid(c)] : []), ...(many(c) ? c.rows.filter((b) => q && !hit(b.name) && outletHit(b)).map(bid) : [])]));
+    ids.forEach((id) => { if (forced.has(id) === anyOpen) targetPage.shown.add(id); });
+    redraw();
+  });
+  body.querySelectorAll("[data-tbrow]").forEach((r) => r.addEventListener("click", () => {
+    const id = r.dataset.tbrow, s = targetPage.shown, byKey = document.activeElement?.dataset?.tbopen === id;
+    s.has(id) ? s.delete(id) : s.add(id);
+    redraw();
+    if (byKey) body.querySelector(`[data-tbopen="${id}"]`)?.focus({ preventScroll: true });
+  }));
   body.querySelectorAll("[data-tgsort]").forEach((h) => h.addEventListener("click", () => {
     const k = h.dataset.tgsort;
-    targetPage.sort = { key: k, dir: targetPage.sort.key === k ? -targetPage.sort.dir : k === "name" ? 1 : -1 };
-    drawBrandTargets(body, d);
+    targetPage.sort = { key: k, dir: targetPage.sort.key === k ? -targetPage.sort.dir : k === "name" || k === "pace" ? 1 : -1 };
+    redraw();
   }));
 }
 
@@ -5094,7 +5152,7 @@ async function renderTargets(page) {
   page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Each outlet's monthly net sales target, divided over the days, and how much of it is reached.</p>
       <details class="muted"><summary>How to read this</summary><p>Download the target sheet, fill in the last column and upload it. The month is divided by weekday: a Monday gets less than a Saturday, following how each outlet and all outlets together sold in the 8 weeks before the month. The days add up to the month's target.
       Net sales is the same figure as in Delivery. Today is not counted until it is over. A day whose sales are not in yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
-    <div class="act-pick act-bar">${tgBy()}<input type="month" class="pf-month" id="tgMonth" value="${esc(targetPage.month)}">
+    <div class="act-pick act-bar">${tgBy()}${tgMonths()}
       <div class="seg">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === targetPage.platform ? "blue" : "light"}" data-tgplat="${k}">${l}</button>`).join("")}</div>
       <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       <button class="btn light" id="tgSheet" title="Every outlet with its res IDs, ready to fill in">Download target sheet</button>
