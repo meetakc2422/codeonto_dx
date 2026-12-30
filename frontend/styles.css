@@ -1401,7 +1401,8 @@ body { padding-bottom: env(safe-area-inset-bottom, 0px); }
 }
 
 /* Stock-outs toolbar: a fixed-width search box, so the whole row moves with the page when the sidebar opens (a flexible one soaks up the change and leaves the buttons standing still) */
-.so-list .toolbar input { flex: 0 1 340px; min-width: 180px; }
+.so-list .toolbar input:not([type="checkbox"]) { flex: 0 1 340px; min-width: 180px; }
+.toolbar label.hyper-check { margin-left: auto; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
 
 /* ---- Tier 2 data reveals: bars fill, rings sweep, rows stagger, chips pop, changed values glow ---- */
 .ov-ring { display: inline-flex; align-items: center; gap: 7px; margin-left: 14px; margin-right: auto; font-size: 12px; }
