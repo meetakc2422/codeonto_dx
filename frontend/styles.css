@@ -932,6 +932,7 @@ tr.stmt-sec { cursor: pointer; } tr.stmt-sec td { font-weight: 600; }
 tr.stmt-item td.stmt-first { padding-left: 30px; }
 tr.stmt-net td { font-weight: 700; background: #f5f8fc; } tr.stmt-net td.stmt-first { background: #f5f8fc; }
 table.stmt .off { opacity: .35; }
+table.stmt td .pct { display: inline-block; min-width: 54px; text-align: center; }
 
 /* alert settings */
 .al-card { margin-bottom: 12px; display: grid; gap: 10px; }

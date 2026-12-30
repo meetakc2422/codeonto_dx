@@ -100,9 +100,9 @@ class StatementPdfTests(TestCase):
         self.assertEqual(shares, {"Total orders": ("", ""), "(A) Total Customer Paid": ("100.00%", "100.00%"), "Item Total": ("100.00%", "100.00%"),
                                   "(B) Total Fees": ("39.60%", "39.60%"), "Net payout": ("60.40%", "60.40%")})
         PayoutCycle.objects.update(breakdown=[{"id": "gross_order_value", "label": "Gross order value (A)", "value": 200}, {"id": "net_order_value_subtotal", "label": "Net order value (A+B)", "value": 80}])
-        self.assertEqual(share._net_sales(PayoutCycle.objects.first()), 80)
+        self.assertEqual(share._sales_base(PayoutCycle.objects.first()), 80)
         PayoutCycle.objects.update(breakdown=[])
-        self.assertIsNone(share._net_sales(PayoutCycle.objects.first()))
+        self.assertIsNone(share._sales_base(PayoutCycle.objects.first()))
         self.assertTrue(share.build_statement_pdf("t", "Brand", "Nov", self.groups()).startswith(b"%PDF"))
 
     def test_only_ticked_cycles_and_no_combined_column_for_one(self):
@@ -111,6 +111,27 @@ class StatementPdfTests(TestCase):
         with mock.patch.object(share, "build_statement_pdf", return_value=b"%PDF") as build:
             self.api.get(f"{self.url}&cycles={self.cycles[3].id},{self.cycles[4].id}")
         self.assertEqual([c.id for c in build.call_args.args[3][0]["cycles"]], [self.cycles[3].id, self.cycles[4].id])
+
+    def test_percentages_can_be_of_gross_sales(self):
+        PayoutCycle.objects.update(net_payout=60, breakdown=[{"id": "total_customer_paid", "label": "(A) Total Customer Paid", "value": 100, "items": [
+            {"label": "Item Total", "value": 125}, {"label": "Restaurant Discounts (Coupon based)", "value": -20}, {"label": "Restaurant Discounts (Trade Discounts)", "value": -5}]}])
+        c = self.api.get(self.url.replace("book/pdf", "statements")).json()["groups"][0]["cycles"][0]
+        self.assertEqual((c["net_base"], c["gross_base"]), (100, 125))
+        shares = lambda basis: [r[1][-1] for r in share.statement_pages(self.groups()[0], basis)[-1]["rows"]][1:]
+        self.assertEqual(shares("net"), ["100.00%", "125.00%", "20.00%", "5.00%", "60.00%"])
+        self.assertEqual(shares("gross"), ["80.00%", "100.00%", "16.00%", "4.00%", "48.00%"])
+        from .api import _analytics
+        t = _analytics(list(PayoutCycle.objects.select_related("outlet")), "swiggy")["total"]  # the analytics view agrees
+        self.assertEqual((t["net_base"], t["gross_base"]), (900, 1125))
+        book = load_workbook(io.BytesIO(self.api.get(self.url.replace("book/pdf", "book") + "&basis=gross").content))
+        self.assertEqual([x.value for x in book["Summary"][1]][-3:], ["Gross sales", "Net payout", "% of gross sales"])
+        self.assertEqual([x.value for x in book["Summary"][2]][-3:], [1125, 540, 48])
+        sheet = book.worksheets[1]
+        self.assertEqual([x.value for x in sheet[6]][1:3], ["Amount", "% of gross sales"])
+        self.assertEqual([x.value for x in sheet[sheet.max_row]][:3] + [x.value for x in sheet[sheet.max_row]][-2:], ["Net payout", 60, 48, 540, 48])
+        with mock.patch.object(share, "build_statement_pdf", return_value=b"%PDF") as build:
+            self.api.get(self.url + "&basis=gross")
+        self.assertEqual(build.call_args.args[4], "gross")
 
     def test_hyperpure_can_be_left_out(self):
         PayoutCycle.objects.filter(pk=self.cycles[1].id).update(platform_id="zomato", net_payout=0, breakdown=[
@@ -122,7 +143,7 @@ class StatementPdfTests(TestCase):
         with_it, without = get(""), get("&hyperpure=0")
         cid = str(self.cycles[1].id)
         self.assertEqual((with_it["cycles"][0]["net_payout"], with_it["net_label"], with_it["hyperpure"], len(with_it["rows"])), (0, "Net payout", -80, 3))
-        self.assertEqual((without["cycles"][0]["net_payout"], without["cycles"][0]["margin"], without["net_label"]), (80, None, "Net payout without Hyperpure"))
+        self.assertEqual((without["cycles"][0]["net_payout"], without["cycles"][0]["net_base"], without["net_label"]), (80, 100, "Net payout without Hyperpure"))
         self.assertEqual([(r["label"], r["values"][cid]) for r in without["rows"]], [("Net order value (A+B)", 100), ("Estimated net payout without Hyperpure", 80)])
         self.assertEqual(PayoutCycle.objects.get(pk=cid).net_payout, 0)  # nothing is saved
         swiggy = next(g for g in self.api.get(at + "&hyperpure=0").json()["groups"] if g["platform"] == "swiggy")

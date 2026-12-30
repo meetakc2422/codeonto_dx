@@ -18,8 +18,8 @@ from apps.metrics.report import keep_shared_pdf
 from apps.outlets.access import get_brand
 
 from . import payout_pdf as paper
-from .api import (CUSTOMER_PAID_SECTIONS, HYPERPURE_NOTE, _analytics, _analytics_platform, _customer_paid, _dec, _is_due, _is_gross_section, _is_net_section, _is_paid,
-                  _layout_key, _layouts, _listed, _pick_layout, _statement_groups, _without_hyperpure)
+from .api import (HYPERPURE_NOTE, _analytics, _analytics_platform, _dec, _is_due, _is_paid,
+                  _layout_key, _layouts, _listed, _pick_layout, _sales_base, _statement_groups, _without_hyperpure)
 
 
 def _rupees(v: Decimal) -> str:
@@ -125,19 +125,12 @@ CYCLES_PER_PAGE = 5   # each with an amount and a % column, plus Combined
 PORTRAIT_CYCLES = 3   # up to this many cycles an outlet, the page is upright and the text larger
 
 
-def _net_sales(c) -> Decimal | None:
-    """What the analytics view takes as net sales: the statement's net order value, for Swiggy what customers paid."""
-    secs = [{"id": s.get("id") or "", "label": s.get("label") or "", "value": s.get("value")} for s in c.breakdown or []]
-    sec = next((s for s in secs if _is_net_section(s)), None) or next((s for s in secs if s["id"] in CUSTOMER_PAID_SECTIONS or _is_gross_section(s)), None)
-    return abs(_dec(sec["value"])) or None if sec else None
-
-
-def statement_pages(g: dict) -> list[dict]:
+def statement_pages(g: dict, basis: str | None = "net") -> list[dict]:
     """One outlet's statement cut into pages of a few cycles each, every line down the side, each cycle an amount and its share of net
-    sales. The last page also has the ticked cycles added up, when there is more than one. A line a cycle's statement doesn't have is
+    (or gross) sales. The last page also has the ticked cycles added up, when there is more than one. A line a cycle's statement doesn't have is
     a dash, as on screen."""
     cs, pages = g["cycles"], []
-    base = {c.id: _net_sales(c) for c in cs}
+    base = {c.id: _sales_base(c, basis) for c in cs}
 
     def pct(v, of) -> str:
         return f"{100 * abs(v) / of:.2f}%" if of else ""
@@ -167,16 +160,17 @@ def statement_pages(g: dict) -> list[dict]:
     return pages
 
 
-def build_statement_pdf(title: str, name: str, period: str, groups: list[dict]) -> bytes:
+def build_statement_pdf(title: str, name: str, period: str, groups: list[dict], basis: str | None = "net") -> bytes:
     """The statement view on paper: each outlet and platform starts a page, its payout cycles as columns. name: the brand."""
     sheets = []
     for g in groups:
         o, cs, swiggy = g["outlet"], g["cycles"], g["platform"] == "swiggy"
         place = " | ".join(str(x) for x in (", ".join(x for x in (o.area or o.outlet_name, o.city) if x), o.swiggy_id if swiggy else o.zomato_id) if x)
-        note = f"Net sales, the base of the percentages, is {'Swiggy' if swiggy else 'Zomato'}'s {'Total Customer Paid' if swiggy else 'Net order value'} line."
+        net_line = f"{'Swiggy' if swiggy else 'Zomato'}'s {'Total Customer Paid' if swiggy else 'Net order value'} line"
+        note = f"Percentages are of gross sales: {net_line} plus the restaurant's discounts." if basis == "gross" else f"Percentages are of net sales: {net_line}."
         if g.get("net_label", "Net payout") != "Net payout":
             note += " " + HYPERPURE_NOTE.format(_rupees(-g["hyperpure"]))
-        for page in statement_pages(g):
+        for page in statement_pages(g, basis):
             columns = [(c.status.title(), _day(c.start_date) + ("" if c.end_date == c.start_date else f" - {_day(c.end_date)}"), f"UTR {c.utr}" if c.utr else "no UTR yet") for c in page["cycles"]]
             columns += [(f"{len(cs)} payouts", "Combined", "")] if page["combined"] else []
             rows = [(kind, r[0], list(zip(r[1::2], r[2::2]))) for kind, r in page["rows"]]
@@ -193,7 +187,7 @@ def _dates(request) -> tuple[date, date]:
 @api_view(["GET"])
 def payout_book_pdf(request, brand_id):
     """The statement view as a PDF to download, UTRs included. Same filters as the screen; ?cycles=1,2,3 keeps only the ticked cycles,
-    ?hyperpure=0 leaves Hyperpure out."""
+    ?hyperpure=0 leaves Hyperpure out, ?basis=gross takes the percentages of gross sales."""
     try:
         listed, (start, end) = _listed(request, brand_id), _dates(request)
     except ValueError:
@@ -203,7 +197,7 @@ def payout_book_pdf(request, brand_id):
     if not groups:
         return Response({"detail": "There are no payouts for these filters."}, status=400)
     brand = get_brand(request.user, brand_id)
-    return _download(build_statement_pdf(f"{brand.name} - Payout statement", brand.name, _period(start, end), groups), brand, "statement", end)
+    return _download(build_statement_pdf(f"{brand.name} - Payout statement", brand.name, _period(start, end), groups, request.query_params.get("basis")), brand, "statement", end)
 
 
 def _period(start: date, end: date) -> str:

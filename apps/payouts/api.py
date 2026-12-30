@@ -436,7 +436,7 @@ def payout_statements(request, brand_id):
             "res_id": o.swiggy_id if g["platform"] == "swiggy" else o.zomato_id, "hyperpure": q(g["hyperpure"]), "net_label": g["net_label"],
             "cycles": [{"id": c.id, "start_date": c.start_date, "end_date": c.end_date, "payout_date": c.payout_date, "status": c.status,
                         "utr": c.utr, "orders": c.order_count or 0, "net_payout": q(_dec(c.net_payout)),
-                        "customer_paid": q(_customer_paid(c)), "margin": _margin(_dec(c.net_payout), _customer_paid(c)),
+                        "customer_paid": q(_customer_paid(c)), "net_base": q(_sales_base(c) or Decimal(0)), "gross_base": q(_sales_base(c, "gross") or Decimal(0)),
                         "issues": [ISSUE_LABELS.get(i, i) for i in _issues(c)]} for c in g["cycles"]],
             "rows": [{"id": r["id"], "label": r["label"], "values": {str(k): q(v) for k, v in r["values"].items()},
                       "items": [{"label": lbl, "values": {str(k): q(v) for k, v in vals.items()}} for lbl, vals in r["items"].items()
@@ -448,7 +448,8 @@ def payout_statements(request, brand_id):
 @api_view(["GET"])
 def payout_book(request, brand_id):
     """Excel book of the statement view: a summary sheet, then one sheet per outlet and platform with its cycles as
-    columns and a Combined column. ?cycles=1,2,3 keeps only the ticked cycles, ?hyperpure=0 leaves Hyperpure out."""
+    columns and a Combined column. ?cycles=1,2,3 keeps only the ticked cycles, ?hyperpure=0 leaves Hyperpure out,
+    ?basis=gross takes the percentages of gross sales instead of net sales."""
     import io
 
     from django.http import HttpResponse
@@ -459,13 +460,15 @@ def payout_book(request, brand_id):
 
     only = {int(x) for x in str(request.query_params.get("cycles") or "").split(",") if x.strip().isdigit()} or None
     groups = _without_hyperpure(request, _statement_groups((c for c, _ in _listed(request, brand_id)), only))
+    basis = "gross" if request.query_params.get("basis") == "gross" else "net"
+    of_sales = f"% of {basis} sales"
     left_out = any(g["net_label"] != "Net payout" for g in groups)
     wb = Workbook()
     summary = wb.active
     summary.title = "Summary"
     bold, head_fill = Font(bold=True), PatternFill("solid", fgColor="E8EEF6")
     money = '#,##0.00;[Red]-#,##0.00'
-    summary.append(["Outlet", "City", "Platform", "Res ID", "Cycles", "Orders", "Customer paid", "Net payout without Hyperpure" if left_out else "Net payout", "Margin %"])
+    summary.append(["Outlet", "City", "Platform", "Res ID", "Cycles", "Orders", f"{basis.title()} sales", "Net payout without Hyperpure" if left_out else "Net payout", of_sales])
     for cell in summary[1]:
         cell.font, cell.fill = bold, head_fill
     used, grand = set(), {"orders": 0, "paid": Decimal(0), "net": Decimal(0)}
@@ -473,11 +476,23 @@ def payout_book(request, brand_id):
         o, cs = g["outlet"], g["cycles"]
         name = "Swiggy" if g["platform"] == "swiggy" else "Zomato"
         res_id = o.swiggy_id if g["platform"] == "swiggy" else o.zomato_id
-        orders, paid, net = sum(c.order_count or 0 for c in cs), sum((_customer_paid(c) for c in cs), Decimal(0)), sum((_dec(c.net_payout) for c in cs), Decimal(0))
+        base_of = {c.id: _sales_base(c, basis) for c in cs}
+        orders, paid, net = sum(c.order_count or 0 for c in cs), sum((b or Decimal(0) for b in base_of.values()), Decimal(0)), sum((_dec(c.net_payout) for c in cs), Decimal(0))
+
+        def amounts(label, vals, of):
+            """An amount and its share of sales per cycle, then combined. of: the cycles whose statement has this section."""
+            out = [label]
+            for c in cs:
+                v = vals.get(c.id, Decimal(0))
+                out += [v, _share_of(v, base_of[c.id]) if c.id in of else None]
+            total, bases = sum(vals.values(), Decimal(0)), [base_of[x] for x in of]
+            return out + [total, _share_of(total, sum(bases, Decimal(0))) if bases and all(bases) else None]
+
+        pairs = lambda vals, last="": [x for v in vals for x in (v, "")] + [last, ""]  # one value over an amount and its % column
         grand["orders"] += orders
         grand["paid"] += paid
         grand["net"] += net
-        summary.append([o.area or o.outlet_name, o.city, name, res_id, len(cs), orders, paid, net, _margin(net, paid)])
+        summary.append([o.area or o.outlet_name, o.city, name, res_id, len(cs), orders, paid, net, _share_of(net, paid)])
         base = f"{(o.area or o.outlet_name)[:22]} {name[:1]}".replace("/", "-").replace("\\", "-").replace("*", "").replace("?", "").replace("[", "(").replace("]", ")").replace(":", "-")
         title, n = base[:31], 2
         while title in used:
@@ -486,42 +501,42 @@ def payout_book(request, brand_id):
         ws = wb.create_sheet(title)
         ws.append([f"{o.outlet_name} · {o.area or ''} · {o.city or ''}", f"{name} {res_id or ''}"])
         ws["A1"].font = Font(bold=True, size=12)
-        ws.append(["Particulars"] + [f"{c.start_date:%d %b} – {c.end_date:%d %b %Y}" for c in cs] + ["Combined"])
-        ws.append(["Status"] + [c.status for c in cs] + [""])
-        ws.append(["Payout date"] + [c.payout_date for c in cs] + [""])
-        ws.append(["UTR"] + [c.utr for c in cs] + [""])
-        ws.append(["Margin %"] + [_margin(_dec(c.net_payout), _customer_paid(c)) for c in cs] + [_margin(net, paid)])
+        ws.append(["Particulars"] + pairs([f"{c.start_date:%d %b} – {c.end_date:%d %b %Y}" for c in cs], "Combined"))
+        ws.append(["Status"] + pairs([c.status for c in cs]))
+        ws.append(["Payout date"] + pairs([c.payout_date for c in cs]))
+        ws.append(["UTR"] + pairs([c.utr for c in cs]))
+        ws.append([""] + ["Amount", of_sales] * (len(cs) + 1))
         for r in range(2, 7):
             for cell in ws[r]:
                 cell.font = bold if r == 2 else Font(color="555555")
                 if r == 2:
                     cell.fill = head_fill
-        ws.append(["Total orders"] + [c.order_count or 0 for c in cs] + [orders])
+        ws.append(["Total orders"] + pairs([c.order_count or 0 for c in cs], orders))
         for row in g["rows"].values():
-            vals = [row["values"].get(c.id, Decimal(0)) for c in cs]
-            ws.append([row["label"]] + vals + [sum(vals, Decimal(0))])
+            ws.append(amounts(row["label"], row["values"], row["values"]))
             for cell in ws[ws.max_row]:
                 cell.font = bold
             for lbl, per in row["items"].items():
-                ivals = [per.get(c.id, Decimal(0)) for c in cs]
-                if any(ivals):
-                    ws.append([f"    {lbl}"] + ivals + [sum(ivals, Decimal(0))])
-        ws.append([g["net_label"]] + [_dec(c.net_payout) for c in cs] + [net])
+                if any(per.values()):
+                    ws.append(amounts(f"    {lbl}", per, row["values"]))
+        ws.append(amounts(g["net_label"], {c.id: _dec(c.net_payout) for c in cs}, base_of))
         for cell in ws[ws.max_row]:
             cell.font, cell.fill = bold, head_fill
         for row in ws.iter_rows(min_row=7, min_col=2):
             for cell in row:
                 if isinstance(cell.value, Decimal):
                     cell.number_format = money
+                elif isinstance(cell.value, float):
+                    cell.number_format = '0.00"%"'
         ws.column_dimensions["A"].width = 46
-        for i in range(2, len(cs) + 3):
-            ws.column_dimensions[get_column_letter(i)].width = 20
+        for i in range(2, 2 * len(cs) + 4):
+            ws.column_dimensions[get_column_letter(i)].width = 16 if i % 2 else 22
         ws.freeze_panes = "B3"
         for row in ws.iter_rows(min_row=2, max_row=2):
             for cell in row:
                 cell.alignment = Alignment(wrap_text=True, horizontal="center")
     summary.append([])
-    summary.append(["TOTAL", "", "", "", sum(len(g["cycles"]) for g in groups), grand["orders"], grand["paid"], grand["net"], _margin(grand["net"], grand["paid"])])
+    summary.append(["TOTAL", "", "", "", sum(len(g["cycles"]) for g in groups), grand["orders"], grand["paid"], grand["net"], _share_of(grand["net"], grand["paid"])])
     for cell in summary[summary.max_row]:
         cell.font = bold
     for row in summary.iter_rows(min_row=2, min_col=7, max_col=8):
@@ -620,8 +635,8 @@ def review_line(request, brand_id, line_id):
 
 
 # ---------- payout analytics: one column per outlet, every statement line as an amount and a % of net or gross sales ----------
-_NET_ID = ("net_order_value_subtotal",)
-_GROSS_IDS = ("gross_order_value", "total_customer_paid")  # Zomato's older "total_order_value" is its Net order value line
+_NET_ID = ("net_order_value_subtotal", "total_customer_paid")  # what Swiggy says customers paid is after the discounts too
+_GROSS_IDS = ("gross_order_value",)  # Zomato's older "total_order_value" is its Net order value line
 
 
 def _is_net_section(s) -> bool:
@@ -630,6 +645,22 @@ def _is_net_section(s) -> bool:
 
 def _is_gross_section(s) -> bool:
     return s["id"] in _GROSS_IDS or (s["label"] or "").lower().startswith("gross order value")
+
+
+def _sales_base(c, basis: str | None = "net") -> Decimal | None:
+    """What one payout's percentages are taken of: its net sales, or its gross sales (before the restaurant's discounts). The same two
+    figures as in the analytics view."""
+    secs = [{"id": s.get("id") or "", "label": s.get("label") or "", "value": s.get("value"), "items": s.get("items") or []} for s in c.breakdown or []]
+    net = next((s for s in secs if _is_net_section(s)), None) or next((s for s in secs if s["id"] in CUSTOMER_PAID_SECTIONS), None)
+    gross = next((s for s in secs if _is_gross_section(s)), None)
+    if basis == "gross" and not gross and net:
+        return abs(_dec(net["value"])) + sum((abs(_dec(i.get("value"))) for i in net["items"] if "discount" in (i.get("label") or "").lower()), Decimal(0)) or None
+    sec = (gross or net) if basis == "gross" else (net or gross)
+    return abs(_dec(sec["value"])) or None if sec else None
+
+
+def _share_of(v, base) -> float | None:
+    return float((abs(v) * 100 / base).quantize(Decimal("0.01"))) if base else None
 
 
 def _analytics(cycles, platform: str) -> dict:

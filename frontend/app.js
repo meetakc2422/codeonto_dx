@@ -3141,6 +3141,7 @@ async function renderReconciliation(page) {
     if (!ticked.length) return toast(statements.groups.length ? "Tick at least one payout cycle first" : "There are no payouts to export for these filters");
     if (off) url.searchParams.set("cycles", ticked.join(","));
     if (!payoutFilters.hyperpure) url.searchParams.set("hyperpure", "0");
+    url.searchParams.set("basis", payoutFilters.basis);
     downloadFile(b, url);
   }));
   page.querySelectorAll("[data-payout-issue]").forEach((b) => b.addEventListener("click", () => {
@@ -4957,11 +4958,14 @@ async function renderSessions(page) {
 const stmtKey = (g) => `${g.outlet_id}:${g.platform}`;
 const paise = (v) => Math.round((v || 0) * 100);  // add money in whole paise so totals never drift
 
+const stmtBasis = () => (payoutFilters.basis === "gross" ? "gross_base" : "net_base");
+const stmtTotalHtml = (g, t) => `<span>Selected combined total · ${t.n} of ${g.cycles.length}</span><b>${rupees(t.net)}</b>${t.share != null ? `<em>${t.share.toFixed(2)}% of ${payoutFilters.basis === "gross" ? "gross" : "net"} sales</em>` : ""}`;
+
 function stmtTotals(g) {
   const off = stmtSel.get(stmtKey(g)) || new Set();
   const on = g.cycles.filter((c) => !off.has(c.id));
-  const net = on.reduce((n, c) => n + paise(c.net_payout), 0), paid = on.reduce((n, c) => n + paise(c.customer_paid), 0);
-  return { n: on.length, net: net / 100, margin: paid ? Math.round((net / paid) * 10000) / 100 : null };
+  const net = on.reduce((n, c) => n + paise(c.net_payout), 0), sales = on.every((c) => c[stmtBasis()]) ? on.reduce((n, c) => n + paise(c[stmtBasis()]), 0) : 0;
+  return { n: on.length, net: net / 100, share: sales ? (100 * net) / sales : null };
 }
 
 
@@ -4997,23 +5001,26 @@ function renderAnalytics(a) {
 function renderStatementBlocks(groups) {
   if (!groups.length) return '<div class="empty-state"><h3>No payouts for these filters</h3><p>Pick other dates, outlets or status above.</p></div>';
   const cell = (g, c) => (stmtSel.get(stmtKey(g))?.has(c.id) ? "off" : "");
-  return groups.map((g, gi) => {
+  const base = stmtBasis();
+  const money = (c, v) => `${rupees(v)}${c[base] ? `<span class="pct">${((100 * Math.abs(v)) / c[base]).toFixed(1)}%</span>` : ""}`;
+  return `<div class="an-bar"><div class="segmented">${[["net", "% of net sales"], ["gross", "% of gross sales"]].map(([v, l]) => `<button data-abasis="${v}" class="${payoutFilters.basis === v ? "active" : ""}">${l}</button>`).join("")}</div>
+      <span class="muted">Net sales is Zomato's net order value and Swiggy's total customer paid. Gross sales adds the restaurant's discounts back. The exports follow this.</span></div>` + groups.map((g, gi) => {
     const t = stmtTotals(g);
     return `<div class="stmt-block" data-g="${gi}">
       <div class="stmt-head"><div><b>${esc(g.outlet)}</b> <span class="stmt-chip">${esc(g.res_id || "")}</span>
         <span class="stmt-chip ${g.platform}">${g.platform === "swiggy" ? "Swiggy" : "Zomato"}</span><br><span class="muted">${esc([g.brand_outlet, g.city].filter(Boolean).join(" · "))}</span>${g.net_label !== "Net payout" ? `<br><span class="muted">Hyperpure of ${rupees(-g.hyperpure)} is left out, so this is more than what reached the bank</span>` : ""}</div>
-        <div class="stmt-total"><span>Selected combined total · ${t.n} of ${g.cycles.length}</span><b>${rupees(t.net)}</b>${t.margin != null ? `<em>${t.margin.toFixed(2)}% margin</em>` : ""}</div></div>
+        <div class="stmt-total">${stmtTotalHtml(g, t)}</div></div>
       <div class="table-wrap stmt-wrap"><table class="stmt"><thead><tr><th class="stmt-first">Particulars</th>
         ${g.cycles.map((c) => `<th class="${cell(g, c)}"><label class="stmt-pick"><input type="checkbox" data-cycle="${c.id}" ${cell(g, c) ? "" : "checked"}>
           ${shortDate(c.start_date)}${c.end_date !== c.start_date ? ` – ${shortDate(c.end_date)}` : ""}</label>
-          <div>${payoutStatusPill(c)} ${c.margin != null ? `<span class="stmt-margin">${c.margin.toFixed(2)}%</span>` : ""}</div>
+          <div>${payoutStatusPill(c)}</div>
           <small class="muted">${c.utr ? `UTR ${esc(c.utr)}` : "no UTR yet"}</small>${c.issues.length ? `<small class="stmt-issue">${esc(c.issues.join(", "))}</small>` : ""}</th>`).join("")}</tr></thead>
         <tbody><tr class="stmt-orders"><td class="stmt-first">Total orders</td>${g.cycles.map((c) => `<td class="num ${cell(g, c)}">${inr.format(c.orders)}</td>`).join("")}</tr>
         ${g.rows.map((r, ri) => `<tr class="stmt-sec" data-row="${gi}-${ri}"><td class="stmt-first">${r.items.length ? '<span class="stmt-caret">›</span>' : ""}${esc(r.label)}</td>
-            ${g.cycles.map((c) => `<td class="num ${cell(g, c)}">${r.values[c.id] != null ? rupees(r.values[c.id]) : "—"}</td>`).join("")}</tr>
+            ${g.cycles.map((c) => `<td class="num ${cell(g, c)}">${r.values[c.id] != null ? money(c, r.values[c.id]) : "—"}</td>`).join("")}</tr>
           ${r.items.map((it) => `<tr class="stmt-item" data-parent="${gi}-${ri}" hidden><td class="stmt-first muted">${esc(it.label)}</td>
-            ${g.cycles.map((c) => `<td class="num muted ${cell(g, c)}">${it.values[c.id] != null ? rupees(it.values[c.id]) : "—"}</td>`).join("")}</tr>`).join("")}`).join("")}
-        <tr class="stmt-net"><td class="stmt-first">${esc(g.net_label)}</td>${g.cycles.map((c) => `<td class="num ${cell(g, c)}">${rupees(c.net_payout)}</td>`).join("")}</tr>
+            ${g.cycles.map((c) => `<td class="num muted ${cell(g, c)}">${it.values[c.id] != null ? money(c, it.values[c.id]) : "—"}</td>`).join("")}</tr>`).join("")}`).join("")}
+        <tr class="stmt-net"><td class="stmt-first">${esc(g.net_label)}</td>${g.cycles.map((c) => `<td class="num ${cell(g, c)}">${money(c, c.net_payout)}</td>`).join("")}</tr>
         </tbody></table></div></div>`;
   }).join("");
 }
@@ -5032,7 +5039,7 @@ function wireStatementBlocks(page, groups) {
       const col = [...box.closest("tr").children].indexOf(box.closest("th"));
       block.querySelectorAll("tr").forEach((tr) => tr.children[col]?.classList.toggle("off", !box.checked));
       const t = stmtTotals(g);
-      block.querySelector(".stmt-total").innerHTML = `<span>Selected combined total · ${t.n} of ${g.cycles.length}</span><b>${rupees(t.net)}</b>${t.margin != null ? `<em>${t.margin.toFixed(2)}% margin</em>` : ""}`;
+      block.querySelector(".stmt-total").innerHTML = stmtTotalHtml(g, t);
     }));
   });
 }
