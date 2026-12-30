@@ -5000,6 +5000,7 @@ async function renderBrandTargets(page) {
       <details class="muted"><summary>How to read this</summary><p>Press Download target format, fill in the months you want, by brand or by outlet, and upload it. Only targets are read, sales always come from the dashboard. An empty cell leaves the saved target as it is; 0 removes it. Your own sheet with a Brand and a Target column works too.
       Needed per day is the target divided by the days of the month. Average per day is net sales so far divided by the days that are over; today is not counted. When an app's last days are not in yet, it is averaged up to its last day. Ahead or behind compares the two: +10% means the brand sells 10% more a day than its target needs. Now needed is what is left of the target, divided over the days left, today included.
       A client with several brands is its brands added up. If only some of them have a target, only those are added, so sales and target are of the same brands. What is still needed is also added up brand by brand: a brand past its target does not cover for another.
+      A brand without a target of its own uses its outlets' targets added up, once every outlet that sells has one.
       Brands that share one target are one row, with their sales added up. To set that up, write the same name under Shared group next to each of those brands in the target format, and the target next to one of them.
       On track: selling at least what a day needs. Slightly behind: up to 10% less. Behind: more than 10% less. The dark line on the bar is where the sales should be by now.
       The month before is shown at the end, only for reference: what was really sold, not a target. Planned growth is this month's target against those sales. It is a dash when that month is not over, or when many of its days have no figures.</p></details></div>${pfTabs("targets")}</div>
@@ -5091,9 +5092,9 @@ function drawBrandTargets(body, d) {
   const gap = (r) => (r.missing ? `<small class="tg-gap" title="${plural(r.missing, "day")} of an outlet on an app without sales figures">Some sales not in yet</small>` : "");
   const lastGap = (r) => (r.last.days != null && r.last.days < d.last_days && d.last_over ? `<small class="tg-gap">${r.last.days ? `${r.last.days} of ${d.last_days} days` : "No sales read"}</small>` : "");
   // plain: an outlet, or a brand without a target: there is nothing to compare its sales with
-  const cells = (r, outlet = false) => `<td>${r.target ? `<b>${money(r.target)}</b><small>${money(r.need)} a day</small>` : outlet ? "" : `<span class="muted">${r.shared && r.outlets ? "Shared" : "No target"}</span>`}</td>
+  const cells = (r, outlet = false) => `<td>${r.target ? `<b>${money(r.target)}</b><small>${money(r.need)} a day</small>${r.from_outlets ? '<small title="This brand has no target of its own: its outlets\' targets added up">from its outlets</small>' : ""}` : outlet ? "" : `<span class="muted">${r.shared && r.outlets ? "Shared" : "No target"}</span>`}</td>
     ${started ? `<td><b>${money(r.now.total)}</b>${apps(r.now)}${gap(r)}</td><td class="tb-left">${r.target ? bar(r) : ""}</td><td>${money(r.avg)}</td><td class="tb-mid">${r.target ? chip(r) : ""}</td>${over ? "" : `<td>${!r.target ? "" : r.need_now === 0 ? '<span class="pf-up">Nothing more</span>' : `<b>${money(r.need_now)}</b>`}</td>`}` : ""}
-    <td class="tg-line">${money(r.last.total)}${apps(r.last)}${lastGap(r)}</td><td>${r.growth == null ? (outlet || !r.target ? "" : dash) : signed(r.growth)}</td>`;
+    <td class="tg-line">${money(r.last.total)}${apps(r.last)}${lastGap(r)}</td><td>${r.growth == null ? (!r.target ? "" : dash) : signed(r.growth)}</td>`;
   // a search opens what it found inside a client or brand
   const cid = (c) => `c${c.id}`, bid = (b) => `b${b.id}`;
   const isOpen = (id, forced) => (targetPage.shown.has(id) ? !forced : forced);

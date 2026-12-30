@@ -31,7 +31,7 @@ BRAND_HEAD, OUTLET_HEAD = ["Client", "Brand", "Brand ID", "Shared group"], ["Cli
 HOW = ["Fill in the yellow cells: the net sales wanted in that month, in rupees (for example 500000 or 5,00,000).",
        "By brand: one target for the whole brand, Zomato and Swiggy together.",
        "Shared group: when one target covers several brands, write the same group name next to each of them (for example DN Snacks) and the target next to just one of them. 0 takes a brand out of its group.",
-       "By outlet: one target for the outlet, Zomato and Swiggy together. Fill in only the sheet you need. The two are kept apart: outlet targets are not added up into the brand's.",
+       "By outlet: one target for the outlet, Zomato and Swiggy together. Fill in only the sheet you need. A brand's own target always counts. Without one, its outlets' targets are added up, once every outlet that sells has a target.",
        "An empty cell changes nothing. 0 removes a saved target.",
        "Do not change Brand ID or Outlet ID. You can delete rows or month columns you do not need, or write another month in a heading, like Jan 2027.",
        "Only targets are read from this file. Sales always come from the dashboard.",

@@ -30,7 +30,7 @@ from rest_framework.response import Response
 from apps.outlets.models import Brand, BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
-from .models import BrandSheetName, BrandTarget
+from .models import BrandSheetName, BrandTarget, SalesTarget
 from .portfolio import _SQL, month_days, read_filter
 from .targets import _amount, _month, _read_month
 
@@ -163,6 +163,7 @@ def build(month: date, today: date | None = None, only: set[int] | None = None) 
         missing[brand_id] += n
         gaps[outlet_id] += n
     saved = {t.brand_id: float(t.amount) for t in BrandTarget.objects.filter(month=month)}
+    of_outlet = {t.outlet_id: float(t.amount) for t in SalesTarget.objects.filter(month=month, platform__isnull=True)}  # shown inside the brand
     prev_end, none = month - timedelta(days=1), {"sold": None, "days": 0, "avg": None}
     over, before_days = elapsed == len(days), (month - prev).days
 
@@ -173,20 +174,26 @@ def build(month: date, today: date | None = None, only: set[int] | None = None) 
         r = {"missing": missed, **figures(target, now, before, len(days), elapsed, before_days, prev_end < today)}
         return {**r, "status": status(r, over)}
 
-    inside: dict = defaultdict(list)                        # brand -> its outlets with sales in these two months
-    for oid in {oid for oid, _ in by_outlet}:
+    inside: dict = defaultdict(list)                        # brand -> its outlets with sales in these two months or a target
+    for oid in {oid for oid, _ in by_outlet} | (set(of_outlet) & set(places)):
         o = places[oid]
-        inside[o.brand_id].append({"id": oid, "name": o.area or o.outlet_name or o.display_name, "city": o.city or "", **row(by_outlet, [oid], None, gaps[oid])})
+        inside[o.brand_id].append({"id": oid, "name": o.area or o.outlet_name or o.display_name, "city": o.city or "", **row(by_outlet, [oid], of_outlet.get(oid), gaps[oid])})
     for found in inside.values():
         found.sort(key=lambda o: (-(o["now"]["total"] or 0), -(o["last"]["total"] or 0), o["name"].lower()))
+    # a brand without a target of its own: its outlets' targets added up, but only once every outlet that sells has one, or a part would stand for the whole
+    summed = {}
+    for brand_id, found in inside.items():
+        having = [o["target"] for o in found if o["target"]]
+        if having and brand_id not in saved and all(o["target"] for o in found if o["now"]["total"]):
+            summed[brand_id] = sum(having)
     # brands that share a target: always all of them, also when the filter picks one, or the target would stand against a part of its sales
     everyone = _brands()
     groups = shared_groups(everyone)
     in_group = {b.id: k for k, bs in groups.items() for b in bs}
     picked = {b.id for b in (_brands(only) if only is not None else everyone)}
     wanted = {in_group[i] for i in picked if i in in_group}
-    rows = [{"id": b.id, "name": b.name, "client": b.client.name, "client_id": b.client_id, "shared": b.id in in_group,
-             **row(sales, [b.id], None if b.id in in_group else saved.get(b.id), missing[b.id]), "outlets": inside.get(b.id, [])}
+    rows = [{"id": b.id, "name": b.name, "client": b.client.name, "client_id": b.client_id, "shared": b.id in in_group, "from_outlets": b.id in summed and b.id not in in_group,
+             **row(sales, [b.id], None if b.id in in_group else saved.get(b.id, summed.get(b.id)), missing[b.id]), "outlets": inside.get(b.id, [])}
             for b in everyone if b.id in picked or in_group.get(b.id) in wanted]
     clients, shared = [], []
     for k in sorted(wanted):
@@ -463,7 +470,7 @@ def _book(month: date, d: dict) -> bytes:
 
     out = wb.create_sheet("Outlets")
     out.sheet_view.showGridLines = False
-    out.append(["Client", "Brand", "Outlet", "City", f"{m} sales so far", "Average per day", f"Zomato {m} sales", f"Swiggy {m} sales", f"{p} sales total", f"Zomato {p} sales", f"Swiggy {p} sales"])
+    out.append(["Client", "Brand", "Outlet", "City", f"{m} sales so far", "Average per day", f"Zomato {m} sales", f"Swiggy {m} sales", f"{p} sales total", f"Zomato {p} sales", f"Swiggy {p} sales", f"{m} outlet target", "Reached"])
     for c in out[1]:
         c.font, c.fill, c.alignment = white, navy, Alignment(wrap_text=True, vertical="center")
         out.column_dimensions[c.column_letter].width = 28 if c.column <= 3 else 16
@@ -473,8 +480,9 @@ def _book(month: date, d: dict) -> bytes:
                 row = out.max_row + 1
                 for i, v in enumerate((b["client"], b["name"], o["name"], o["city"]), 1):
                     text(out.cell(row, i), v)
-                for i, v in enumerate((o["now"]["total"], o["avg"], o["now"]["zomato"], o["now"]["swiggy"], o["last"]["total"], o["last"]["zomato"], o["last"]["swiggy"]), 5):
+                for i, v in enumerate((o["now"]["total"], o["avg"], o["now"]["zomato"], o["now"]["swiggy"], o["last"]["total"], o["last"]["zomato"], o["last"]["swiggy"], o["target"]), 5):
                     out.cell(row, i, v).number_format = RUPEES
+                out.cell(row, 13, pc(o["reached"])).number_format = "0.0%"
     out.freeze_panes = "D2"
     out.auto_filter.ref = out.dimensions
     ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 1, 0
