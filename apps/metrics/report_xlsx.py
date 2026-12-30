@@ -276,6 +276,9 @@ def build_xlsx(r: dict) -> bytes:
     for sec in r["sections"]:
         _section(wb, sec, r)
     _months(wb, r)
+    if r.get("menu_mix"):
+        from apps.insights.menu_mix import add_sheets
+        add_sheets(wb, r["menu_mix"])
     _gaps(wb, r)
     wb.properties.title, wb.properties.creator = f'{r["brand"]} report', "Codeonto"
     buf = io.BytesIO()

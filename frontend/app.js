@@ -58,7 +58,7 @@ const MODULE_PRIMARY = {
 
 // The five marketplace pages are one "Performance" entry in the sidebar, with a tab for each (see addPerfTabs).
 const PERF_TABS = [["marketplace_sales", "Sales"], ["marketplace_ops", "Delivery & ops"], ["marketplace_funnel", "Customer funnel"],
-  ["marketplace_ads", "Ads"], ["marketplace_discounts", "Discounts & offers"]];
+  ["marketplace_ads", "Ads"], ["marketplace_discounts", "Discounts & offers"], ["menu_mix", "Menu mix"]];
 const PERF_CODES = PERF_TABS.map(([c]) => c);
 
 const state = {
@@ -627,6 +627,7 @@ async function render() {
       else { await (brandsTogether() ? renderBrandPayouts(page) : renderReconciliation(page)); addReconToggle(page); }
     }
     else if (route === "marketplace_ads") await renderAds(page);
+    else if (route === "menu_mix") await renderMenuMix(page);
     else if (route === "alerts") await renderAlerts(page);
     else if (route === "listings") await renderListings(page);
     else if (route === "competitors") await renderCompetition(page);
@@ -658,7 +659,7 @@ function addFeedbackTabs(page, route) {
 
 function addPerfTabs(page, route) {
   const have = new Set(state.config.modules.filter((m) => !m.locked).map((m) => m.code));
-  const tabs = PERF_TABS.filter(([code]) => have.has(code));
+  const tabs = PERF_TABS.filter(([code]) => (code === "menu_mix" ? state.me?.is_staff || !pageOff("menu_mix") : have.has(code)));  // Menu mix is not a module: it opens with Sales
   if (tabs.length < 2) return;
   page.insertAdjacentHTML("afterbegin", `<div class="segmented perf-tabs" style="margin-bottom:16px;flex-wrap:wrap">${tabs.map(([code, label]) =>
     `<button data-go="${code}" class="${code === route ? "active" : ""}">${label}</button>`).join("")}</div>`);
@@ -2448,6 +2449,39 @@ function bindComplaints(list) {
     if (open) open.remove();
     else row.insertAdjacentHTML("afterend", complaintDetail(complaintRows.get(row.dataset.id)));
   });
+}
+
+// ---------- menu mix (a Performance tab): what each item sells, Zomato and Swiggy apart. Clients see it: no complaints or flags here ----------
+const mixView = { q: "", all: {} };
+async function renderMenuMix(page) {
+  const d = await api(`/brands/${state.brandId}/menu-mix`, filterParams());
+  const some = d.apps.some((a) => a.items.length);
+  page.innerHTML = `<div class="card cp-card mix-bar"><div class="toolbar cp-toolbar">
+      <input id="mixQ" type="search" placeholder="Search item or category…" value="${esc(mixView.q)}">
+      <span class="muted">Best sellers first${d.today_left_out ? " · today's items are added tomorrow" : ""}</span>
+      <button type="button" class="btn light" id="mixXlsx" style="margin-left:auto" ${some ? "" : "disabled"}>Export Excel</button></div></div>
+    <div class="mix-grid" id="mixGrid"></div>`;
+  const TOP = 20;
+  const draw = () => {
+    const q = mixView.q.trim().toLowerCase();
+    $("#mixGrid").innerHTML = d.apps.map((a) => {
+      const z = a.code === "zomato", list = a.items.filter((x) => !q || x.name.toLowerCase().includes(q) || x.category.toLowerCase().includes(q));
+      const shown = q || mixView.all[a.code] ? list : list.slice(0, TOP), max = a.items[0]?.units_pct || 1;
+      return `<div class="card cp-card"><h3 class="mix-head"><span class="rc-plat ${a.code}">${a.name}</span><span class="muted">${plural(a.items.length, "item")} · ${plural(a.units, "unit")} sold${a.sales == null ? "" : ` · ${rupees(a.sales)} item sales`}</span></h3>
+        ${a.missing_text ? `<p class="mix-gap">${esc(a.missing_text)}</p>` : ""}
+        ${list.length ? `<div class="table-wrap"><table class="cp-table mix-table"><thead><tr><th>Item</th><th class="num">Units</th><th class="num">Share of units</th><th class="num">Orders</th>${z ? '<th class="num">Item sales</th><th class="num">Share of sales</th>' : ""}</tr></thead>
+          <tbody>${shown.map((x) => `<tr><td><b>${esc(x.name)}</b>${x.category ? `<small class="muted">${esc(x.category)}</small>` : ""}</td><td class="num">${inr.format(x.units)}</td>
+            <td class="num"><span class="mix-share"><i style="width:${Math.max(2, (100 * x.units_pct) / max).toFixed(0)}%"></i></span>${x.units_pct.toFixed(1)}%</td><td class="num">${inr.format(x.orders)}</td>
+            ${z ? `<td class="num">${x.sales == null ? "—" : rupees(x.sales)}</td><td class="num">${x.sales_pct == null ? "—" : `${x.sales_pct.toFixed(1)}%`}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+          ${list.length > shown.length || (mixView.all[a.code] && !q && list.length > TOP) ? `<button type="button" class="btn light" data-mixall="${a.code}">${mixView.all[a.code] ? `Show the top ${TOP}` : `Show all ${inr.format(list.length)} items`}</button>` : ""}`
+          : `<p class="muted">${q ? "No item matches this search." : "No item data for these dates."}</p>`}
+        <p class="muted mix-note">${esc(a.note)}</p></div>`;
+    }).join("") || `<div class="card empty-state"><h3>No item data for these dates</h3><p>Items are added the day after they are sold. Pick earlier dates, or Zomato or Swiggy.</p></div>`;
+    page.querySelectorAll("[data-mixall]").forEach((b) => b.addEventListener("click", () => { mixView.all[b.dataset.mixall] = !mixView.all[b.dataset.mixall]; draw(); }));
+  };
+  $("#mixQ").addEventListener("input", (e) => { mixView.q = e.target.value; draw(); });
+  $("#mixXlsx").addEventListener("click", (e) => downloadXlsx(e.currentTarget, `/brands/${state.brandId}/menu-mix/xlsx`, filterParams(), "menu-mix"));
+  draw();
 }
 
 // ---------- item scorecard: every menu item's sales, stock-outs, complaints and ratings ----------

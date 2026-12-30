@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 from apps.masters.models import Industry
 from apps.outlets.models import Brand, Client
 
-ALL = ["overview", "recommendations", "overall", "growth", "ads", "reputation", "complaints", "payouts", "months", "weekdays"]
+ALL = ["overview", "recommendations", "overall", "growth", "ads", "reputation", "complaints", "payouts", "months", "weekdays", "menu_mix"]
 
 
 class ReportModulesTests(TestCase):

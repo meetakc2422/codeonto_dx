@@ -49,6 +49,7 @@ MODULES = [
     ("payouts", "Payouts", "Net order value, GST, fees, deductions and payout from the order statements"),
     ("months", "Month by month", "Sales, payout, ads and discounts for the last 6 months"),
     ("weekdays", "Weekdays vs weekends", "Average per day on weekdays (Mon-Fri) against weekends (Sat-Sun): sales, ads and the customer funnel"),
+    ("menu_mix", "Menu mix", "What each item sells on Zomato and Swiggy, for the brand and outlet by outlet (in the Excel only)"),
 ]
 # the dashboard page each section's figures come from: a client that can't open the page doesn't get the section
 SECTION_PAGES = {"overall": {"marketplace_sales", "marketplace_ops"}, "growth": {"marketplace_funnel"},
@@ -69,6 +70,7 @@ def open_sections(user, client) -> list:
     """The report sections this login may get. The written overview and next steps sum up everything, so they come only
     with every section open. Staff (and the daily WhatsApp report, which runs as staff) get all."""
     from apps.billing.access import unlocked
+    from apps.insights.menu_mix import is_open as menu_mix_open
     from apps.outlets.access import is_staff
 
     keys = [k for k, _, _ in MODULES]
@@ -76,6 +78,8 @@ def open_sections(user, client) -> list:
         return keys
     shut = {code for pages in SECTION_PAGES.values() for code in pages if not unlocked(client, code)}
     ok = [k for k in keys if not (SECTION_PAGES.get(k, set()) & shut)]
+    if not menu_mix_open(user, client):
+        ok.remove("menu_mix")
     return ok if not shut else [k for k in ok if k not in ("overview", "recommendations")]
 
 
@@ -576,6 +580,9 @@ def brand_report_xlsx(request, brand_id):
         data = build(request, brand_id)
     except ValueError:
         return Response({"detail": "Dates must look like 2026-11-20"}, status=400)
+    if "menu_mix" in data["module_order"]:
+        from apps.insights import menu_mix
+        data["menu_mix"] = menu_mix.build(request, get_brand(request.user, brand_id), by_outlet=True)
     p = data["period"]
     resp = HttpResponse(build_xlsx(data), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     resp["Content-Disposition"] = f'attachment; filename="report_{p["start"]}_to_{p["end"]}.xlsx"'

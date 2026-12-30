@@ -98,7 +98,7 @@ class HiddenPagesTests(TestCase):
         self.assertIn("overall", some)
         self.hide("marketplace_sales")
         self.assertEqual(owner.get(url, {"check": 1, "x": 2}).status_code, 403)
-        self.assertEqual(self.config(self.owner)["hidden_pages"], ["report"])
+        self.assertEqual(self.config(self.owner)["hidden_pages"], ["menu_mix", "report"])  # both are built on sales
         self.assertEqual(len(self.as_user(self.staff).get(url, {"check": 1}).json()["modules"]), len(every))
 
     def test_snapshot_leaves_out_shut_pages(self):

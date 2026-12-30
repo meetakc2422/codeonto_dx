@@ -23,7 +23,7 @@ from apps.reviews import api as reviews
 from apps.reviews import service_api as reply_service
 from apps.stockouts import api as stockouts
 from apps.complaints import api as complaints
-from apps.insights import api as insights
+from apps.insights import api as insights, menu_mix
 from apps.uptime import api as uptime, loss as uptime_loss
 from apps.payouts import ads as payout_ads
 from apps.payouts import ad_budget
@@ -158,6 +158,8 @@ api = [
     path("brands/<int:brand_id>/money-leaked", insights.money_leaked),
     path("brands/<int:brand_id>/items", insights.item_scorecard),
     path("brands/<int:brand_id>/items/xlsx", insights.item_scorecard_xlsx),
+    path("brands/<int:brand_id>/menu-mix", menu_mix.menu_mix),
+    path("brands/<int:brand_id>/menu-mix/xlsx", menu_mix.menu_mix_xlsx),
     path("clients/<int:client_id>/payouts/brands", payout_brands.brand_payouts),
     path("clients/<int:client_id>/payouts/brands/xlsx", payout_brands.brand_payouts_xlsx),
     path("clients/<int:client_id>/payouts/brands/book", payout_brands.brand_book),

@@ -8,7 +8,7 @@ from apps.outlets.access import is_staff
 
 ALWAYS_OPEN = {"overview"}  # so a lapsed account still lands somewhere and can reach billing
 # pages that are not modules (no plan decides them) but can still be switched off for a client
-EXTRA_PAGES = {"dining": "Slots & offers", "ownership": "COCO vs FOCO", "report": "Export reports"}
+EXTRA_PAGES = {"menu_mix": "Menu mix (Performance)", "dining": "Slots & offers", "ownership": "COCO vs FOCO", "report": "Export reports"}
 NOT_LISTED = {"overview", "ai_replies", "reports", "alerts"}  # never offered as a choice: always open, or not on the sidebar
 HIDDEN_MESSAGE = "This page is switched off for your account. Contact Codeonto to turn it on."
 
