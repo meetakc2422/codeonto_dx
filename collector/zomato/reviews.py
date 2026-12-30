@@ -9,7 +9,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
-from core import config as cfg, db
+from core import config as cfg, db, logins
 from core.common import ConfigError, log, require_env
 from core.refusals import Refusals
 
@@ -160,6 +160,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        WHERE bo.is_active AND z.is_active""")
         stores = cur.fetchall()
         stores = cfg.keep_stores(stores)  # ONLY_RES_IDS (backfill)
+        stores = logins.keep_mine(cur, "zomato", accs.values(), stores, "zomato reviews")
     if not stores:
         log.info("zomato reviews: no Zomato ids are mapped to stores yet")
         return True

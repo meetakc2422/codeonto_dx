@@ -50,12 +50,16 @@ TASKS = {
 }
 
 
-def configured_accounts() -> list[tuple[str, str]]:
+def configured_accounts(task: str = "") -> list[tuple[str, str]]:
     """ACCOUNTS=zomato:main,swiggy:mn,swiggy:ggn,google:agency
     A star takes every active account of that platform from the database (google:* includes clients who connected
-    Google from the dashboard)."""
+    Google from the dashboard).
+    `session` and `outlets` also take SHARED_ACCOUNTS: logins whose other jobs run on another server (see core/logins.py)."""
+    from core.logins import SHARED_TASKS
+
     pairs = []
-    for item in os.getenv("ACCOUNTS", "").split(","):
+    shared = os.getenv("SHARED_ACCOUNTS", "") if task in SHARED_TASKS else ""
+    for item in f"{os.getenv('ACCOUNTS', '')},{shared}".split(","):
         if ":" in item:
             platform, account = (s.strip() for s in item.split(":", 1))
             if platform not in TASKS:
@@ -168,8 +172,14 @@ def cfg_rerun_minutes() -> int:
     return cfg.integer("RATE_LIMIT_RERUN_MIN", 15)
 
 
+NOTE_RUNS = {"on": False}  # main() switches it on for a server's own scheduled logins, not for --account or named outlets
+
+
 def _run_platform(platform: str, task: str, accounts: list[str], headless: bool, force: bool) -> bool:
     module = _module(platform, task)
+    if NOTE_RUNS["on"]:
+        from core import logins
+        logins.record(platform, task, accounts)
     if hasattr(module, "run_all"):
         try:
             return module.run_all(accounts, headless=headless, force=force)
@@ -285,13 +295,17 @@ def main() -> int:
             jobs = [("alerts", "-")]
         elif args.platform == "all":
             def reread():
-                return [(p, a) for p, a in configured_accounts() if args.task in TASKS[p]]
+                return [(p, a) for p, a in configured_accounts(args.task) if args.task in TASKS[p]]
             jobs = reread()
         else:
             if args.task not in TASKS[args.platform]:
                 parser.error(f"{args.platform} has no '{args.task}' task (has: {', '.join(TASKS[args.platform])})")
+            # a run for named outlets uses the logins they belong to, whichever server it is started on
+            from core import config as _cfg, logins as _logins
+            by_owner = args.task in _logins.PER_LOGIN and not args.account and not args.check
+            named = [(args.platform, a) for a in _logins.owners(args.platform, _cfg.only_res_ids())] if by_owner else []
             def listed():
-                return [(args.platform, a) for p, a in configured_accounts() if p == args.platform]
+                return named or [(args.platform, a) for p, a in configured_accounts(args.task) if p == args.platform]
             jobs = [(args.platform, a) for a in args.account] if args.account else listed()
             if not jobs:
                 parser.error(f"No {args.platform} account: pass --account or add {args.platform}:<name> to ACCOUNTS")
@@ -304,6 +318,7 @@ def main() -> int:
         return 0 if check(jobs, args.task) else 1
     if args.task in ("stockouts", "uptime", "rejected_orders") and not args.every and not args.once:
         args.every = 5  # live monitors: repeat unless told otherwise
+    NOTE_RUNS["on"] = not args.account and not os.getenv("ONLY_RES_IDS")
     started = time.time()
     try:
         ok = run_jobs(jobs, args.task, args.headless, args.force)

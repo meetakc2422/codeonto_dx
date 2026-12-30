@@ -124,7 +124,7 @@ class GoogleLocationAdmin(CatalogAdmin):
 
 @admin.register(PlatformAccount)
 class PlatformAccountAdmin(admin.ModelAdmin):
-    list_display = ["label", "platform", "client", "is_active", "last_synced_at"]
+    list_display = ["label", "platform", "client", "priority", "is_active", "last_synced_at"]
     list_filter = ["platform", "is_active", "client"]
     autocomplete_fields = ["client"]
 

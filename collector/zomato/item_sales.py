@@ -14,7 +14,7 @@ import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from core import config as cfg, db, net, retry
+from core import config as cfg, db, logins, net, retry
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -161,6 +161,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        WHERE bo.is_active AND z.is_active""")
         stores = cur.fetchall()
         stores = cfg.keep_stores(stores)  # ONLY_RES_IDS (backfill)
+        stores = logins.keep_mine(cur, "zomato", accs.values(), stores, "zomato item_sales")
     if not stores:
         log.info("zomato item sales: no Zomato ids are mapped to stores yet")
         return True

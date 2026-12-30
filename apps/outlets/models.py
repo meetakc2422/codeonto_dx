@@ -41,6 +41,9 @@ class PlatformAccount(TimeStamped):
     only_ids = models.JSONField(
         default=list, blank=True,
         help_text="Outlet ids to take from this login, when it can see far more than we serve. Empty = every outlet it can access.")
+    priority = models.SmallIntegerField(
+        default=0, db_default=0,
+        help_text="When two logins can see the same outlet, the higher number gets it (e.g. a team's own login above the shared one)")
     last_synced_at = models.DateTimeField(null=True, blank=True)
     session_expired_at = models.DateTimeField(
         null=True, blank=True, help_text="Set when the platform started refusing this login; cleared when a new session is saved")

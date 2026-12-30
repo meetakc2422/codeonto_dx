@@ -10,7 +10,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from core import alerts, config as cfg, db, retry
+from core import alerts, config as cfg, db, logins, retry
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -68,9 +68,9 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
         return False
     with db.transaction() as cur:
         accs = {a: db.get_account(cur, "zomato", a) for a in accounts}
-        cur.execute("""SELECT bo.id AS outlet_id, bo.zomato_res_id AS res_id FROM brand_outlets bo
+        cur.execute("""SELECT bo.id AS outlet_id, bo.zomato_res_id AS res_id, z.account_id FROM brand_outlets bo
                        JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id WHERE bo.is_active AND z.is_active""")
-        by_res = {str(r["res_id"]): r["outlet_id"] for r in cur.fetchall()}
+        by_res = {str(r["res_id"]): r["outlet_id"] for r in logins.keep_mine(cur, "zomato", accs.values(), cur.fetchall(), "zomato offline_hours")}
     if not by_res:
         log.info("zomato offline_hours: no Zomato ids are mapped to stores yet")
         return True

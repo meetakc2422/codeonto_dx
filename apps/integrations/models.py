@@ -196,3 +196,21 @@ class BackfillRequest(models.Model):
         n += cls.objects.filter(status=cls.QUEUED, requested_at__lt=now - timedelta(hours=cls.STALE_QUEUED_HOURS)).update(
             status=cls.FAILED, finished_at=now, error=f"No collector picked this up in {cls.STALE_QUEUED_HOURS} hours. Is the Windows worker running?")
         return n
+
+
+class CollectorRun(models.Model):
+    """When a collector server last ran a job for a login. Written by the collector (core/logins.py); the daily health check
+    uses it to say when a login's outlets are read by no server, or by two."""
+
+    server = models.CharField(max_length=100)
+    platform = models.CharField(max_length=20)
+    task = models.CharField(max_length=40)
+    label = models.CharField(max_length=120, help_text="The login, as in Platform accounts")
+    ran_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "collector_runs"
+        constraints = [models.UniqueConstraint(fields=["server", "platform", "task", "label"], name="uniq_collector_run")]
+
+    def __str__(self):
+        return f"{self.server} · {self.platform} {self.task} · {self.label}"

@@ -18,7 +18,7 @@ import random
 import re
 import time
 
-from core import config as cfg, db
+from core import config as cfg, db, logins
 from core.common import PROJECT_DIR, ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -462,7 +462,7 @@ def _run(accounts: list[str]) -> bool:
         cur.execute("""SELECT bo.id AS outlet_id, bo.zomato_res_id AS res_id, z.account_id, b.client_id, b.name AS brand
                        FROM brand_outlets bo JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id JOIN brands b ON b.id = bo.brand_id
                        WHERE bo.is_active AND z.is_active""")
-        stores = {s["outlet_id"]: s for s in cur.fetchall()}
+        stores = {s["outlet_id"]: s for s in logins.keep_mine(cur, "zomato", accs.values(), cur.fetchall(), "zomato replies")}
     if not stores:
         log.info("zomato replies: no Zomato outlets are mapped yet")
         return True

@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from core import alerts, config as cfg, db, retry
+from core import alerts, config as cfg, db, logins, retry
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -560,6 +560,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        WHERE bo.is_active AND z.is_active ORDER BY bo.id""")
         stores = cur.fetchall()
         stores = cfg.keep_stores(stores)  # ONLY_RES_IDS (backfill)
+        stores = logins.keep_mine(cur, "zomato", accs.values(), stores, "zomato payouts")
         cur.execute("""SELECT outlet_id, start_date, end_date, net_payout FROM payout_cycles
                        WHERE platform = 'zomato' AND reconciled_at IS NOT NULL AND upper(status) = 'PAID'""")
         finished = {(r["outlet_id"], r["start_date"], r["end_date"]): r["net_payout"] for r in cur.fetchall()}  # paid and checked: its amount

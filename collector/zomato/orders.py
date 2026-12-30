@@ -19,7 +19,7 @@ import zipfile
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from core import alerts, config as cfg, db, net, retry
+from core import alerts, config as cfg, db, logins, net, retry
 from core.common import ConfigError, log, require_env
 from core.refusals import Refusals
 
@@ -226,7 +226,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        FROM brand_outlets bo JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id
                        JOIN brands b ON b.id = bo.brand_id
                        WHERE bo.is_active AND z.is_active ORDER BY bo.id""")
-        stores = cfg.keep_stores(cur.fetchall())
+        stores = logins.keep_mine(cur, "zomato", accs.values(), cfg.keep_stores(cur.fetchall()), "zomato orders")
     if not stores:
         log.info("zomato orders: no Zomato ids are mapped to stores yet")
         return True

@@ -18,6 +18,9 @@ $Folder = "\Codeonto collector\"
 # Name, arguments to run.py (or "menu_proxy.py"), and when:
 #   "logon"  starts when this user logs on and keeps running (the job repeats itself, e.g. --every 15)
 #   "HH:MM"  once a day at that time; "HH:MM,HH:MM" several times a day
+# Zomato jobs split over two servers by login: run these on both, each with its own logins in ACCOUNTS (see LIVE.md): uptime, stock-outs,
+# rejected orders, reviews, review replies, business, item sales, orders, timings, payouts, menu score, offline hours, today sales, complaints.
+# Everything else (logins, outlets, alerts, checks, ratings, offers, menu checks, dining, Google) runs on ONE server only.
 $Jobs = @(
     @{ Name = "Login refresh worker";   Args = "run.py worker";                    When = "logon" },
     @{ Name = "Zomato menu proxy";      Args = "menu_proxy.py";                    When = "logon" },

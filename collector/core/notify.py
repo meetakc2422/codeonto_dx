@@ -12,6 +12,7 @@ dashboard's "Send test" queues a test there, which this sends on its next run.
 """
 
 import statistics
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
@@ -366,11 +367,13 @@ def _email(to: str, subject: str, lines: list[str]) -> str | None:
     return None if ok else "email not sent (check EMAIL_* / SMTP settings in .env)"
 
 
-def _log(cur, r: dict, kind: str, refs: list[str], status: str, summary: str, error: str = "") -> None:
-    for ref in refs:
-        cur.execute("""INSERT INTO alert_deliveries (recipient_id, client_id, kind, ref, channel, address, status, summary, error, created_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())""",
-                    (r["id"], r["client_id"], kind, ref, r["channel"], r["address"], status, summary[:500], error[:1000]))
+def _log(r: dict, kind: str, refs: list[str], status: str, summary: str, error: str = "") -> None:
+    """Saved at once, in its own transaction: if the run dies later, what already went out is not sent again."""
+    with db.transaction() as cur:
+        for ref in refs:
+            cur.execute("""INSERT INTO alert_deliveries (recipient_id, client_id, kind, ref, channel, address, status, summary, error, created_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())""",
+                        (r["id"], r["client_id"], kind, ref, r["channel"], r["address"], status, summary[:500], error[:1000]))
 
 
 # ---------- one pass ----------
@@ -385,9 +388,24 @@ def _send_tests(cur, now: datetime) -> int:
         text = "This is a test from Codeonto. Alerts for your outlets will arrive here."
         err = (_whatsapp(t["address"], cfg.text("WHATSAPP_TEMPLATE_GENERIC", "restaurant_offline_alert"), ["Test alert", t["client_name"], _ist(now), "Codeonto", text])
                if t["channel"] == "whatsapp" else _email(t["address"], "Test alert", [text]))
-        cur.execute("UPDATE alert_deliveries SET status = %s, error = %s WHERE id = %s", ("failed" if err else "sent", err or "", t["id"]))
+        with db.transaction() as own:  # saved at once, like _log
+            own.execute("UPDATE alert_deliveries SET status = %s, error = %s WHERE id = %s", ("failed" if err else "sent", err or "", t["id"]))
         n += 1
     return n
+
+
+SEND_LOCK = 770131  # one sender at a time across jobs and servers: two at once would both send the same alert
+
+
+def _my_turn(cur, wait_sec: int = 60) -> bool:
+    """Take the sending lock, waiting a little; it frees itself when this transaction ends."""
+    for left in range(wait_sec // 2, -1, -1):
+        cur.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (SEND_LOCK,))
+        if cur.fetchone()["ok"]:
+            return True
+        if left:
+            time.sleep(2)
+    return False
 
 
 def send(kinds=tuple(KIND_FIELD), dry_run: bool = False) -> dict:
@@ -396,6 +414,9 @@ def send(kinds=tuple(KIND_FIELD), dry_run: bool = False) -> dict:
     stats = {"events": 0, "messages": 0, "sent": 0, "failed": 0, "quiet": 0, "tests": 0}
     try:
         with db.transaction() as cur:
+            if not dry_run and not _my_turn(cur):
+                log.info("alerts: another run is still sending; its alerts and these go out with the next pass")
+                return stats
             if not dry_run:
                 stats["tests"] = _send_tests(cur, now)
             evs = _events(cur, set(kinds), now)
@@ -439,7 +460,7 @@ def send(kinds=tuple(KIND_FIELD), dry_run: bool = False) -> dict:
                             err = _whatsapp(r["address"], msg["template"], msg["params"])
                     else:
                         err = _email(r["address"], msg["subject"], msg["lines"])
-                    _log(cur, r, kind, [e["ref"] for e in todo], "failed" if err else "sent", msg["subject"], err or "")
+                    _log(r, kind, [e["ref"] for e in todo], "failed" if err else "sent", msg["subject"], err or "")
                     stats["failed" if err else "sent"] += 1
                     log.info("alerts %s to %s %s: %s%s", kind, r["channel"], r["address"], msg["subject"], f" FAILED {err}" if err else "")
             # the same events, to phones that opted in to push (best sellers only for stock-outs)

@@ -10,7 +10,7 @@ while, the episode ends at the last check that saw the store offline, so the gap
 
 from datetime import datetime, timedelta, timezone
 
-from core import alerts, config as cfg, db, hours, notify, retry
+from core import alerts, config as cfg, db, hours, logins, notify, retry
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -123,11 +123,11 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
 
     with db.transaction() as cur:
         accs = {a: db.get_account(cur, "zomato", a) for a in accounts}
-        cur.execute("""SELECT bo.id AS outlet_id, bo.zomato_res_id AS res_id, b.name AS brand, bo.outlet_name
+        cur.execute("""SELECT bo.id AS outlet_id, bo.zomato_res_id AS res_id, z.account_id, b.name AS brand, bo.outlet_name
                        FROM brand_outlets bo JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id
                        JOIN brands b ON b.id = bo.brand_id
                        WHERE bo.is_active AND z.is_active""")
-        stores = cur.fetchall()
+        stores = logins.keep_mine(cur, "zomato", accs.values(), cur.fetchall(), "zomato uptime")
     if not stores:
         log.info("zomato uptime: no Zomato ids are mapped to stores yet")
         return True

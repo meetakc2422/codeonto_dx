@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from core import alerts, config as cfg, db, notify, retry
+from core import alerts, config as cfg, db, logins, notify, retry
 from core.common import ConfigError, log, require_env
 
 from .offline_hours import RateLimited
@@ -164,7 +164,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        WHERE bo.is_active AND z.is_active
                          AND EXISTS (SELECT 1 FROM alert_recipients r WHERE r.client_id = b.client_id AND r.is_active AND r.rejection_alerts)
                        ORDER BY bo.id""")
-        stores = cur.fetchall()
+        stores = logins.keep_mine(cur, "zomato", accs.values(), cur.fetchall(), "zomato rejected_orders")
     if not stores:
         log.info("zomato rejected_orders: no client has this alert switched on")
         return True

@@ -10,7 +10,7 @@ import os
 import re
 from datetime import date, timedelta
 
-from core import alerts, config as cfg, db, derive, net, report_rows
+from core import alerts, config as cfg, db, derive, logins, net, report_rows
 from core.refusals import Refusals
 from core.common import ConfigError, log, note_skipped, require_env
 
@@ -133,6 +133,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        JOIN brands b ON b.id = bo.brand_id WHERE bo.is_active AND z.is_active""")
         stores = cur.fetchall()
         stores = cfg.keep_stores(stores)  # ONLY_RES_IDS (backfill)
+        stores = logins.keep_mine(cur, "zomato", accs.values(), stores, "zomato business")
         cur.execute("SELECT code, id FROM kpis WHERE code = ANY(%s)", (list(KPI_CODES),))
         kpi_id = {r["code"]: r["id"] for r in cur.fetchall()}
     if not stores:

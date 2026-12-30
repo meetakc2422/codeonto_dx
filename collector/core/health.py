@@ -8,7 +8,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, config as cfg, db
+from . import alerts, config as cfg, db, logins
 from .common import log
 
 IST = timezone(timedelta(minutes=cfg.timezone_offset_minutes()))
@@ -105,10 +105,25 @@ def _last(items: list[dict]) -> str:
     return f" · last data {min(days):%d %b}" if days else ""
 
 
+def who_reads_what() -> None:
+    """Tell ops about a login whose outlets no server reads, or two do (the Zomato jobs can be split over servers by login)."""
+    try:
+        with db.transaction() as cur:
+            found = logins.problems(cur, datetime.now(timezone.utc))
+    except Exception as e:  # noqa: BLE001  the gap check below matters more
+        log.warning("health: could not check which server reads which login: %s", e)
+        return
+    if found:
+        log.warning("health: %s", " | ".join(found))
+        alerts.incident("Zomato logins and servers don't match", " | ".join(found[:15]),
+                        "On each server check the ACCOUNTS line in .env and which tasks are registered: every login needs each job on exactly one server.")
+
+
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     yesterday = (datetime.now(IST) - timedelta(days=1)).date()
     with db.transaction() as cur:
         gaps = find_gaps(cur, yesterday) + payout_gaps(cur, yesterday + timedelta(days=1))
+    who_reads_what()
     if not gaps:
         log.info("health: no data gaps for %s", yesterday)
         return True

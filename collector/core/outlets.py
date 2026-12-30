@@ -14,6 +14,14 @@ def config(account: str) -> dict:
     return require_env("CODEONTO_DATABASE_URL")
 
 
+def _by_priority(platform: str, accounts: list[str]) -> list[str]:
+    """Highest priority first, so a lower login can tell an outlet the higher one no longer sees. Same priority: as given."""
+    with db.transaction() as cur:
+        cur.execute("SELECT label, priority FROM platform_accounts WHERE platform_id = %s", (platform,))
+        rank = {r["label"]: r["priority"] for r in cur.fetchall()}
+    return sorted(accounts, key=lambda a: -rank.get(a, 0))
+
+
 def sync(platform: str, accounts: list[str], fetch: Fetch, force: bool = False) -> bool:
     """Each account in its own transaction, so one expired session doesn't undo the others.
 
@@ -28,7 +36,8 @@ def sync(platform: str, accounts: list[str], fetch: Fetch, force: bool = False) 
     LAST.clear()
     seen: set[str] = set()
     synced_ids, failed = set(), []
-    for label in accounts:
+    read: dict[int, set[str]] = {}
+    for label in _by_priority(platform, accounts):
         try:
             with db.transaction() as cur:
                 account = db.get_account(cur, platform, label)
@@ -36,10 +45,11 @@ def sync(platform: str, accounts: list[str], fetch: Fetch, force: bool = False) 
                 if account.get("only_ids"):  # a login that sees more outlets than we serve: keep just ours
                     keep = {str(i) for i in account["only_ids"]}
                     outlets = [o for o in outlets if str(o.external_id) in keep]
-                stats = catalog.upsert(cur, platform, outlets, account["id"], account["client_id"])
+                stats = catalog.upsert(cur, platform, outlets, account["id"], account["client_id"], read)
                 db.mark_account_synced(cur, account["id"])
             seen |= {o.external_id for o in outlets}
             synced_ids.add(account["id"])
+            read[account["id"]] = {o.external_id for o in outlets}
             LAST[label] = stats
             log.info("%s outlets %s: %s", platform, label, stats)
         except (ConfigError, PermissionError) as e:

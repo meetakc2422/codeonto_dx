@@ -8,7 +8,7 @@ complaints closed more than a day ago are not fetched again.
 
 from datetime import date, datetime, timedelta
 
-from core import complaints, config as cfg, db, net
+from core import complaints, config as cfg, db, logins, net
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
@@ -101,6 +101,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
                        WHERE bo.is_active AND z.is_active""")
         stores = cur.fetchall()
         stores = cfg.keep_stores(stores)  # ONLY_RES_IDS (backfill)
+        stores = logins.keep_mine(cur, "zomato", accs.values(), stores, "zomato complaints")
         # orders whose complaints are all past their window by a day: nothing left to change
         cur.execute("""SELECT order_id FROM complaints WHERE platform = 'zomato' GROUP BY order_id
                        HAVING max(coalesce(expires_at, raised_at)) < now() - interval '1 day'""")
