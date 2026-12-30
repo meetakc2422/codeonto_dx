@@ -3057,7 +3057,7 @@ function zomatoMonthHtml(z) {
 function clearPayoutFilters() { Object.assign(payoutFilters, { status: "", q: "", issue: "", open: null }); }
 
 // ---------- one client's brands side by side ("Brands together"), one row each and a total ----------
-const brandPay = { client: null, on: false, off: new Set(), app: "" };  // off: brands unticked, kept while the same client is open
+const brandPay = { client: null, on: false, off: new Set(), app: "", view: "totals" };  // off: brands unticked, kept while the same client is open
 const clientBrands = () => { const id = state.config?.brand?.client_id; return id == null ? [] : (state.brands || []).filter((b) => b.client_id === id); };
 function brandsTogether() {
   const id = state.config?.brand?.client_id;
@@ -3092,17 +3092,30 @@ async function renderBrandPayouts(page) {
       <td class="num"><b>${rupees(f.payout)}</b></td><td class="num">${rupees(f.paid)}</td><td class="num">${rupees(f.to_be_paid)}</td><td class="num">${f.to_check ? `<span class="bad-text">${inr.format(f.to_check)}</span>` : "0"}</td>`
     : `<td colspan="8" class="muted">No payouts end within these dates</td>`);
   const noSales = d ? fig(d.total).no_sales : 0;
+  // statement view: every ticked brand's own Statement view, one below another
+  const inFull = brandPay.view === "statements";
+  const stmtParams = { ...range(), platform: state.platform || brandPay.app };
+  const sheets = d && inFull ? await Promise.all(d.rows.map(async (r) => {
+    try { return { ...r, groups: (await api(`/brands/${r.id}/payouts/statements`, { ...stmtParams, ...(payoutFilters.hyperpure ? {} : { hyperpure: 0 }) })).groups }; }
+    catch (e) { return { ...r, groups: [], error: userMessage(e) }; }
+  })) : null;
+  const sheetTotal = (x) => { const t = x.groups.map(stmtTotals); return `${plural(x.groups.length, "statement")} · ${plural(t.reduce((n, y) => n + y.n, 0), "payout")} · Net payout <b>${rupees(t.reduce((n, y) => n + paise(y.net), 0) / 100)}</b>`; };
   page.innerHTML = `${brandsBarHtml()}
     <div class="card">
       <div class="toolbar">
         <label class="payout-date">From <input id="bpFrom" type="date" value="${range().start}" max="${isoDate(new Date())}"></label>
         <label class="payout-date">To <input id="bpTo" type="date" value="${range().end}" max="${isoDate(new Date())}"></label>
         ${d?.apps.length > 1 ? `<div class="segmented" id="bpApp">${[["", "Both"], ...d.apps.map((a) => [a, a === "swiggy" ? "Swiggy" : "Zomato"])].map(([v, l]) => `<button type="button" data-app="${v}" class="${brandPay.app === v ? "active" : ""}">${l}</button>`).join("")}</div>` : ""}
-        ${d ? `<a class="btn blue" id="bpXlsx" href="${esc(xlsx.pathname + xlsx.search)}" download>Export Excel</a>` : ""}
+        ${d ? `<div class="segmented" id="bpView">${[["totals", "Totals"], ["statements", "Statement view"]].map(([v, l]) => `<button type="button" data-bpview="${v}" class="${brandPay.view === v ? "active" : ""}">${l}</button>`).join("")}</div>` : ""}
+        ${sheets?.some((x) => x.groups.some((g) => g.hyperpure)) ? `<label class="check hyper-check" title="Untick to see Zomato payouts as if the Hyperpure purchases had not been taken out of them. The exports follow this too."><input id="bpHyper" type="checkbox" ${payoutFilters.hyperpure ? "checked" : ""}> Deduct Hyperpure</label>` : ""}
+        ${d && !inFull ? `<a class="btn blue" id="bpXlsx" href="${esc(xlsx.pathname + xlsx.search)}" download>Export Excel</a>` : ""}
       </div>
       <div class="bp-picks"><span class="muted">Brands</span>${brands.map((b) => `<label class="check"><input type="checkbox" data-bp="${b.id}" ${brandPay.off.has(b.id) ? "" : "checked"}> ${esc(b.name)}</label>`).join("")}
         <button type="button" class="linkish" id="bpAll">${brandPay.off.size ? "Tick all" : "Untick all"}</button></div>
-      ${d ? `<div class="table-wrap"><table class="ov-table bp-table"><thead><tr><th>Brand</th><th class="num">Payouts</th><th class="num">Orders</th><th class="num">Net sales</th><th class="num">Deductions</th><th class="num">Net payout</th><th class="num">Paid</th><th class="num">To be paid</th><th class="num">To check</th></tr></thead>
+      ${sheets ? `${stmtBasisBar()}${sheets.map((x, i) => `<details class="bp-brand" data-sheet="${i}" open><summary><span class="bp-name">${esc(x.name)}</span><span class="muted" data-sheet-total>${x.groups.length ? sheetTotal(x) : ""}</span>
+          ${x.groups.length ? '<span class="btn-row"><button type="button" class="btn light" data-bpbook="book" title="Excel, one sheet per outlet">Export Book</button><button type="button" class="btn light" data-bpbook="book/pdf">Export PDF</button></span>' : ""}</summary>
+          ${x.error ? `<p class="bad-text">${esc(x.error)}</p>` : x.groups.length ? renderStatementBlocks(x.groups, false) : '<p class="muted">No payouts end within these dates</p>'}</details>`).join("")}`
+      : d ? `<div class="table-wrap"><table class="ov-table bp-table"><thead><tr><th>Brand</th><th class="num">Payouts</th><th class="num">Orders</th><th class="num">Net sales</th><th class="num">Deductions</th><th class="num">Net payout</th><th class="num">Paid</th><th class="num">To be paid</th><th class="num">To check</th></tr></thead>
         <tbody>${d.rows.map((r) => `<tr><td><button type="button" class="linkish" data-open-brand="${r.id}" title="Open this brand's payouts">${esc(r.name)}</button></td>${cells(fig(r))}</tr>`).join("")}</tbody>
         <tfoot><tr class="bp-total"><td>Total<br><span class="muted">${plural(d.rows.length, "brand")}</span></td>${cells(fig(d.total))}</tr></tfoot></table></div>
       <p class="muted" style="margin:10px 0 0">Payout cycles ending within your dates, all outlets of each brand. Deductions are everything between net sales and the payout: fees, taxes, ads, Hyperpure and adjustments.${noSales ? ` ${plural(noSales, "payout")} without a sales line on the statement ${noSales === 1 ? "is" : "are"} in Net payout but not in Net sales or Deductions.` : ""}</p>`
@@ -3118,6 +3131,15 @@ async function renderBrandPayouts(page) {
   };
   $("#bpFrom").addEventListener("change", pickDates);
   $("#bpTo").addEventListener("change", pickDates);
+  $("#bpView")?.addEventListener("click", (e) => { const b = e.target.closest("[data-bpview]"); if (b && b.dataset.bpview !== brandPay.view) { brandPay.view = b.dataset.bpview; again(); } });
+  $("#bpHyper")?.addEventListener("change", (e) => { payoutFilters.hyperpure = e.target.checked; e.target.disabled = true; again(); });
+  if (sheets) page.querySelectorAll("[data-abasis]").forEach((b) => b.addEventListener("click", () => { payoutFilters.basis = b.dataset.abasis; again(); }));
+  page.querySelectorAll("[data-sheet]").forEach((box) => {
+    const x = sheets[Number(box.dataset.sheet)];
+    wireStatementBlocks(box, x.groups);
+    box.addEventListener("change", (e) => { if (e.target.dataset.cycle) box.querySelector("[data-sheet-total]").innerHTML = sheetTotal(x); });
+    box.querySelectorAll("[data-bpbook]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); exportBook(b, b.dataset.bpbook, x.id, x.groups, stmtParams); }));
+  });
   $("#bpApp")?.addEventListener("click", (e) => { const b = e.target.closest("[data-app]"); if (b) { brandPay.app = b.dataset.app; again(); } });
   page.querySelectorAll("[data-bp]").forEach((x) => x.addEventListener("change", () => { brandPay.off[x.checked ? "delete" : "add"](Number(x.dataset.bp)); again(); }));
   $("#bpAll").addEventListener("click", () => { if (brandPay.off.size) brandPay.off.clear(); else brands.forEach((b) => brandPay.off.add(b.id)); again(); });
@@ -3126,6 +3148,18 @@ async function renderBrandPayouts(page) {
     if (Number(b.dataset.openBrand) === Number(state.brandId)) return render();
     const sel = $("#brandSelect"); sel.value = b.dataset.openBrand; sel.dispatchEvent(new Event("change", { bubbles: true }));
   }));
+}
+
+// a brand's Statement view as an Excel book or PDF, with only the ticked payout cycles
+function exportBook(btn, what, brandId, groups, params) {
+  const url = new URL(`${API}/brands/${brandId}/payouts/${what}`, location.origin);
+  Object.entries(params).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
+  const ticked = groups.flatMap((g) => g.cycles.filter((c) => !stmtSel.get(stmtKey(g))?.has(c.id)).map((c) => c.id));
+  if (!ticked.length) return toast(groups.length ? "Tick at least one payout cycle first" : "There are no payouts to export for these filters");
+  if (ticked.length < groups.reduce((n, g) => n + g.cycles.length, 0)) url.searchParams.set("cycles", ticked.join(","));
+  if (!payoutFilters.hyperpure) url.searchParams.set("hyperpure", "0");
+  url.searchParams.set("basis", payoutFilters.basis);
+  return downloadFile(btn, url);
 }
 
 async function renderReconciliation(page) {
@@ -3242,17 +3276,7 @@ async function renderReconciliation(page) {
   $("#payoutShare")?.addEventListener("click", () => sharePayouts(payoutFilters.view === "analytics"
     ? { ...listParams, view: "analytics", aplatform: analytics?.platform, alayout: analytics?.layout, basis: payoutFilters.basis }
     : listParams));
-  page.querySelectorAll("[data-book]").forEach((b) => b.addEventListener("click", () => {
-    const url = new URL(`${API}/brands/${state.brandId}/payouts/${b.dataset.book}`, location.origin);
-    Object.entries(listParams).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
-    const off = [...stmtSel.values()].reduce((n, set) => n + set.size, 0);
-    const ticked = statements.groups.flatMap((g) => g.cycles.filter((c) => !stmtSel.get(stmtKey(g))?.has(c.id)).map((c) => c.id));
-    if (!ticked.length) return toast(statements.groups.length ? "Tick at least one payout cycle first" : "There are no payouts to export for these filters");
-    if (off) url.searchParams.set("cycles", ticked.join(","));
-    if (!payoutFilters.hyperpure) url.searchParams.set("hyperpure", "0");
-    url.searchParams.set("basis", payoutFilters.basis);
-    downloadFile(b, url);
-  }));
+  page.querySelectorAll("[data-book]").forEach((b) => b.addEventListener("click", () => exportBook(b, b.dataset.book, state.brandId, statements.groups, listParams)));
   page.querySelectorAll("[data-payout-issue]").forEach((b) => b.addEventListener("click", () => {
     payoutFilters.issue = payoutFilters.issue === b.dataset.payoutIssue ? "" : b.dataset.payoutIssue;
     if (payoutFilters.issue) payoutFilters.status = "";
@@ -5349,13 +5373,15 @@ function renderAnalytics(a) {
     <p class="muted" style="margin:8px 0 0">Percentages are each line's share of ${payoutFilters.basis === "gross" ? "gross sales (net order value plus the discounts)" : "net sales (the statement's net order value)"}. Zomato and Swiggy statements are laid out differently, so each is shown on its own${(a.layouts || []).length > 1 ? ", and so is each statement layout the platform has used in these dates (switch above)" : ""}.</p>`;
 }
 
-function renderStatementBlocks(groups) {
+const stmtBasisBar = () => `<div class="an-bar"><div class="segmented">${[["net", "% of net sales"], ["gross", "% of gross sales"]].map(([v, l]) => `<button data-abasis="${v}" class="${payoutFilters.basis === v ? "active" : ""}">${l}</button>`).join("")}</div>
+      <span class="muted">Net sales is Zomato's net order value and Swiggy's total customer paid. Gross sales adds the restaurant's discounts back. The exports follow this.</span></div>`;
+
+function renderStatementBlocks(groups, bar = true) {
   if (!groups.length) return '<div class="empty-state"><h3>No payouts for these filters</h3><p>Pick other dates, outlets or status above.</p></div>';
   const cell = (g, c) => (stmtSel.get(stmtKey(g))?.has(c.id) ? "off" : "");
   const base = stmtBasis();
   const money = (c, v) => `${rupees(v)}${c[base] ? `<span class="pct">${((100 * Math.abs(v)) / c[base]).toFixed(1)}%</span>` : ""}`;
-  return `<div class="an-bar"><div class="segmented">${[["net", "% of net sales"], ["gross", "% of gross sales"]].map(([v, l]) => `<button data-abasis="${v}" class="${payoutFilters.basis === v ? "active" : ""}">${l}</button>`).join("")}</div>
-      <span class="muted">Net sales is Zomato's net order value and Swiggy's total customer paid. Gross sales adds the restaurant's discounts back. The exports follow this.</span></div>` + groups.map((g, gi) => {
+  return (bar ? stmtBasisBar() : "") + groups.map((g, gi) => {
     const t = stmtTotals(g);
     return `<div class="stmt-block" data-g="${gi}">
       <div class="stmt-head"><div><b>${esc(g.outlet)}</b> <span class="stmt-chip">${esc(g.res_id || "")}</span>

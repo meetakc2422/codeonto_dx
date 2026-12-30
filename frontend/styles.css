@@ -2234,3 +2234,9 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .bp-picks .linkish, .bp-table .linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--blue); cursor: pointer; text-align: left; }
 .bp-table .linkish { font-weight: 600; }
 .bp-table .linkish:hover, .bp-picks .linkish:hover { text-decoration: underline; }
+.bp-brand { border-top: 2px solid var(--border); margin-top: 18px; padding-top: 12px; }
+.bp-brand > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; cursor: pointer; margin-bottom: 10px; font-size: 13px; }
+.bp-brand > summary::before { content: "›"; color: var(--muted); font-size: 18px; line-height: 1; transition: transform .15s; }
+.bp-brand[open] > summary::before { transform: rotate(90deg); }
+.bp-brand .bp-name { font-size: 17px; font-weight: 700; }
+.bp-brand > summary .btn-row { margin-left: auto; }
