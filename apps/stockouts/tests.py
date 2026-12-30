@@ -98,11 +98,11 @@ class TopSellers(OutletsBase):
         self.assertEqual([r["period_minutes"] for r in api.get(url, {**month, **old}).json()], [300])
         self.assertFalse(any(r["in_period"] for r in api.get(url, {**old, "status": "out"}).json()))  # out now, but not in those dates
         book = load_workbook(BytesIO(api.get(f"{url}/export", month).content))
-        self.assertEqual(book.sheetnames[:2], ["Best sellers", "Summary"])
+        self.assertEqual(book.sheetnames, ["Best sellers"])
         rows = list(book["Best sellers"].iter_rows(min_row=2, values_only=True))
         self.assertEqual(len(rows), 1)
-        self.assertEqual((rows[0][0], rows[0][1], rows[0][4], rows[0][9]), ("Hit Burger", "Burgers", 2, "Out of stock"))
-        self.assertAlmostEqual(rows[0][5], sum(r["period_minutes"] for r in got) / 60, delta=0.1)
+        self.assertEqual((rows[0][0], rows[0][1], rows[0][4:7], rows[0][11]), ("Hit Burger", "Burgers", (1, 60, 2), "Out of stock"))
+        self.assertAlmostEqual(rows[0][7], sum(r["period_minutes"] for r in got) / 60, delta=0.1)
         self.assertNotIn("Best sellers", load_workbook(BytesIO(api.get(f"{url}/export", {**month, "status": "new"}).content)).sheetnames)
 
     def test_excel_has_a_city_outlet_sheet_with_best_sellers_and_a_day_wise_sheet(self):

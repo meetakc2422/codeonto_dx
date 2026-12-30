@@ -6173,7 +6173,7 @@ async function exportStockOuts(btn) {
     if (!res.ok) throw userError("The file couldn't be made right now. Please try again in a moment.");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(await res.blob());
-    a.download = `stock-outs_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.download = stockFilters.status === "best" ? `best-sellers-out-of-stock_${range().start}_to_${range().end}.xlsx` : `stock-outs_${new Date().toISOString().slice(0, 10)}.xlsx`;
     a.click(); URL.revokeObjectURL(a.href);
   } catch (e) { toast(userMessage(e)); }
   btn.disabled = false; btn.textContent = label;

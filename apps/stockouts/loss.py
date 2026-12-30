@@ -97,6 +97,17 @@ def _best_sellers(outlet_ids, today: date, platform=None) -> dict[int, set[str]]
     return top
 
 
+def units_sold(outlet_ids, today: date, platform) -> dict[tuple, tuple[int, int]]:
+    """{(outlet, item): (rank at that outlet, units sold)} over the same days and orders the best sellers are picked from."""
+    rows = (OrderLine.objects.filter(outlet_id__in=outlet_ids, platform_id=platform, status__in=SOLD, order_date__gte=today - timedelta(days=WINDOW_DAYS), order_date__lt=today)
+            .values("outlet_id", "item_name").annotate(u=Sum("quantity")).order_by("outlet_id", "-u", "item_name"))
+    out, seen = {}, defaultdict(int)
+    for r in rows:
+        seen[r["outlet_id"]] += 1
+        out[(r["outlet_id"], r["item_name"])] = (seen[r["outlet_id"]], r["u"])
+    return out
+
+
 def inactive_outlets(outlet_ids, ref: date, platform=None) -> set[int]:
     """Outlets with no sold order in the INACTIVE_DAYS service days ending on `ref` (that day included; on one platform when given).
     Worked out each time from the orders, never stored: an outlet that reopens counts again straight away."""

@@ -393,16 +393,19 @@ def stock_outs_export(request, brand_id):
 
     best = None
     if best_only:  # the answer to "which best sellers went out of stock this month, how often and for how long"
+        from .loss import WINDOW_DAYS, service_day, units_sold
+
+        sold = {plat: units_sold({r.outlet_id for r in rows if r.platform_id == plat}, service_day(now), plat) for plat in {r.platform_id for r in rows}}
         best = wb.create_sheet("Best sellers", 0)
-        best.append(["Dish", "Category", "Outlet", "Platform", "Times out", "Total hours out", "Avg time out", "Longest out", "Last went out", "Now"])
+        best.append(["Dish", "Category", "Outlet", "Platform", "Best seller rank at outlet", f"Units sold (last {WINDOW_DAYS} days)", "Times out", "Total hours out", "Avg time out", "Longest out", "Last went out", "Now"])
         first = {}
         for r in rows:  # newest first, so the first one seen is the last time it went out
             first.setdefault((r.item_name, r.outlet_id, r.platform_id), r)
         for key, d in sorted(group(lambda r: (r.item_name, r.outlet_id, r.platform_id)).items(), key=lambda kv: (-kv[1]["events"], -kv[1]["hours"], kv[0][0])):
             r = first[key]
-            best.append([r.item_name, r.category, r.outlet.display_name.split(" · ", 1)[-1], str(r.platform_id).title(), d["events"], round(d["hours"], 1),
+            best.append([r.item_name, r.category, r.outlet.display_name.split(" · ", 1)[-1], str(r.platform_id).title(), *sold[r.platform_id].get((r.outlet_id, r.item_name), (None, None)), d["events"], round(d["hours"], 1),
                          hm(d["hours"] / d["events"]), hm(d["longest"]), _local(r.first_detected_at), "Out of stock" if d["now"] else "Back in stock"])
-        for row in best.iter_rows(min_row=2, min_col=9, max_col=9):
+        for row in best.iter_rows(min_row=2, min_col=11, max_col=11):
             row[0].number_format = "dd mmm yyyy, h:mm AM/PM"
 
     dish = wb.create_sheet("By dish")
@@ -503,6 +506,11 @@ def stock_outs_export(request, brand_id):
         for i, col in enumerate(sheet.columns, 1):
             width = max((len(str(c.value)) for c in list(col)[:300] if c.value is not None), default=8)
             sheet.column_dimensions[get_column_letter(i)].width = min(max(width + 2, 10), 48)
+
+    if best:  # one plain list to send to a client, without the other breakdowns
+        for sheet in (ws, dish, outlet, cityws, dayws):
+            wb.remove(sheet)
+        best.auto_filter.ref = best.dimensions
 
     buf = BytesIO()
     wb.save(buf)
