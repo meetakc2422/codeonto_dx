@@ -10,7 +10,8 @@ from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from apps.outlets.models import Brand, BrandOutlet
+from apps.alerts.internal_reports import team_brands
+from apps.outlets.models import Brand, BrandOutlet, Client
 from apps.outlets.staff_api import IsStaff
 
 from .models import PLATFORMS, MenuChange, MenuNote, MenuWatch, OutletMenu, TeamNumber
@@ -164,12 +165,25 @@ def menu_note(request):
     return Response({})
 
 
+@api_view(["POST"])
+@permission_classes([IsStaff])
+def team_number_test(request):
+    """Send the last day's menu losses to one saved number now."""
+    from apps.alerts import menu_report
+
+    phone = str(request.data.get("phone") or "")
+    if not TeamNumber.objects.filter(phone=phone).exists():
+        return Response({"detail": "Save this number first, then send the test."}, status=400)
+    error = menu_report.send_test(phone)
+    return Response({"detail": error}, status=400) if error else Response({"sent": True})
+
+
 @api_view(["GET", "POST"])
 @permission_classes([IsStaff])
 def team_numbers(request):
-    """GET: the team's WhatsApp numbers and the brands to pick from. POST {numbers: [{phone, name, all_brands, brand_ids}]}: the
-    list becomes exactly these."""
-    brands = Brand.objects.filter(outlets__is_active=True).distinct().order_by("name")
+    """GET: the team's WhatsApp numbers, and the teams and brands to pick from. POST {numbers: [{phone, name, all_brands, team, brand_ids}]}:
+    the list becomes exactly these. A number with a team hears about that team's brands plus the ones ticked."""
+    brands = Brand.objects.filter(outlets__is_active=True).select_related("client").distinct().order_by("client__name", "name")
     if request.method == "POST":
         rows = request.data.get("numbers")
         if not isinstance(rows, list):
@@ -184,13 +198,17 @@ def team_numbers(request):
                 return Response({"detail": f"'{row.get('phone')}' isn't a WhatsApp number. Use 10 digits, or add the country code."}, status=400)
             every = row.get("all_brands", True) is not False
             picked = [] if every else [i for i in row.get("brand_ids") or [] if i in known]
-            if not every and not picked:
-                return Response({"detail": f"Tick at least one brand for {row.get('phone')}, or choose All brands."}, status=400)
-            wanted[phone] = (str(row.get("name") or "").strip()[:80], every, picked)
+            team = "" if every else str(row.get("team") or "")
+            if team and team not in dict(Client.TEAMS):
+                return Response({"detail": f"Pick a team from the list for {row.get('phone')}."}, status=400)
+            if not every and not team and not picked:
+                return Response({"detail": f"Pick a team or at least one brand for {row.get('phone')}, or choose All brands."}, status=400)
+            wanted[phone] = (str(row.get("name") or "").strip()[:80], every, team, picked)
         with transaction.atomic():
             TeamNumber.objects.all().delete()
-            for phone, (name, every, picked) in wanted.items():
-                TeamNumber.objects.create(phone=phone, name=name, all_brands=every).brands.set(picked)
-    return Response({"brands": [{"id": b.id, "name": b.name} for b in brands],
-                     "numbers": [{"phone": n.phone, "name": n.name, "all_brands": n.all_brands, "brand_ids": [b.id for b in n.brands.all()]}
+            for phone, (name, every, team, picked) in wanted.items():
+                TeamNumber.objects.create(phone=phone, name=name, all_brands=every, team=team).brands.set(picked)
+    return Response({"brands": [{"id": b.id, "name": b.name, "client": b.client.name} for b in brands],
+                     "teams": [{"code": code, "name": label, "brands": len(team_brands(code))} for code, label in Client.TEAMS],
+                     "numbers": [{"phone": n.phone, "name": n.name, "all_brands": n.all_brands, "team": n.team, "brand_ids": [b.id for b in n.brands.all()]}
                                  for n in TeamNumber.objects.prefetch_related("brands")]})

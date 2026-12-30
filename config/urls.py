@@ -100,6 +100,7 @@ api = [
     path("staff/menu-prices", price_compare.menu_prices),
     path("staff/menu-prices/xlsx", price_compare.menu_prices_xlsx),
     path("staff/team-numbers", menu_changes_api.team_numbers),
+    path("staff/team-numbers/test", menu_changes_api.team_number_test),
     path("staff/menu-changes", menu_changes_api.menu_changes),
     path("staff/menu-changes/<int:change_id>", menu_changes_api.menu_change_ok),
     path("staff/menu-changes/<int:change_id>/photo", menu_changes_api.menu_change_photo),

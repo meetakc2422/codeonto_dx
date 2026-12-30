@@ -219,6 +219,7 @@ WHATSAPP_TEMPLATE_LANG = env("WHATSAPP_TEMPLATE_LANG", "en")
 # empty = the name the code uses by default; a name in .env only counts when it is listed here
 WHATSAPP_TEMPLATE_INTERNAL_SALES = env("WHATSAPP_TEMPLATE_INTERNAL_SALES", "")  # 8 pm sales report
 WHATSAPP_TEMPLATE_DINING_REPORT = env("WHATSAPP_TEMPLATE_DINING_REPORT", "")  # dining slots, several times a day
+WHATSAPP_TEMPLATE_MENU_CHECK = env("WHATSAPP_TEMPLATE_MENU_CHECK", "")  # what a menu check found, to our team
 WHATSAPP_TEMPLATE_DINING_SLOTS = env("WHATSAPP_TEMPLATE_DINING_SLOTS", "")  # slots running low: no WhatsApp alert goes out while empty
 WHATSAPP_TEMPLATE_DAILY_REPORT = env("WHATSAPP_TEMPLATE_DAILY_REPORT", "daily_sales_report")
 SITE_URL = env("SITE_URL", "https://compass.codeonto.com")  # used for links sent outside the site

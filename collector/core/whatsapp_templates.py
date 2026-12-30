@@ -43,8 +43,14 @@ TEMPLATES = [
     # Reports control page: dining slots left and booked, several times a day (apps/alerts/slot_report.py)
     ("WHATSAPP_TEMPLATE_DINING_REPORT", "dining_slots_update",
      "Dining slots update: {{1}}.\n\nLunch: {{2}}\n\nDinner: {{3}}\n\n{{4}}\n\nOutlet-wise PDF (link works for 7 days): {{5}}\n\nSent by Codeonto.",
-     ["Spice Route, 24 Dec, 3:00 pm", "28 slots left, 12 booked, 2 outlets open", "46 slots left, 4 booked, 2 outlets open",
+     ["Foodiness, 24 Dec, 3:00 pm", "28 slots left, 12 booked, 2 outlets open", "46 slots left, 4 booked, 2 outlets open",
       "Sector 63: lunch 18 left, 2 booked; dinner 18 left, 2 booked", "https://compass.codeonto.com/r/AbC123xyz"]),
+    # Menu & Discounts, Team alerts: what a menu check found, the three worst outlets and a PDF (apps/alerts/menu_report.py)
+    ("WHATSAPP_TEMPLATE_MENU_CHECK", "menu_check_update",
+     "Menu check update for {{1}}.\n\nProblems found: {{2}}\nWhat was lost: {{3}}\n\nMost affected outlets:\n• {{4}}\n• {{5}}\n• {{6}}\n\n"
+     "Every dish is listed in this PDF (link works for 7 days): {{7}}\n\nPlease check these outlets in the partner app. Sent by Codeonto.",
+     ["Foodiness, 28 Dec, 8:19 am", "Zomato, 31 problems at 2 outlets", "24 dishes not showing, 7 photos removed", "Foodiness, Sector 63, Noida: 24 dishes not showing",
+      "Foodiness, Sector 18, Noida: 7 photos removed", "No other outlet is affected", "https://compass.codeonto.com/r/AbC123xyz"]),
     ("WHATSAPP_TEMPLATE_GENERIC", "restaurant_offline_alert",
      "Hello, this is an automated alert from your restaurant monitoring service. We noticed {{1}} for {{2}} "
      "at {{3}} on the {{4}} platform.\n\nHere are the details:\n{{5}}\n\n"

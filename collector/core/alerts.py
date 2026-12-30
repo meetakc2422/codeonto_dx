@@ -56,10 +56,13 @@ def send_email(to: list[str], subject: str, body_html: str) -> bool:
 
 
 def team_numbers() -> list[dict]:
-    """[{phone, brands}]: brands is the set of brand ids a number hears about, or None for every brand."""
+    """[{phone, brands}]: brands is the set of brand ids a number hears about (the ones picked, plus its team's as the Clients page has
+    them now), or None for every brand."""
     with db.transaction() as cur:
-        cur.execute("""SELECT t.phone, t.all_brands, b.brand_id FROM team_alert_numbers t
-                       LEFT JOIN team_alert_numbers_brands b ON b.teamnumber_id = t.id ORDER BY t.id""")
+        cur.execute("""SELECT t.id, t.phone, t.all_brands, b.brand_id FROM team_alert_numbers t
+                       LEFT JOIN team_alert_numbers_brands b ON b.teamnumber_id = t.id
+                       UNION SELECT t.id, t.phone, t.all_brands, b.id FROM team_alert_numbers t JOIN clients c ON c.team = t.team AND t.team <> ''
+                       JOIN brands b ON b.client_id = c.id WHERE c.is_active AND NOT c.is_demo AND b.is_active ORDER BY 1""")
         out: dict = {}
         for r in cur.fetchall():
             brands = out.setdefault(r["phone"], None if r["all_brands"] else set())

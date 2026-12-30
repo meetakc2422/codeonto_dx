@@ -179,6 +179,22 @@ class InternalReportSend(models.Model):
         indexes = [models.Index(fields=["report", "day"])]
 
 
+class MenuAlertSend(models.Model):
+    """One menu check's WhatsApp message to one of our team's numbers (menu_report.py), so nobody is told twice."""
+
+    phone = models.CharField(max_length=20)
+    platform = models.CharField(max_length=10)
+    upto = models.BigIntegerField(help_text="The newest menu_changes row the message covered")
+    status = models.CharField(max_length=10, help_text="sent, failed")
+    summary = models.TextField(blank=True)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "menu_alert_sends"
+        indexes = [models.Index(fields=["phone", "platform", "upto"])]
+
+
 class RejectedOrder(models.Model):
     """An order a customer or the restaurant turned down, or that timed out before the restaurant answered, read from the
     platform's order history by the collector (run.py zomato rejected_orders). One row per platform order; it drives the

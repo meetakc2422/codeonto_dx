@@ -278,6 +278,8 @@ class TeamNumber(models.Model):
     phone = models.CharField(max_length=15, unique=True)
     name = models.CharField(max_length=80, blank=True)
     all_brands = models.BooleanField(default=True)
+    team = models.CharField(max_length=20, blank=True, default="", db_default="",
+                            help_text="One of our teams (Client.TEAMS): hears about every brand of its clients, as they are now, plus the brands picked")
     brands = models.ManyToManyField("outlets.Brand", blank=True, related_name="+", help_text="Used when all_brands is off")
 
     class Meta:

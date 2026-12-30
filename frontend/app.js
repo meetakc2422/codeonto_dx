@@ -3376,7 +3376,7 @@ async function renderReportsControl(page) {
       <p class="muted">A WhatsApp message with today's sales so far and a link to a PDF, overall and outlet-wise. Each number gets only its team or the brands picked for it. Zomato and Swiggy are shown apart (each app's own sales figure for the day so far).</p>
       <div class="rc-row"><label>Send at (India time)<input type="time" data-rc-time value="${esc(r.send_time)}"></label>
         <button class="btn light" data-rc-save>Save time</button>
-        <span class="muted">The collector reads both apps at ${esc(r.collector_time)}, and again at 19:58 and 20:15 in case a login failed. A total with outlets missing is never sent: the message waits up to 30 minutes for a full reading, then goes without that app's figure and says so.</span></div>
+        <span class="muted">The collector reads both apps at ${esc(r.collector_time)}, and again at 19:58 and 20:15 in case a login failed. If more than 20% of an app's outlets are missing, the message waits up to 30 minutes for a better reading, then goes without that app's figure and says so. With fewer missing it goes on time and names them.</span></div>
       <h4 style="margin:14px 0 6px">Figures read today <span class="muted">all brands</span></h4>${snap("Zomato", r.zomato, r.collector_time)}${snap("Swiggy", r.swiggy, r.collector_time)}`}
       <h4 style="margin:14px 0 6px">Who gets it</h4>
       <div class="rc-people">${r.recipients.length ? r.recipients.map((p) => `<div class="rc-person" data-person="${p.id}"><span><b>${esc(p.name || "No name")}</b> · ${esc(p.phone)}<br>
@@ -4157,32 +4157,41 @@ async function renderInternal(page) {
 // our own team's WhatsApp numbers; clients never see these (their recipients are under Alerts settings)
 async function renderTeamNumbers(body) {
   const d = await api("/staff/team-numbers");
-  const blank = { phone: "", name: "", all_brands: true, brand_ids: [] };
-  const summary = (row) => {
-    const on = row.querySelectorAll("[data-brand]:checked").length;
-    row.querySelector("summary").textContent = row.querySelector("[data-all]").checked ? "All brands" : on ? `${on} brand${on === 1 ? "" : "s"}` : "No brand ticked";
-  };
-  const row = (n) => `<div class="mn-team"><div class="mn-noterow"><input type="tel" name="phone" placeholder="WhatsApp number" aria-label="WhatsApp number" value="${esc(n.phone)}">
-    <input type="text" name="name" maxlength="80" placeholder="Name" aria-label="Name" value="${esc(n.name)}"><button class="btn light" data-drop title="Remove">✕</button></div>
-    <details class="mn-pick"><summary></summary><div class="mn-outs"><label><input type="checkbox" data-all ${n.all_brands ? "checked" : ""}> <b>All brands</b></label>
-    ${d.brands.map((b) => `<label><input type="checkbox" data-brand="${b.id}" ${!n.all_brands && n.brand_ids.includes(b.id) ? "checked" : ""}> ${esc(b.name)}</label>`).join("")}</div></details></div>`;
-  body.innerHTML = `<div class="card"><p class="muted">These numbers get a WhatsApp message when a menu loses something or a coupon goes missing, for the brands chosen under each. For the Codeonto team only.</p>
-    <div id="teamRows">${(d.numbers.length ? d.numbers : [blank]).map(row).join("")}</div>
+  const blank = { phone: "", name: "", all_brands: false, team: "", brand_ids: [] };
+  const teamName = (code) => d.teams.find((t) => t.code === code)?.name || code;
+  const said = (n) => (n.all_brands ? "All brands" : [n.team && `${teamName(n.team)} team`, n.brands.length && plural(n.brands.length, "brand")].filter(Boolean).join(" + ") || "Choose a team or brands");
+  body.innerHTML = `<div class="card"><p class="muted">These numbers get a WhatsApp message after each menu check that found something lost, with the worst outlets and a PDF of every dish, and one when a coupon goes missing. Each gets only the team or brands chosen under it. For the Codeonto team only.</p>
+    <div id="teamRows"></div>
     <div class="btn-row"><button class="btn light" id="teamAdd">+ Add number</button><button class="btn blue" id="teamSave">Save</button></div></div>`;
-  const rows = body.querySelector("#teamRows");
-  [...rows.children].forEach(summary);
-  body.querySelector("#teamAdd").onclick = () => { rows.insertAdjacentHTML("beforeend", row(blank)); summary(rows.lastElementChild); };
-  rows.onclick = (e) => e.target.closest("[data-drop]")?.closest(".mn-team").remove();
-  // "All brands" and ticking brands one by one switch each other off
-  rows.onchange = (e) => {
-    const box = e.target.closest(".mn-team");
-    if (e.target.matches("[data-all]") && e.target.checked) box.querySelectorAll("[data-brand]").forEach((i) => { i.checked = false; });
-    if (e.target.matches("[data-brand]") && e.target.checked) box.querySelector("[data-all]").checked = false;
-    if (e.target.matches("[data-all], [data-brand]")) summary(box);
+  const rows = body.querySelector("#teamRows"), picks = new Map();  // each row -> what its picker has chosen
+  const add = (n, open) => {
+    const el = document.createElement("div");
+    el.className = "mn-team";
+    el.innerHTML = `<div class="mn-noterow"><input type="tel" name="phone" placeholder="WhatsApp number" aria-label="WhatsApp number" value="${esc(n.phone)}">
+      <input type="text" name="name" maxlength="80" placeholder="Name" aria-label="Name" value="${esc(n.name)}">${n.phone ? '<button class="btn light" data-test title="Sends what the menu checks of the last 24 hours found, to the saved team or brands">Send a test now</button>' : ""}<button class="btn light" data-drop title="Remove">✕</button></div>
+      <details class="mn-pick" ${open ? "open" : ""}><summary></summary><div class="rc-pick"></div></details>`;
+    rows.append(el);
+    const read = rcBrandPicker(el.querySelector(".rc-pick"), d.brands, d.teams, n.all_brands, n.team, n.brand_ids);
+    const draw = () => { el.querySelector("summary").textContent = said(read()); };
+    picks.set(el, read);
+    el.addEventListener("change", draw);
+    draw();
+  };
+  if (d.numbers.length) d.numbers.forEach((n) => add(n)); else add(blank, true);
+  body.querySelector("#teamAdd").onclick = () => add(blank, true);
+  rows.onclick = async (e) => {
+    e.target.closest("[data-drop]")?.closest(".mn-team").remove();
+    const test = e.target.closest("[data-test]");
+    if (!test) return;
+    test.disabled = true;
+    try { await apiJSON("/staff/team-numbers/test", "POST", { phone: test.closest(".mn-team").querySelector('[name="phone"]').value.trim() }); toast("Test sent"); } catch (err) { toast(userMessage(err)); }
+    test.disabled = false;
   };
   body.querySelector("#teamSave").onclick = async () => {
-    const numbers = [...rows.children].map((r) => ({ phone: r.querySelector('[name="phone"]').value.trim(), name: r.querySelector('[name="name"]').value,
-      all_brands: r.querySelector("[data-all]").checked, brand_ids: [...r.querySelectorAll("[data-brand]:checked")].map((i) => Number(i.dataset.brand)) })).filter((n) => n.phone);
+    const numbers = [...rows.children].map((r) => {
+      const { all_brands, team, brands } = picks.get(r)();
+      return { phone: r.querySelector('[name="phone"]').value.trim(), name: r.querySelector('[name="name"]').value, all_brands, team, brand_ids: brands };
+    }).filter((n) => n.phone);
     try { await apiJSON("/staff/team-numbers", "POST", { numbers }); toast("Saved"); renderTeamNumbers(body); } catch (err) { toast(userMessage(err)); }
   };
 }

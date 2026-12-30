@@ -185,7 +185,8 @@ def save(platform: str, outlet_id: int, items: dict, at: datetime) -> tuple[list
 
 
 def alert(platform: str, found: list[tuple[str, dict]]) -> None:
-    """One mail for the whole pass: what was lost, where. Price moves are only shown on the site."""
+    """One mail for the whole pass: what was lost, where. Price moves are only shown on the site. The team's WhatsApp message, with a
+    PDF, comes from the web server a few minutes after the pass (apps/alerts/menu_report.py)."""
     found = [(name, c) for name, c in found if c["kind"] in MAILED]
     if not found:
         return
@@ -197,8 +198,7 @@ def alert(platform: str, found: list[tuple[str, dict]]) -> None:
     page = (f'<div style="font-family:Arial,sans-serif;max-width:900px"><h2>{platform.title()} menus: {len(found)} thing(s) lost</h2>'
             f'<table style="border-collapse:collapse;font-size:13px;width:100%">{rows}</table>{more}'
             f'<p style="color:#57606a">Open Codeonto → Internal → Menu to see them, with copies of removed photos and descriptions.</p></div>')
-    alerts.send_email(to, f"[Compass] {platform.title()} menus: {len(found)} thing(s) lost", page)
-    alerts.ops_whatsapp("Menu damage", platform.title(), [(c["outlet_id"], f"{name}: {c['dish']} ({MAILED[c['kind']].lower()})") for name, c in found])
+    alerts.send_email(to, f"[Codeonto] {platform.title()} menus: {len(found)} thing(s) lost", page)
 
 
 def _watched() -> set[int]:
