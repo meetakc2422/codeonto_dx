@@ -166,3 +166,26 @@ class SalesTarget(models.Model):
         db_table = "sales_targets"
         constraints = [models.UniqueConstraint(fields=["outlet", "platform", "month"], name="uniq_sales_target")]
         indexes = [models.Index(fields=["month"])]
+
+
+class BrandTarget(models.Model):
+    """The net sales we want from a whole brand in one month, Zomato and Swiggy together (brand_targets.py)."""
+
+    brand = models.ForeignKey("outlets.Brand", on_delete=models.CASCADE, related_name="sales_targets")
+    month = models.DateField(help_text="The first day of the month")
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "brand_targets"
+        constraints = [models.UniqueConstraint(fields=["brand", "month"], name="uniq_brand_target")]
+
+
+class BrandSheetName(models.Model):
+    """What a brand is called in the team's own sheets, once staff said which brand it is."""
+
+    name = models.CharField(max_length=200, unique=True, help_text="As brand_targets.key() writes it: small letters and digits only")
+    brand = models.ForeignKey("outlets.Brand", on_delete=models.CASCADE, related_name="sheet_names")
+
+    class Meta:
+        db_table = "brand_sheet_names"
