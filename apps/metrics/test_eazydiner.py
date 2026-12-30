@@ -1,12 +1,14 @@
 """EazyDiner offers next to District's: linking an outlet, reading it, keeping the last reading when a read fails."""
 
 from datetime import timedelta
+from io import BytesIO
 from unittest import mock
 
 import requests
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
+from openpyxl import load_workbook
 from rest_framework.test import APIClient
 
 from apps.alerts import slot_report
@@ -56,7 +58,9 @@ class EazyDinerTests(TestCase):
         self.assertEqual((got["name"], got["offers"]), ("Chelvies Coffee", [{"kind": "booking", "title": "25% Off On Entire Bill.", "left": 6}, {"kind": "walkin", "title": "Flat ₹300 Off on ₹3699", "left": None}]))
         self.assertNotIn("Authorization", get.call_args.kwargs["headers"])
         self.assertEqual(self.api.get(f"/api/brands/{self.brand.id}/dining").json()["outlets"][0]["eazydiner"]["name"], "Chelvies Coffee")
-        self.assertEqual(self.api.get(f"/api/brands/{self.brand.id}/dining/export").status_code, 200)
+        for app, sheets in (("", ["Past days", "Upcoming offers", "EazyDiner offers"]), ("district", ["Past days", "Upcoming offers"]), ("eazydiner", ["EazyDiner offers"])):
+            r = self.api.get(f"/api/brands/{self.brand.id}/dining/export", {"platform": app})
+            self.assertEqual(load_workbook(BytesIO(r.content)).sheetnames, sheets)
         c = slot_report.compose(timezone.now(), (self.brand.id,))
         self.assertEqual(eazydiner.titles(c["rows"][0]["eazy"], "booking"), ["25% Off On Entire Bill. (6 left)"])
         self.assertTrue(slot_report.build_pdf(c).startswith(b"%PDF"))

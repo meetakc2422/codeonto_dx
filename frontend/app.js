@@ -297,8 +297,11 @@ function renderSidebar() {
 const selIds = () => (state.locationId ? String(state.locationId).split(",").filter(Boolean) : []);
 const singleId = () => (selIds().length === 1 ? selIds()[0] : "");
 const PLATFORM_ID = { zomato: "zomato", swiggy: "swiggy", google: "google" };
-const platformLocations = () => (state.platform && PLATFORM_ID[state.platform] ? state.locations.filter((l) => l[state.platform]) : state.locations);
-const platformName = () => state.config?.connected_platforms.find((p) => p.code === state.platform)?.name || "";
+// Slots & offers has its own apps in the platform list, kept apart: the other pages have no District or EazyDiner numbers, and it has no Swiggy ones
+const DINING_APPS = [{ code: "district", name: "District" }, { code: "eazydiner", name: "EazyDiner" }];
+const mainPlatform = () => (currentRoute() === "dining" ? "" : state.platform);
+const platformLocations = () => (PLATFORM_ID[mainPlatform()] ? state.locations.filter((l) => l[state.platform]) : state.locations);
+const platformName = () => state.config?.connected_platforms.find((p) => p.code === mainPlatform())?.name || "";
 const pickSel = new Set();
 const OWNERSHIP = [["coco", "COCO", "Company owned (COCO)"], ["foco", "FOCO", "Franchise owned (FOCO)"]];
 
@@ -320,7 +323,7 @@ function showSelectedOutlet() {
 
 function locationSub(l) {
   const ids = { zomato: l.zomato && `Zomato ${l.zomato}`, swiggy: l.swiggy && `Swiggy ${l.swiggy}`, google: l.google && "Google" };
-  return [l.city, state.platform && PLATFORM_ID[state.platform] ? ids[state.platform] : l.resId].filter(Boolean).join(" · ");
+  return [l.city, PLATFORM_ID[mainPlatform()] ? ids[state.platform] : l.resId].filter(Boolean).join(" · ");
 }
 
 // City, then its subzones: each narrows the list under it (and what "Select all" ticks); the search box works within them
@@ -381,14 +384,15 @@ function applyOutlets(ids) {
 
 function renderFilters() {
   showSelectedOutlet();
+  const dining = currentRoute() === "dining";
   $("#platformSelect").innerHTML = `<option value="">All platforms</option>` +
-    state.config.connected_platforms.map((p) => `<option value="${p.code}">${esc(p.name)}</option>`).join("");
-  $("#platformSelect").value = state.platform;
+    (dining ? DINING_APPS : state.config.connected_platforms).map((p) => `<option value="${p.code}">${esc(p.name)}</option>`).join("");
+  $("#platformSelect").value = dining ? state.diningApp || "" : state.platform;
 }
 
 async function loadBrand(id) {
   state.brandId = id; store.set("ss_brand", id);
-  state.locationId = ""; state.platform = "";
+  state.locationId = ""; state.platform = ""; state.diningApp = "";
   clearPayoutFilters();
   const [config, outlets, dining] = await Promise.all([api(`/brands/${id}/config`), api(`/brands/${id}/outlets`), api(`/brands/${id}/dining`, { summary: 1 }).catch(() => ({}))]);
   state.config = config;
@@ -593,6 +597,7 @@ async function render() {
   }
 
   const isSetup = route === "setup";
+  renderFilters();
   $("#filters").style.display = isSetup ? "none" : "";
   $("#outletFilter").style.display = route === "ownership" ? "none" : "";  // the comparison covers every outlet of the client
   $("#pageTitle").textContent = isSetup ? "Brands & Outlets" : PERF_CODES.includes(route) ? "Performance" : route === "dining" ? "Slots & offers" : route === "report" ? "Export reports" : route === "ownership" ? "COCO vs FOCO" : moduleName(route);
@@ -987,7 +992,7 @@ async function exportDining(btn) {
   btn.disabled = true; const label = btn.textContent; btn.textContent = "Preparing…";
   try {
     const url = new URL(`${API}/brands/${state.brandId}/dining/export`, location.origin);
-    Object.entries({ outlet_id: state.locationId, ...range() }).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
+    Object.entries({ outlet_id: state.locationId, platform: state.diningApp, ...range() }).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
     const res = await apiFetch(url);
     if (!res.ok) throw userError("The file couldn't be made right now. Please try again in a moment.");
     const a = document.createElement("a");
@@ -1088,17 +1093,22 @@ function eazyBlock(o, staff) {
 
 function renderDiningView(box, d) {
   if (!d.outlets.length) { box.innerHTML = `<div class="card empty-state"><h3>No dining outlets in this selection</h3></div>`; return; }
-  box.innerHTML = d.outlets.map((o, i) => {
-    if (!o.days.length) return `<div class="card" style="margin-bottom:16px"><h3>${esc(o.name)}</h3><p class="muted">No dining readings yet. The collector hasn't run for this outlet.</p>${eazyBlock(o, d.can_set_limits)}</div>`;
+  const only = state.diningApp, eazy = (o) => (only === "district" ? "" : eazyBlock(o, d.can_set_limits));
+  if (only === "eazydiner") {
+    const linked = d.outlets.filter((o) => o.eazydiner);
+    box.innerHTML = linked.map((o) => `<div class="card" style="margin-bottom:16px"><h3>${outletAvatar(o.logo)}${esc(o.name)}</h3>${eazy(o)}</div>`).join("")
+      || `<div class="card empty-state"><h3>No outlet here is linked to EazyDiner yet</h3></div>`;
+  } else box.innerHTML = d.outlets.map((o, i) => {
+    if (!o.days.length) return `<div class="card" style="margin-bottom:16px"><h3>${esc(o.name)}</h3><p class="muted">No dining readings yet. The collector hasn't run for this outlet.</p>${eazy(o)}</div>`;
     const day = o.days[0];
     return `<details class="card dining-card" data-i="${i}" style="margin-bottom:16px" ${i === 0 ? "open" : ""}>
-      <summary class="card-head" style="cursor:pointer"><h3>${outletAvatar(o.logo)}${esc(o.name)}</h3><small class="muted">checked ${timeAgo(o.last_checked)} · ${esc(o.readings)} reading${o.readings === 1 ? "" : "s"}</small>${districtLogo.replace("margin-right:6px","margin-left:10px;margin-right:0")}${o.eazydiner?.offers?.length ? `<small class="eazy-tag">EazyDiner: ${o.eazydiner.offers.length} offer${o.eazydiner.offers.length === 1 ? "" : "s"}</small>` : ""}</summary>
+      <summary class="card-head" style="cursor:pointer"><h3>${outletAvatar(o.logo)}${esc(o.name)}</h3><small class="muted">checked ${timeAgo(o.last_checked)} · ${esc(o.readings)} reading${o.readings === 1 ? "" : "s"}</small>${districtLogo.replace("margin-right:6px","margin-left:10px;margin-right:0")}${only !== "district" && o.eazydiner?.offers?.length ? `<small class="eazy-tag">EazyDiner: ${o.eazydiner.offers.length} offer${o.eazydiner.offers.length === 1 ? "" : "s"}</small>` : ""}</summary>
       ${d.can_set_limits ? `<form class="dining-limits" data-outlet="${o.outlet_id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
         <span class="muted">Alert when slots left are fewer than</span>
         <label>Lunch <input type="number" name="lunch" min="1" value="${o.limits.lunch ?? ""}" placeholder="off" style="width:80px"></label>
         <label>Dinner <input type="number" name="dinner" min="1" value="${o.limits.dinner ?? ""}" placeholder="off" style="width:80px"></label>
         <button class="btn light">Save</button><span class="login-error" data-err></span></form>` : ""}
-      ${eazyBlock(o, d.can_set_limits)}
+      ${eazy(o)}
       <div class="eazy-head"><b>District</b></div>
       <div class="segmented dining-days" style="margin:8px 0 12px;flex-wrap:wrap">${o.days.map((x, k) => `<button data-k="${k}" class="${k === 0 ? "active" : ""}">${new Date(x.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</button>`).join("")}</div>
       <div class="dining-day">${diningDay(day)}</div>${diningPast(o.past || [])}</details>`;
@@ -8380,6 +8390,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#locationPop").hidden) { setOutletPicker(false); $("#locationBtn").focus(); }
 });
 $("#platformSelect").addEventListener("change", (e) => {
+  if (currentRoute() === "dining") { state.diningApp = e.target.value; state.diningTab = "offers"; return render(); }
   state.platform = e.target.value;
   const onPlatform = new Set(platformLocations().map((l) => String(l.id)));
   state.locationId = selIds().filter((id) => onPlatform.has(id)).join(",");

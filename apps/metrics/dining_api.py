@@ -149,7 +149,8 @@ def brand_dining_eazydiner(request, brand_id):
 
 @api_view(["GET"])
 def brand_dining_export(request, brand_id):
-    """The Slots & offers page as an Excel file: the upcoming offers and the past days of the chosen dates, every outlet in one sheet each."""
+    """The Slots & offers page as an Excel file: the upcoming offers and the past days of the chosen dates, every outlet in one sheet each.
+    ?platform=district or eazydiner keeps only that app's sheets."""
     from io import BytesIO
 
     from django.http import HttpResponse
@@ -173,8 +174,8 @@ def brand_dining_export(request, brand_id):
             d = date.fromisoformat(day["date"])
             for f in day["offers"]:
                 up.append([o["name"], d, d.strftime("%a"), f["meal"], f["offer"], f["discount_pct"], f["window"], f["slots_left"], f["booked_since_first"]])
-    sheets = [past, up]
-    if any(o["eazydiner"] for o in data["outlets"]):
+    sheets, app = [past, up], request.query_params.get("platform")
+    if app != "district" and (app == "eazydiner" or any(o["eazydiner"] for o in data["outlets"])):
         ez = wb.create_sheet("EazyDiner offers")
         ez.append(["Outlet", "Read on", "Type", "Offer", "Left"])
         for o in data["outlets"]:
@@ -182,6 +183,10 @@ def brand_dining_export(request, brand_id):
             for x in e["offers"] if e else ():
                 ez.append([o["name"], timezone.localtime(e["read_at"]).replace(tzinfo=None) if e["read_at"] else None, "Walk-in" if x["kind"] == "walkin" else "Booking", x["title"], x["left"]])
         sheets.append(ez)
+        if app == "eazydiner":
+            wb.remove(past)
+            wb.remove(up)
+            sheets = [ez]
     for sheet in sheets:
         for cell in sheet[1]:
             cell.font = Font(bold=True, color="FFFFFF")
