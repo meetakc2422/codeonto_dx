@@ -75,6 +75,23 @@ class TopSellers(OutletsBase):
         self.assertEqual(item["day_high"], 1200)  # a whole normal day: 3 burgers at dinner x ₹400
         self.assertEqual(item["day_low"], 480)    # the low end keeps 40% of it
 
+    def test_best_selling_tab_lists_only_best_sellers_out_now(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        api, url = self.as_user(self.owner), f"/api/brands/{self.brand_a.pk}/stock-outs"
+        names = lambda **q: {r["item_name"]: r["best_seller"] for r in api.get(url, q).json()}
+        self.assertEqual(names(status="best"), {"Hit Burger": True})
+        out = names(status="out")
+        self.assertEqual((out["Hit Burger"], out["Rare Dish"]), (True, False))
+        dishes = [r[0] for r in load_workbook(BytesIO(api.get(f"{url}/export", {"status": "best"}).content))["By dish"].iter_rows(min_row=2, values_only=True)]
+        self.assertEqual(dishes, ["Hit Burger"])
+        StockOut.objects.filter(pk=self.out.pk).update(first_detected_at=timezone.now() - timedelta(days=5))  # off for days: its own tab
+        self.assertEqual(names(status="best"), {})
+        StockOut.objects.filter(pk=self.out.pk).update(first_detected_at=timezone.now() - timedelta(hours=2), platform_id="swiggy" if self.out.platform_id == "zomato" else "zomato")
+        self.assertEqual(names(status="best"), {})  # it sells on the other app, not on this one
+
     def test_excel_has_a_city_outlet_sheet_with_best_sellers_and_a_day_wise_sheet(self):
         from io import BytesIO
 

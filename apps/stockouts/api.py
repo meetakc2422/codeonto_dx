@@ -104,7 +104,7 @@ def _filtered(request, brand_id, live=None):
     require_module(request.user, get_brand(request.user, brand_id), "stock_outs")
     qp = request.query_params
     if live is None:
-        live = qp.get("status") in ("out", "active", "long")
+        live = qp.get("status") in ("out", "active", "long", "best")
     end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
     start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)
     # A stock-out is dated by the day it started; show every one that overlaps the range:
@@ -124,6 +124,17 @@ def _filtered(request, brand_id, live=None):
     return qs, qp
 
 
+def _best_seller_ids(rows) -> set:
+    """The stock-outs (their ids) of dishes that are best sellers at their own outlet on their own app: the list the loss estimate uses."""
+    from .loss import best_sellers, service_day
+
+    outlets, today = defaultdict(set), service_day(datetime.now(IST))
+    for r in rows:
+        outlets[r.platform_id].add(r.outlet_id)
+    top = {plat: best_sellers(ids, today, plat) for plat, ids in outlets.items()}
+    return {r.id for r in rows if r.item_name in top[r.platform_id].get(r.outlet_id, ())}
+
+
 def _status(qs, qp):
     """The list's status tabs. 'All' and 'Out now' leave out items off for days (their own tab)."""
     st, long_q = qp.get("status"), Q(is_active=True, first_detected_at__lt=_long_cutoff())
@@ -131,6 +142,9 @@ def _status(qs, qp):
         return qs.filter(is_active=True)
     if st == "active":
         return qs.filter(is_active=True).exclude(long_q)
+    if st == "best":  # out now, best sellers only
+        out_now = qs.filter(is_active=True).exclude(long_q)
+        return out_now.filter(id__in=_best_seller_ids(list(out_now)))
     if st == "restored":
         return qs.filter(is_active=False)
     if st == "long":
@@ -173,7 +187,8 @@ def brand_stock_outs(request, brand_id):
     start = _period_start(qp)
     end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
     lo, hi, now = _range_bounds(start, end)
-    return Response([{**_json(s, losses[s.id][1], start, losses[s.id][0]), "range_meals": sorted(_meal_hits(s, lo, hi, now))} for s in rows])
+    best = _best_seller_ids(rows)
+    return Response([{**_json(s, losses[s.id][1], start, losses[s.id][0]), "best_seller": s.id in best, "range_meals": sorted(_meal_hits(s, lo, hi, now))} for s in rows])
 
 
 ORDER_LOSS_CACHE_SEC = 120  # the loss figures move slowly; a short cache keeps repeat views fast and the database calm
