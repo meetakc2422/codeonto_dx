@@ -27,6 +27,8 @@ from rest_framework.response import Response
 from apps.outlets.access import is_staff
 
 METRICS = ["net_sales", "gross_sales", "orders", "ad_spend", "ad_sales", "discounts"]
+LATE = ("ad_spend", "ad_sales", "discounts")  # reach us later than the sales
+AD_GST = 1.18  # the apps report ad spend before GST; the statements charge it with 18% (Zomato checked against its statements on 2026-12-28)
 
 _SQL = """
 WITH od AS (
@@ -250,10 +252,17 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     names = dict(Client.objects.filter(is_demo=False).values_list("id", "name"))
     per_outlet: dict[int, dict[int, dict[str, list]]] = {}  # client -> outlet -> metric -> a value per day
     by_plat: dict[tuple, dict[str, list]] = {}  # (client, outlet, platform) -> metric -> a value per day, only with split
+    came: dict[tuple, list[int]] = {}  # (platform, metric) -> how many outlets have it, per day, over every client
     with connection.cursor() as cur:
         cur.execute(_DINING_SQL, {"start": first, "end": last}) if dining else cur.execute(_SQL, {"start": first, "end": last, "platform": platform})
         for client_id, outlet_id, plat, day, *values in cur.fetchall():
-            if client_id not in names or day not in index or (only is not None and outlet_id not in only):
+            if client_id not in names or day not in index:
+                continue
+            if split:
+                for metric, v in zip(metrics, values):
+                    if v is not None and metric in LATE:
+                        came.setdefault((plat, metric), [0] * len(days))[index[day]] += 1
+            if only is not None and outlet_id not in only:
                 continue
             row = per_outlet.setdefault(client_id, {}).setdefault(outlet_id, {m: [None] * len(days) for m in metrics})
             mine = by_plat.setdefault((client_id, outlet_id, plat), {m: [None] * len(days) for m in METRICS}) if split else None
@@ -294,7 +303,15 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     clients.sort(key=lambda c: c["name"].lower())
     return {"month": month.isoformat()[:7], "ref": ref.isoformat(), "days": [d.isoformat() for d in days],
             "month_from": index.get(month, 0), "range_from": index.get(start) if start else None, "week_from": index[week_start], "ref_index": index.get(ref),
-            "metrics": metrics, "platform": platform or "", "clients": clients, **({"unread": _unread(clients, only)} if dining else {})}
+            "metrics": metrics, "platform": platform or "", "clients": clients, **({"in_till": _in_till(came)} if split else {}), **({"unread": _unread(clients, only)} if dining else {})}
+
+
+def _in_till(came: dict) -> dict:
+    """{platform: {metric: index of the last day whose figures are in}}: a day fewer than half as many outlets have as the best day is still coming in."""
+    out = {p: {m: -1 for m in LATE} for p in ("zomato", "swiggy")}
+    for (p, m), n in came.items():
+        out[p][m] = max(i for i, c in enumerate(n) if 2 * c >= max(n))
+    return out
 
 
 def _unread(clients: list[dict], only: set[int] | None) -> list[dict]:
@@ -329,7 +346,7 @@ def portfolio(request):
 # the page's metrics, for the Excel: kind says how a figure is shown; num/den make a ratio of two other series
 XLSX_METRICS = [
     ("net_sales", "Net sales", "inr", None), ("gross_sales", "Gross sales", "inr", None), ("orders", "Orders", "count", None),
-    ("ad_spend", "Ad spend", "inr", None), ("ad_sales", "Ad sales", "inr", None), ("discounts", "Discounts", "inr", None),
+    ("ad_spend", "Ad spend", "inr", None), ("ad_spend_gst", "Ad spend with 18% GST", "inr", None), ("ad_sales", "Ad sales", "inr", None), ("discounts", "Discounts", "inr", None),
     ("discount_pct", "Discount % of gross sales", "pct", ("discounts", "gross_sales")), ("roas", "Ad return", "x", ("ad_sales", "ad_spend")),
     ("ads_pct", "Ads % of net sales", "pct", ("ad_spend", "net_sales")),
 ]
@@ -484,6 +501,8 @@ def portfolio_xlsx(request):
         ws.freeze_panes = "H2"
 
         def values(series):
+            if key == "ad_spend_gst":
+                series = {**series, key: [None if v is None else v * AD_GST for v in series["ad_spend"]]}
             f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
             span = _range(series, key, ratio, kind, range_from, r) if start else None
             more = [] if not start else [span[0], None if ratio else (span[0] / span[1] if span[1] else None)]

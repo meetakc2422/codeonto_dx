@@ -4432,6 +4432,7 @@ const PF_METRICS = [
   { key: "gross_sales", label: "Gross sales", kind: "inr" },
   { key: "orders", label: "Orders", kind: "count" },
   { key: "ad_spend", label: "Ad spend", kind: "inr", neutral: true },
+  { key: "ad_spend_gst", label: "Ad spend with 18% GST", kind: "inr", neutral: true, src: "ad_spend", times: 1.18 },
   { key: "ad_sales", label: "Ad sales", kind: "inr" },
   { key: "discounts", label: "Discounts", kind: "inr", neutral: true },
   { key: "discount_pct", label: "Discount % of gross sales", kind: "pct", num: "discounts", den: "gross_sales", lower: true },
@@ -4462,8 +4463,8 @@ function pfRange(series, m, from, to) {
     const a = sum(series[m.num]), b = sum(series[m.den]);
     return { value: b.s ? (a.s / b.s) * (m.kind === "pct" ? 100 : 1) : null, n: Math.min(a.n, b.n) };
   }
-  const t = sum(series[m.key]);
-  return { value: t.n ? t.s : null, n: t.n };
+  const t = sum(series[m.src || m.key]);
+  return { value: t.n ? t.s * (m.times || 1) : null, n: t.n };
 }
 // pfRange for comparing two stretches: where a row knows how many of its outlets were read each day, a day read for half of them is half a day
 function pfSpan(series, m, from, to) {
@@ -4601,8 +4602,15 @@ function drawPortfolioBody(page, top = false) {
   const refLabel = d.ref_index == null ? "–" : new Date(d.ref + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastWeekLabel = d.ref_index == null ? "–" : new Date(pfShift(d.ref, -7) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastMonthLabel = d.ref_index == null ? "–" : new Date(pfMonthBack(d.ref) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
-  const SPLIT = [["net_sales", "Net sales", "inr"], ["orders", "Orders", "count"], ["ad_spend", "Ad spend", "inr"], ["ad_sales", "Ad sales", "inr"], ["discounts", "Discounts", "inr"]];
+  const SPLIT = [["net_sales", "Net sales", "inr"], ["orders", "Orders", "count"], ["ad_spend", "Ad spend", "inr"], ["ads_pct", "Ad spend % of net sales", "pct", "ad_spend", "net_sales"], ["ad_sales", "Ad sales", "inr"],
+    ["discounts", "Discounts", "inr"], ["discount_pct", "Discount % of gross sales", "pct", "discounts", "gross_sales"]];
+  const LATE = ["ad_spend", "ad_sales", "discounts"], inTill = (p, k) => (LATE.includes(k) ? d.in_till?.[p]?.[k] ?? Infinity : Infinity);  // the last day an app's figures are in
   const logos = { zomato: '<img class="pill-icon" src="assets/zomato.png" alt="Zomato" title="Zomato">', swiggy: '<img class="pill-icon" src="assets/swiggy.png" alt="Swiggy" title="Swiggy">' };
+  // which app's ads or discounts are still to come for the days shown
+  const splitLate = () => { const r = d.ref_index; if (r == null) return "";
+    const out = [["zomato", "Zomato"], ["swiggy", "Swiggy"]].flatMap(([p, name]) => [["ad_spend", "ad"], ["discounts", "discount"]].filter(([k]) => inTill(p, k) < r)
+      .map(([k, word]) => `${name}'s ${word} figures are in ${inTill(p, k) < 0 ? "for none of these days" : `till ${new Date(d.days[inTill(p, k)] + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}`));
+    return out.length ? ` <b>${esc(out.join("; "))}.</b> The days still to come are left out of the percentages and the changes.` : ""; };
   const splitTable = () => {
     const r = d.ref_index, none = Object.fromEntries(d.metrics.map((k) => [k, d.days.map(() => null)]));
     const [lo, hi] = r == null ? [0, -1] : { day: [r, r], wtd: [d.week_from, r], mtd: [d.month_from, r], range: [d.range_from ?? d.month_from, r] }[portfolioPage.basis] || [r, r];
@@ -4614,14 +4622,26 @@ function drawPortfolioBody(page, top = false) {
     const canCompare = plo >= 0 && phi >= plo;
     const prior = (series, k) => (canCompare ? pfRange(series, { key: k }, plo, phi).value : null);
     const sum = (list) => Object.fromEntries(d.metrics.map((k) => [k, d.days.map((_, i) => { let s = 0, any = false; for (const x of list) { const v = x[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; })]));
-    const figure = (series, k, m, cls) => { const v = val(series, k); return pfCell(v, m, cls, canCompare ? `<span class="pf-sub">${pfChangeCell(pfDelta(v, prior(series, k)), m)}</span>` : ""); };
-    const trio = (e) => SPLIT.map(([k, , kind]) => { const m = { kind, neutral: k === "ad_spend" || k === "discounts" };
-      return figure(e.platforms?.zomato || none, k, m, "pf-z") + figure(e.platforms?.swiggy || none, k, m, "pf-s") + figure(e.series, k, m, "pf-sum"); }).join("");
+    // ads and discounts reach us later than sales: days an app's figures are not in yet are left out of the percentages and, on both sides, out of the changes
+    const part = (series, k, late, p, before) => { let s = 0, n = 0; for (let i = lo; i <= Math.min(hi, inTill(p, late)); i++) { const at = before ? plo + i - lo : i; if (before && at > phi) break; const v = series[k][at]; if (v != null) { s += v; n++; } } return n ? s : null; };
+    const over = (e, ps, k, late, before) => { let s = 0, any = false; for (const p of ps) { const v = part(e.platforms?.[p] || none, k, late, p, before); if (v != null) { s += v; any = true; } } return any ? s : null; };
+    const waits = (k) => ["zomato", "swiggy"].some((p) => inTill(p, k) < hi);
+    const ONE = { "pf-z": ["zomato"], "pf-s": ["swiggy"], "pf-sum": ["zomato", "swiggy"] };
+    const change = (e, series, k, m, cls) => { if (!canCompare) return "";
+      const now = waits(k) ? over(e, ONE[cls], k, k, false) : val(series, k), was = waits(k) ? over(e, ONE[cls], k, k, true) : prior(series, k);
+      return `<span class="pf-sub">${pfChangeCell(pfDelta(now, was), m)}</span>`; };
+    const share = (e, num, den, cls) => { const at = (b) => { const a = over(e, ONE[cls], num, num, b), s = over(e, ONE[cls], den, num, b); return a == null || !s ? null : (100 * a) / s; };
+      const v = at(false), p = canCompare ? at(true) : null;
+      return pfCell(v, { kind: "pct" }, cls, canCompare ? `<span class="pf-sub">${ptsCell(v != null && p != null ? v - p : null, true)}</span>` : ""); };
+    const trio = (e) => SPLIT.map(([k, , kind, num, den]) => { const m = { kind, neutral: k === "ad_spend" || k === "discounts" }, both = { "pf-z": e.platforms?.zomato || none, "pf-s": e.platforms?.swiggy || none, "pf-sum": e.series };
+      if (num) return Object.keys(both).map((cls) => share(e, num, den, cls)).join("");
+      return Object.entries(both).map(([cls, s]) => pfCell(val(s, k), m, cls, change(e, s, k, m, cls))).join("")
+        + (k === "ad_spend" ? pfCell(pfRange(e.series, { key: k, times: 1.18 }, lo, hi).value, m, "pf-sum pf-gst", change(e, e.series, k, m, "pf-sum")) : ""); }).join("");
     // serviceability: the online % each platform reports, averaged over the outlets and days picked (carried as a sum and a count, so a client is exactly its outlets)
     const onVal = (blk, a, b) => { if (!blk || a < 0) return null; let s = 0, n = 0; for (let i = a; i <= b; i++) { s += blk.s[i]; n += blk.n[i]; } return n ? s / n : null; };
     const sumOn = (list, k) => ({ s: d.days.map((_, i) => list.reduce((t, x) => t + (x.online?.[k]?.s[i] || 0), 0)), n: d.days.map((_, i) => list.reduce((t, x) => t + (x.online?.[k]?.n[i] || 0), 0)) });
-    const ptsCell = (diff) => diff == null ? '<span class="muted">–</span>' : Math.abs(diff) < 0.05 ? '<span class="pf-chg pf-flat">▬ 0 pts</span>'
-      : `<span class="pf-chg ${diff > 0 ? "pf-up" : "pf-down"}">${diff > 0 ? "▲" : "▼"} ${Math.abs(diff).toFixed(1)} pts</span>`;
+    const ptsCell = (diff, lower) => diff == null ? '<span class="muted">–</span>' : Math.abs(diff) < 0.05 ? '<span class="pf-chg pf-flat">▬ 0 pts</span>'
+      : `<span class="pf-chg ${diff > 0 !== !!lower ? "pf-up" : "pf-down"}">${diff > 0 ? "▲" : "▼"} ${Math.abs(diff).toFixed(1)} pts</span>`;
     const availCell = (blk, cls) => { const v = onVal(blk, lo, hi), p = canCompare ? onVal(blk, plo, phi) : null;
       return `<td class="${cls}">${v == null ? "–" : v.toFixed(1) + "%"}${canCompare ? `<span class="pf-sub">${ptsCell(v != null && p != null ? v - p : null)}</span>` : ""}</td>`; };
     const avail = (e) => availCell(e.online?.zomato, "pf-z") + availCell(e.online?.swiggy, "pf-s") + availCell(e.online?.total, "pf-sum");
@@ -4629,13 +4649,13 @@ function drawPortfolioBody(page, top = false) {
     const total = { id: 0, name: `All clients (${clients.length})`, series: sum(clients.map((c) => c.series)), platforms: { zomato: sum(clients.map((c) => c.platforms?.zomato || none)), swiggy: sum(clients.map((c) => c.platforms?.swiggy || none)) },
       online: { zomato: sumOn(clients, "zomato"), swiggy: sumOn(clients, "swiggy"), total: sumOn(clients, "total") } };
     const body = clients.map((c) => row(c, c, "", null) + (isOpen(c) ? outletsOf(c).map((o) => row(c, o, "pf-outlet", o)).join("") : "")).join("");
-    return `<div class="pf-wrap"><table class="pf-table pf-split"><thead><tr><th class="pf-name" rowspan="2">Client</th>${SPLIT.map(([, l]) => `<th class="pf-grp" colspan="3">${l}</th>`).join("")}<th class="pf-grp" colspan="3" title="The share of the time the store was online, as Zomato and Swiggy report it, averaged over the outlets and days. Swiggy's comes two days late.">Serviceability</th></tr>
-      <tr>${[...SPLIT, 0].map(() => `<th class="pf-z">${logos.zomato}</th><th class="pf-s">${logos.swiggy}</th><th>Total</th>`).join("")}</tr></thead>
+    return `<div class="pf-wrap"><table class="pf-table pf-split"><thead><tr><th class="pf-name" rowspan="2">Client</th>${SPLIT.map(([k, l]) => `<th class="pf-grp" colspan="${k === "ad_spend" ? 4 : 3}">${l}</th>`).join("")}<th class="pf-grp" colspan="3" title="The share of the time the store was online, as Zomato and Swiggy report it, averaged over the outlets and days. Swiggy's comes two days late.">Serviceability</th></tr>
+      <tr>${[...SPLIT, [""]].map(([k]) => `<th class="pf-z">${logos.zomato}</th><th class="pf-s">${logos.swiggy}</th><th>Total</th>${k === "ad_spend" ? "<th>Total<small>with 18% GST</small></th>" : ""}`).join("")}</tr></thead>
       <tbody>${row(total, total, "pf-total", null)}${body}</tbody></table></div>`;
   };
   const basisLabel = { day: refLabel, wtd: "the week so far", mtd: "the month so far", range: "the whole range" }[portfolioPage.basis];
   const against = { day: "the same day last week", wtd: "the same days last week", mtd: "the same dates last month", range: "the stretch just before it (when those days are loaded)" }[portfolioPage.basis];
-  pfKeepPlace(page.querySelector("#pfBody"), () => { page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other. The change under each figure is against <b>${esc(against)}</b>. Serviceability is the online % each platform reports, averaged; Swiggy's comes two days late, so it shows a dash for the latest two days.</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length && byWeek ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>${th("name", "Client", "pf-name")}${weekHead}${th("mtd", `MTD<small>till ${refLabel}</small>`)}${th("lmtd", "Last month<small>same dates</small>", "pf-lm")}${th("dmom", "Month on month<small>vs same dates</small>", "pf-lm")}</tr></thead>
+  pfKeepPlace(page.querySelector("#pfBody"), () => { page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other. The change under each figure is against <b>${esc(against)}</b>. Serviceability is the online % each platform reports, averaged; Swiggy's comes two days late, so it shows a dash for the latest two days. Ad spend % is ad spend before GST ÷ net sales; discount % is discounts ÷ gross sales.${splitLate()}</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length && byWeek ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>${th("name", "Client", "pf-name")}${weekHead}${th("mtd", `MTD<small>till ${refLabel}</small>`)}${th("lmtd", "Last month<small>same dates</small>", "pf-lm")}${th("dmom", "Month on month<small>vs same dates</small>", "pf-lm")}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>` : rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
       ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>the day</small>`)}${th("lw", `${lastWeekLabel}<small>same day last week</small>`, "pf-lw")}${th("dl", "Change<small>vs last week</small>", "pf-lw")}${th("lm", `${lastMonthLabel}<small>same date last month</small>`, "pf-lm")}${th("dlm", "Change<small>vs last month</small>", "pf-lm")}${th("wtd", "WTD<small>week so far</small>")}${th("lwtd", "Last week<small>same days</small>", "pf-lw")}${th("dwow", "Week on week<small>vs same days</small>", "pf-lw")}${th("mtd", "MTD<small>month so far</small>")}${th("lmtd", "Last month<small>same dates</small>", "pf-lm")}${th("dmom", "Month on month<small>vs same dates</small>", "pf-lm")}
       ${avgs ? `<th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}` : ""}${ranged ? th("rt", "Range total<small>all days picked</small>") + "<th>Range avg<small>per day</small></th>" : ""}${dayHead}</tr></thead>

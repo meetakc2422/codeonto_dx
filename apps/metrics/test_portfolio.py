@@ -143,7 +143,9 @@ class PortfolioTests(TestCase):
         self.assertEqual(r.status_code, 200)
         wb = load_workbook(io.BytesIO(r.content))
         self.assertEqual(wb.sheetnames[:3], ["Net sales", "Gross sales", "Orders"])
-        self.assertEqual(len(wb.sheetnames), 9)
+        self.assertEqual(len(wb.sheetnames), 10)
+        plain, gst = [[row[7] for row in wb[n].iter_rows(min_row=2, values_only=True)] for n in ("Ad spend", "Ad spend with 18% GST")]
+        self.assertEqual([None if v is None else round(v * 1.18, 2) for v in plain], [None if v is None else round(v, 2) for v in gst])
         rows = list(wb["Net sales"].iter_rows(values_only=True))
         self.assertEqual(rows[0][:7], ("Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID"))
         self.assertEqual(rows[0][7:10], ("Wed, 16 Dec (the day) · Total", "Wed, 16 Dec (the day) · Zomato", "Wed, 16 Dec (the day) · Swiggy"))  # side by side
@@ -261,6 +263,14 @@ class PortfolioTests(TestCase):
         self.assertEqual((alpha["platforms"]["zomato"]["net_sales"][i], alpha["platforms"]["swiggy"]["net_sales"][i]), (1000, 500))
         self.assertEqual(alpha["series"]["net_sales"][i], 1500)
         self.assertEqual(alpha["outlets"][0]["platforms"]["zomato"]["orders"][i], 10)
+
+    def test_the_last_day_an_apps_late_figures_are_in(self):
+        from apps.metrics.portfolio import _in_till
+        got = _in_till({("swiggy", "ad_spend"): [10, 12, 11, 1, 0], ("zomato", "ad_spend"): [30, 31, 30, 29, 30]})
+        self.assertEqual((got["swiggy"]["ad_spend"], got["zomato"]["ad_spend"], got["swiggy"]["discounts"]), (2, 4, -1))  # one outlet's early figure is not the day
+        c = APIClient()
+        c.force_authenticate(self.user)
+        self.assertEqual(set(c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16", "split": "1"}).json()["in_till"]), {"zomato", "swiggy"})
 
     def test_split_page_carries_online_percentages_as_sums_and_counts(self):
         day = date(2026, 12, 16)

@@ -2110,8 +2110,7 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .pf-split thead .pf-grp { height: 34px; box-sizing: border-box; }
 .pf-split thead tr:nth-child(2) th { top: 34px; }  /* under the row of names, which used to be covered */
 .pf-split th.pf-grp { border-left: 2px solid var(--border); }
-.pf-split tbody tr > :nth-child(3n+2) { border-left: 2px solid var(--border); }
-.pf-split thead tr:nth-child(2) > :nth-child(3n+1) { border-left: 2px solid var(--border); }
+.pf-split .pf-z { border-left: 2px solid var(--border); }  /* the first of every group */
 .pf-split .pill-icon { width: auto; height: 22px; max-width: 40px; object-fit: contain; margin: 0; vertical-align: middle; }
 .pf-split .pf-sub, .pf-week .pf-sub { display: block; margin-top: 2px; }
 .pf-week .pf-chg { font-size: 11px; padding: 1px 6px; min-width: 0; }
