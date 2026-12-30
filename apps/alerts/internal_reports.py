@@ -4,12 +4,13 @@
 This is "Sales so far today" (the dining slots one is in slot_report.py). The collector's "Zomato today sales" and "Swiggy today sales" tasks read each
 platform's dashboard at 19:50 and save every outlet's figures for the day so far in sales_snapshots; at the report's time
 (default 20:00) `manage.py send_internal_reports` (cron, every 5 minutes) adds them up over the recipient's brands and WhatsApps
-the total to each active recipient, once a day. A total is only ever sent whole: when a login failed and its outlets are missing,
-or the reading is not this evening's, the report waits (the collector reads again at 19:58 and 20:15), and 30 minutes after the
+the total to each active recipient, once a day. A total is held back when more than a fifth of its outlets are missing (a login
+failed); with fewer missing it goes out and names them. When it is held back, or the reading is not this evening's, the report waits (the collector reads again at 19:58 and 20:15), and 30 minutes after the
 time it goes out without that platform's figure and says why. Each platform's figure is its own (Zomato Total sales, Swiggy Net sales), so they are shown apart.
 """
 
 import logging
+from collections import Counter
 from datetime import date, datetime, time, timedelta
 
 from django.db.models import Count, Max, Sum
@@ -29,7 +30,7 @@ WAIT_MINUTES = 30      # how long after the time to wait for a platform's figure
 FRESH_FROM = time(19, 0)  # figures read before this are not the evening ones
 SAME_READING = timedelta(minutes=60)  # rows older than this against the platform's latest are left over from an earlier reading
 USUAL_DAYS = 7            # the outlets read on any of these days are the ones today's reading should have
-MISSING_OK = 0.02         # share of them that may be missing (a store the app stopped listing); more means a login failed
+MISSING_OK = 0.20         # share of them that may be missing, and is named in the message; more means a login failed, and the total is held back
 TEMPLATE = "WHATSAPP_TEMPLATE_INTERNAL_SALES"
 # approved by Meta on 24 Dec 2026; its text suits clients too (the older internal_sales_report says "Excel" and "internal")
 TEMPLATE_DEFAULT = "sales_today_by_brand"
@@ -81,13 +82,21 @@ def _listed(platform: str, brands) -> bool:
     return brands is None or BrandOutlet.objects.filter(brand_id__in=brands, is_active=True, **{f"{platform}__is_active": True}).exists()
 
 
-def _missing(day: date, platform: str, rows, brands=None) -> tuple[int, int]:
-    """(outlets that should be in the reading but aren't, outlets that should be), going by what was read in the last week."""
+def _missing(day: date, platform: str, rows, brands=None) -> tuple[set[int], int]:
+    """(ids of the outlets that should be in the reading but aren't, how many should be), going by what was read in the last week."""
     mapped = {"zomato": "outlet__zomato__is_active", "swiggy": "outlet__swiggy__is_active"}[platform]
     usual = set(_in(SalesSnapshot.objects.filter(platform=platform, day__gte=day - timedelta(days=USUAL_DAYS), day__lt=day, outlet__is_active=True,
                                                  **{mapped: True}), brands).values_list("outlet_id", flat=True))
     got = set(rows.values_list("outlet_id", flat=True))
-    return len(usual - got), len(usual | got)
+    return usual - got, len(usual | got)
+
+
+def _outlet_names(ids: set[int], most: int = 6) -> str:
+    """"Chelvies Coffee Koramangala, Tulsi Koramangala (3)": brand and area, outlets of one brand in one area counted together."""
+    names = Counter(f"{b} {area or name}" for b, area, name in BrandOutlet.objects.filter(id__in=ids).values_list("brand__name", "area", "outlet_name"))
+    shown = sorted(names)[:most]
+    left = sum(n for name, n in names.items() if name not in shown)
+    return ", ".join(f"{name} ({names[name]})" if names[name] > 1 else name for name in shown) + (f" and {left} more" if left else "")
 
 
 def platform_figures(day: date, platform: str, brands=None) -> dict | None:
@@ -99,7 +108,8 @@ def platform_figures(day: date, platform: str, brands=None) -> dict | None:
     taken = max(rows.values_list("taken_at", flat=True))
     trading = rows.filter(orders__gt=0).count()
     out = {"sales": float(t["sales"] or 0), "orders": int(t["orders"] or 0), "outlets": t["outlets"], "trading": trading, "taken_at": taken}
-    out["missing"], out["expected"] = _missing(day, platform, rows, brands)
+    gone, out["expected"] = _missing(day, platform, rows, brands)
+    out["missing"], out["missing_names"] = len(gone), _outlet_names(gone)
     out["aov"] = out["sales"] / out["orders"] if out["orders"] else 0
     if platform == "zomato":
         out["rejecting"] = rows.filter(rejection_pct__gt=0).count()
@@ -113,7 +123,7 @@ def fresh(f: dict | None) -> bool:
 
 
 def whole(f: dict | None) -> bool:
-    """Every outlet that should be in the reading is (bar a stray few)."""
+    """Enough of the outlets that should be in the reading are."""
     return bool(f) and f["missing"] <= f["expected"] * MISSING_OK
 
 
@@ -219,7 +229,7 @@ def compose(day: date, link: str | None = None, final: bool = False, brands=None
         if not usable(f, final):
             continue
         if f["missing"]:
-            notes.append(f"{p.title()}: {f['missing']} of {f['expected']} outlets could not be read and are not counted.")
+            notes.append(f"{p.title()}: {f['missing']} of {f['expected']} outlets could not be read and are not counted: {f['missing_names']}.")
         if not fresh(f):
             notes.append(f"{p.title()} figures are from {f['taken_at'].astimezone(IST):%I:%M %p}, not the evening.".replace(" 0", " "))
     whose = _names(brands)

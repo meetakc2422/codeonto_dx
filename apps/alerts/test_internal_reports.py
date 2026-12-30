@@ -140,12 +140,26 @@ class InternalReportTests(TestCase):
         ir.run(at(20, 31))
         self.assertEqual(send.call_args.args[2][1], "figures not available, last read at 11:20 AM")
 
-    def test_a_stray_missing_outlet_is_mentioned_not_blocking(self):
-        f = {"missing": 7, "expected": 380, "outlets": 373, "sales": 1.0, "orders": 1, "aov": 1, "trading": 1, "rejecting": 0, "taken_at": at(19, 50)}
+    def test_up_to_a_fifth_missing_is_sent_and_named_more_is_held_back(self):
+        f = {"missing": 36, "expected": 180, "outlets": 144}
         self.assertTrue(ir.whole(f))
-        self.assertFalse(ir.whole({**f, "missing": 8}))
-        with patch.object(ir, "platform_figures", side_effect=lambda d, p, b=None: f if p == "zomato" else None):
-            self.assertIn("Zomato: 7 of 380 outlets could not be read", ir.compose(DAY)["params"][3])
+        self.assertFalse(ir.whole({**f, "missing": 37}))
+        many = [BrandOutlet.objects.create(brand=self.o1.brand, outlet_name=f"Shop {i}", area="Koramangala" if i < 2 else f"Area {i}") for i in range(10)]
+        self.usual(*many)
+        for o in many[2:]:
+            self.snap(o, "zomato", 1000, 2)
+        c = ir.compose(DAY, final=True)
+        self.assertIn("₹8,000", c["params"][1])
+        self.assertNotIn("zomato", c["waiting"])
+        self.assertIn(f"Zomato: 2 of 10 outlets could not be read and are not counted: {self.o1.brand.name} Koramangala (2).", c["params"][3])
+        SalesSnapshot.objects.filter(outlet=many[2], day=DAY).delete()
+        c = ir.compose(DAY, final=True)
+        self.assertEqual(c["params"][1], "figures not available, only 7 of 10 outlets could be read")
+        self.assertNotIn("could not be read", c["params"][3])
+
+    def test_a_long_list_of_missing_outlets_is_cut_short(self):
+        ids = {BrandOutlet.objects.create(brand=self.o1.brand, outlet_name="S", area=f"Area {i}").id for i in range(9)}
+        self.assertTrue(ir._outlet_names(ids).endswith("Area 5 and 3 more"))
 
     @patch.object(ir, "_whatsapp", return_value="HTTP 400: nope")
     def test_failures_are_logged_and_retried_a_few_times_only(self, send):
