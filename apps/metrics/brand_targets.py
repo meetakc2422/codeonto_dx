@@ -119,6 +119,24 @@ def group(rows: list[dict], n_days: int, elapsed: int) -> dict:
         "need_now": add(lambda r: r["need_now"]), "missing": sum(r["missing"] for r in rows)}
 
 
+def group_key(label: str) -> str:
+    return " ".join(str(label or "").split()).casefold()
+
+
+def shared_groups(brands: list[Brand]) -> dict[str, list[Brand]]:
+    """{group: its brands}, of the brands that share one target: two or more with the same words in target_group."""
+    out = defaultdict(list)
+    for b in brands:
+        if group_key(b.target_group):
+            out[group_key(b.target_group)].append(b)
+    return {k: v for k, v in out.items() if len(v) > 1}
+
+
+def _merge(apps: list[dict]) -> dict:
+    """What _app gives for several brands on one app, as one."""
+    return {"sold": _sum(a["sold"] for a in apps), "days": max(a["days"] for a in apps), "avg": _sum(a["avg"] for a in apps)}
+
+
 def build(month: date, today: date | None = None, only: set[int] | None = None) -> dict:
     today = today or timezone.localdate()
     days = month_days(month)
@@ -148,30 +166,44 @@ def build(month: date, today: date | None = None, only: set[int] | None = None) 
     prev_end, none = month - timedelta(days=1), {"sold": None, "days": 0, "avg": None}
     over, before_days = elapsed == len(days), (month - prev).days
 
-    def row(source, k, target, missed):
-        """The figures of a brand or an outlet, from its days in source."""
-        now = {p: _app(source.get((k, p), {}), month, end) if elapsed else none for p in APPS}
-        before = {p: _app(source.get((k, p), {}), prev, min(prev_end, end)) if prev <= end else none for p in APPS}
+    def row(source, ks, target, missed):
+        """The figures of a brand, an outlet or brands that share a target, from their days in source."""
+        now = {p: _merge([_app(source.get((k, p), {}), month, end) for k in ks]) if elapsed else none for p in APPS}
+        before = {p: _merge([_app(source.get((k, p), {}), prev, min(prev_end, end)) for k in ks]) if prev <= end else none for p in APPS}
         r = {"missing": missed, **figures(target, now, before, len(days), elapsed, before_days, prev_end < today)}
         return {**r, "status": status(r, over)}
 
     inside: dict = defaultdict(list)                        # brand -> its outlets with sales in these two months
     for oid in {oid for oid, _ in by_outlet}:
         o = places[oid]
-        inside[o.brand_id].append({"id": oid, "name": o.area or o.outlet_name or o.display_name, "city": o.city or "", **row(by_outlet, oid, None, gaps[oid])})
+        inside[o.brand_id].append({"id": oid, "name": o.area or o.outlet_name or o.display_name, "city": o.city or "", **row(by_outlet, [oid], None, gaps[oid])})
     for found in inside.values():
         found.sort(key=lambda o: (-(o["now"]["total"] or 0), -(o["last"]["total"] or 0), o["name"].lower()))
-    rows = [{"id": b.id, "name": b.name, "client": b.client.name, "client_id": b.client_id, **row(sales, b.id, saved.get(b.id), missing[b.id]), "outlets": inside.get(b.id, [])}
-            for b in _brands(only)]
-    clients = []
-    for cid in dict.fromkeys(r["client_id"] for r in rows):
-        mine = [r for r in rows if r["client_id"] == cid]
-        g = {k: v for k, v in mine[0].items() if k not in ("id", "name", "client", "client_id", "outlets")} if len(mine) == 1 else group(mine, len(days), elapsed)
-        clients.append({"id": cid, "name": mine[0]["client"], **g, "status": status(g, over), "brands": [r["id"] for r in mine]})
+    # brands that share a target: always all of them, also when the filter picks one, or the target would stand against a part of its sales
+    everyone = _brands()
+    groups = shared_groups(everyone)
+    in_group = {b.id: k for k, bs in groups.items() for b in bs}
+    picked = {b.id for b in (_brands(only) if only is not None else everyone)}
+    wanted = {in_group[i] for i in picked if i in in_group}
+    rows = [{"id": b.id, "name": b.name, "client": b.client.name, "client_id": b.client_id, "shared": b.id in in_group,
+             **row(sales, [b.id], None if b.id in in_group else saved.get(b.id), missing[b.id]), "outlets": inside.get(b.id, [])}
+            for b in everyone if b.id in picked or in_group.get(b.id) in wanted]
+    clients, shared = [], []
+    for k in sorted(wanted):
+        ids = [b.id for b in groups[k]]
+        target = sum(saved.get(i, 0) for i in ids) or None  # written next to one of them, or in parts
+        g = row(sales, ids, target, sum(missing[i] for i in ids))
+        shared.append(g)
+        clients.append({"id": f"g{min(ids)}", "name": " ".join(groups[k][0].target_group.split()), "shared": True, **g, "brands": ids})
+    for cid in dict.fromkeys(r["client_id"] for r in rows if not r["shared"]):
+        mine = [r for r in rows if r["client_id"] == cid and not r["shared"]]
+        g = {k: v for k, v in mine[0].items() if k not in ("id", "name", "client", "client_id", "shared", "outlets")} if len(mine) == 1 else group(mine, len(days), elapsed)
+        clients.append({"id": cid, "name": mine[0]["client"], "shared": False, **g, "status": status(g, over), "brands": [r["id"] for r in mine]})
     clients.sort(key=lambda c: (c["target"] is None, c["pace"] is None, c["pace"] or 0, c["name"].lower()))  # the furthest behind first, those without a target last
-    with_target = [r for r in rows if r["target"]]
+    with_target = [r for r in [*rows, *shared] if r["target"]]
+    covered = sum(bool(r["target"]) for r in rows) + sum(len(c["brands"]) for c in clients if c["shared"] and c["target"])
     return {"month": month.isoformat()[:7], "last_month": prev.isoformat()[:7], "last_days": before_days, "last_over": prev_end < today, "days": len(days), "elapsed": elapsed,
-            "till": end.isoformat() if elapsed else None, "rows": rows, "clients": clients, "total": group(with_target, len(days), elapsed) if with_target else None}
+            "till": end.isoformat() if elapsed else None, "rows": rows, "clients": clients, "covered": covered, "total": group(with_target, len(days), elapsed) if with_target else None}
 
 
 # ---------- the sheet ----------
@@ -396,7 +428,7 @@ def _book(month: date, d: dict) -> bytes:
             c.font = Font(bold=bool(look) or c.column == at["Net sales target"])
             if shade:
                 c.fill = PatternFill("solid", fgColor=shade)
-        if brand and not r["target"]:
+        if brand and not r["target"] and not r["shared"]:
             ws.cell(row, at["Net sales target"]).fill = PatternFill("solid", fgColor="FFFBE6")  # to fill in
         if r.get("status"):
             _, back, ink = STATUS[r["status"]]
@@ -406,7 +438,7 @@ def _book(month: date, d: dict) -> bytes:
             ws.cell(row, at["Status"]).alignment = Alignment(horizontal="center")
 
     if t:
-        put(f"All brands with a target ({sum(bool(r['target']) for r in d['rows'])})", None, {**t, "status": status(t, over)}, "total")
+        put(f"All brands with a target ({d['covered']})", None, {**t, "status": status(t, over)}, "total")
     by_id, split = {r["id"]: r for r in d["rows"]}, False
     for c in d["clients"]:
         if not c["target"] and not split:
@@ -417,11 +449,13 @@ def _book(month: date, d: dict) -> bytes:
                 ws.row_dimensions[row].height = 26
                 ws.cell(row, 1).alignment = Alignment(vertical="bottom")
         brands = [by_id[i] for i in c["brands"]]
-        if len(brands) > 1:
+        if c["shared"]:
+            put(f"{c['name']}: {len(brands)} brands, one shared target", None, c, "client")
+        elif len(brands) > 1:
             having = sum(bool(b["target"]) for b in brands)
             put(f"{c['name']}: {having} of {len(brands)} brands with a target" if 0 < having < len(brands) else f"{c['name']}: {len(brands)} brands together", None, c, "client")
         for b in brands:
-            put(c["name"], b["name"], b)
+            put(b["client"], b["name"], b)
     if ws.max_row > head:
         k = get_column_letter(at["Reached"])
         ws.conditional_formatting.add(f"{k}{head + 1}:{k}{ws.max_row}", DataBarRule(start_type="num", start_value=0, end_type="num", end_value=1, color="9BD5B0"))
@@ -437,7 +471,7 @@ def _book(month: date, d: dict) -> bytes:
         for b in (by_id[i] for i in c["brands"]):
             for o in b["outlets"]:
                 row = out.max_row + 1
-                for i, v in enumerate((c["name"], b["name"], o["name"], o["city"]), 1):
+                for i, v in enumerate((b["client"], b["name"], o["name"], o["city"]), 1):
                     text(out.cell(row, i), v)
                 for i, v in enumerate((o["now"]["total"], o["avg"], o["now"]["zomato"], o["now"]["swiggy"], o["last"]["total"], o["last"]["zomato"], o["last"]["swiggy"]), 5):
                     out.cell(row, i, v).number_format = RUPEES

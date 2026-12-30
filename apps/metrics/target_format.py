@@ -18,7 +18,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from rest_framework.decorators import api_view, permission_classes
 
-from apps.outlets.models import BrandOutlet
+from apps.outlets.models import Brand, BrandOutlet
 from apps.outlets.staff_api import IsStaff
 
 from . import brand_targets, targets
@@ -27,9 +27,10 @@ from .portfolio import read_filter
 
 MONTHS = 6
 RUPEES = "[>=10000000]##\\,##\\,##\\,##0;[>=100000]##\\,##\\,##0;#,##0"
-BRAND_HEAD, OUTLET_HEAD = ["Client", "Brand", "Brand ID"], ["Client", "Brand", "Outlet", "City", "App", "Res ID"]
+BRAND_HEAD, OUTLET_HEAD = ["Client", "Brand", "Brand ID", "Shared group"], ["Client", "Brand", "Outlet", "City", "App", "Res ID"]
 HOW = ["Fill in the yellow cells: the net sales wanted in that month, in rupees (for example 500000 or 5,00,000).",
        "By brand: one target for the whole brand, Zomato and Swiggy together.",
+       "Shared group: when one target covers several brands, write the same group name next to each of them (for example DN Snacks) and the target next to just one of them. 0 takes a brand out of its group.",
        "By outlet: one target for an outlet on one app. Fill in only the sheet you need. The two are kept apart: outlet targets are not added up into the brand's.",
        "An empty cell changes nothing. 0 removes a saved target.",
        "Do not change Brand ID or Res ID. You can delete rows or month columns you do not need, or write another month in a heading, like Jan 2027.",
@@ -56,7 +57,7 @@ def _book(months: list[date], only: set[int] | None) -> bytes:
     thin = Side(style="thin", color="E2E8F0")
     wb = Workbook()
 
-    def sheet(ws, head, widths, rows):
+    def sheet(ws, head, widths, rows, id_col):
         ws.append([*head, *(f"{m:%b %Y}" for m in months)])
         for r in rows:
             ws.append(r)
@@ -70,8 +71,8 @@ def _book(months: list[date], only: set[int] | None) -> bytes:
                     continue
                 c.border = Border(bottom=thin, left=thin)
                 c.number_format = RUPEES if c.column > n else "@"
-                if c.column >= n:
-                    c.fill = yellow if c.column > n else grey
+                if c.column >= id_col:
+                    c.fill = yellow if c.column > id_col else grey
         for i, w in enumerate([*widths, *[14] * len(months)], 1):
             ws.column_dimensions[get_column_letter(i)].width = w
         ws.row_dimensions[1].height = 24
@@ -86,14 +87,14 @@ def _book(months: list[date], only: set[int] | None) -> bytes:
     ws.title = "By brand"
     saved = {(t.brand_id, t.month): t.amount for t in BrandTarget.objects.filter(month__in=months)}
     brands = sorted(brand_targets._brands(only), key=lambda b: (b.client.name.lower(), b.name.lower()))
-    sheet(ws, BRAND_HEAD, (30, 32, 10), [[b.client.name, b.name, str(b.id), *(saved.get((b.id, m)) for m in months)] for b in brands])
+    sheet(ws, BRAND_HEAD, (30, 32, 10, 22), [[b.client.name, b.name, str(b.id), b.target_group or None, *(saved.get((b.id, m)) for m in months)] for b in brands], 3)
 
     kept = {(t.outlet_id, t.platform_id, t.month): t.amount for t in SalesTarget.objects.filter(month__in=months)}
     outlets = (BrandOutlet.objects.filter(is_active=True, brand__client__is_demo=False).select_related("brand__client")
                .order_by("brand__client__name", "brand__name", "city", "area", "outlet_name"))
     sheet(wb.create_sheet("By outlet"), OUTLET_HEAD, (26, 26, 28, 16, 10, 14), [
         [o.brand.client.name, o.brand.name, o.area or o.outlet_name, o.city, app.title(), str(rid), *(kept.get((o.id, app, m)) for m in months)]
-        for o in outlets if only is None or o.id in only for app, rid in (("zomato", o.zomato_id), ("swiggy", o.swiggy_id)) if rid])
+        for o in outlets if only is None or o.id in only for app, rid in (("zomato", o.zomato_id), ("swiggy", o.swiggy_id)) if rid], 6)
 
     how = wb.create_sheet("How to fill")
     how.column_dimensions["A"].width = 120
@@ -120,7 +121,8 @@ def _heading(row) -> tuple[dict, dict] | None:
 
 
 def read(file) -> dict | None:
-    """None when the file is not in this format. Else {"brands": {(brand id, month): amount}, "outlets": {(outlet id, app, month): amount}, "problems"}."""
+    """None when the file is not in this format. Else {"brands": {(brand id, month): amount}, "outlets": {(outlet id, app, month): amount},
+    "groups": {brand id: shared group, "" to take it out}, "problems"}."""
     try:
         file.seek(0)
         book = load_workbook(file, read_only=True, data_only=True)
@@ -145,11 +147,11 @@ def read(file) -> dict | None:
         for app, rid in (("zomato", o.zomato_id), ("swiggy", o.swiggy_id)):
             if rid:
                 ids[(app, str(rid))] = o
-    got, problems = {"brands": {}, "outlets": {}}, []
+    got, problems, groups = {"brands": {}, "outlets": {}}, [], {}
     twice = set()
     for title, start, names, months, rows in parts:
         kind = "outlets" if "resid" in names else "brands"
-        known = {"client", "brand", "brandid", "outlet", "city", "app", "resid"}
+        known = {"client", "brand", "brandid", "outlet", "city", "app", "resid", "sharedgroup"}
         for i, cell in enumerate(rows[start]):  # a month nobody can read must not be dropped without a word
             if i not in months and cell not in (None, "") and re.sub(r"[^a-z]", "", str(cell).lower()) not in known and any(i < len(r) and r[i] not in (None, "") for r in rows[start + 1:]):
                 problems.append(f"{title}: the heading “{cell}” is not a month, write it like Jan 2027")
@@ -161,7 +163,8 @@ def read(file) -> dict | None:
         for n, row in enumerate(rows[start + 1:], start + 2):
             cell = lambda k: re.sub(r"\.0$", "", str(row[names[k]]).strip().lstrip("'")) if k in names and names[k] < len(row) and row[names[k]] is not None else ""
             filled = {m: row[i] for i, m in months.items() if i < len(row) and str(row[i] if row[i] is not None else "").strip() and abs((m - today).days) <= 400}
-            if not filled:
+            share = " ".join(cell("sharedgroup").split())[:120] if kind == "brands" else ""
+            if not filled and not share:
                 continue
             brand, why, where = cell("brand"), "", None
             if kind == "brands":
@@ -189,6 +192,10 @@ def read(file) -> dict | None:
             if why:
                 problems.append(f"{title}, row {n}: {why}")
                 continue
+            if share:
+                share = "" if share == "0" else share
+                if groups.setdefault(where[0], share) != share:
+                    problems.append(f"{title}, row {n}: this brand is there twice with different shared groups")
             for m, value in filled.items():
                 amount, k = targets._amount(value), (*where, m)
                 if amount is None:
@@ -199,7 +206,7 @@ def read(file) -> dict | None:
                     twice.add((kind, k))
                 else:
                     got[kind][k] = amount
-    return {**got, "problems": problems}
+    return {**got, "groups": groups, "problems": problems}
 
 
 def take(file) -> dict | None:
@@ -213,6 +220,16 @@ def take(file) -> dict | None:
     brands, outlets = new(got["brands"], was), new(got["outlets"], had)
     with transaction.atomic():
         a, b = brand_targets.store(brands), targets.store(outlets)
+        named = {x.id: x.target_group for x in Brand.objects.filter(id__in=got["groups"])}
+        moved = [i for i, label in got["groups"].items() if named[i] != label]
+        for i in moved:
+            Brand.objects.filter(id=i).update(target_group=got["groups"][i])
+        if moved:
+            alone = defaultdict(list)
+            for x in brand_targets._brands():
+                if x.target_group:
+                    alone[brand_targets.group_key(x.target_group)].append(x)
+            got["problems"] += [f"Shared group {v[0].target_group}: only {v[0].name} is in it, so nothing is shared yet" for v in alone.values() if len(v) == 1]
     return {"saved": a["saved"] + b["saved"], "saved_brands": a["saved"], "saved_outlets": b["saved"], "removed": a["removed"] + b["removed"],
-            "same": len(got["brands"]) + len(got["outlets"]) - len(brands) - len(outlets), "blank": 0, "problems": got["problems"], "unknown": [], "brands": [],
+            "grouped": len(moved), "same": len(got["brands"]) + len(got["outlets"]) - len(brands) - len(outlets), "blank": 0, "problems": got["problems"], "unknown": [], "brands": [],
             "months": sorted({*a["months"], *b["months"]})}

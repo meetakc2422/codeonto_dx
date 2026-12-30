@@ -185,6 +185,7 @@ class Brand(TimeStamped):
     industry = models.ForeignKey("masters.Industry", on_delete=models.PROTECT, related_name="brands")
     logo_url = models.URLField(blank=True)
     is_active = models.BooleanField(default=True)
+    target_group = models.CharField(max_length=120, blank=True, default="", db_default="", help_text="Brands with the same words here share one delivery target. Empty = a target of its own")
 
     class Meta:
         db_table = "brands"

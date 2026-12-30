@@ -4992,7 +4992,7 @@ const tgMonths = () => {
 // the one set Excel for targets: brands and outlets, a column per month
 const tgFormatBtn = '<button class="btn light" id="tgFormat" title="The Excel to fill in: targets by brand or by outlet, for this month and the next five">Download target format</button>';
 const tgFormatClick = (page) => page.querySelector("#tgFormat").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/targets/format", { month: targetPage.month, team: portfolioPage.team }, `target-format-${targetPage.month}`));
-const tgKinds = (r) => (r.saved_brands != null && r.saved ? ` <span class="muted">(${[r.saved_brands ? `${r.saved_brands} by brand` : "", r.saved_outlets ? `${r.saved_outlets} by outlet` : ""].filter(Boolean).join(", ")})</span>` : "") + (r.same ? `<span class="muted"> · ${r.same} already the same</span>` : "");
+const tgKinds = (r) => (r.saved_brands != null && r.saved ? ` <span class="muted">(${[r.saved_brands ? `${r.saved_brands} by brand` : "", r.saved_outlets ? `${r.saved_outlets} by outlet` : ""].filter(Boolean).join(", ")})</span>` : "") + (r.same ? `<span class="muted"> · ${r.same} already the same</span>` : "") + (r.grouped ? `<span class="muted"> · shared group changed for ${plural(r.grouped, "brand")}</span>` : "");
 const TG_STATUS = { reached: "Reached", on: "On track", near: "Slightly behind", behind: "Behind", near_miss: "Just missed", missed: "Missed" };
 // one net sales target per brand and month, Zomato and Swiggy together, in the columns of the team's own sheet
 async function renderBrandTargets(page) {
@@ -5000,6 +5000,7 @@ async function renderBrandTargets(page) {
       <details class="muted"><summary>How to read this</summary><p>Press Download target format, fill in the months you want, by brand or by outlet, and upload it. Only targets are read, sales always come from the dashboard. An empty cell leaves the saved target as it is; 0 removes it. Your own sheet with a Brand and a Target column works too.
       Needed per day is the target divided by the days of the month. Average per day is net sales so far divided by the days that are over; today is not counted. When an app's last days are not in yet, it is averaged up to its last day. Ahead or behind compares the two: +10% means the brand sells 10% more a day than its target needs. Now needed is what is left of the target, divided over the days left, today included.
       A client with several brands is its brands added up. If only some of them have a target, only those are added, so sales and target are of the same brands. What is still needed is also added up brand by brand: a brand past its target does not cover for another.
+      Brands that share one target are one row, with their sales added up. To set that up, write the same name under Shared group next to each of those brands in the target format, and the target next to one of them.
       On track: selling at least what a day needs. Slightly behind: up to 10% less. Behind: more than 10% less. The dark line on the bar is where the sales should be by now.
       The month before is shown at the end, only for reference: what was really sold, not a target. Planned growth is this month's target against those sales. It is a dash when that month is not over, or when many of its days have no figures.</p></details></div>${pfTabs("targets")}</div>
     <div class="act-pick act-bar">${tgBy()}${tgMonths()}${tgTeams()}
@@ -5068,9 +5069,9 @@ function drawBrandTargets(body, d) {
   const till = started ? new Date(`${d.till}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "";
   const byId = new Map(d.rows.map((r) => [r.id, r])), has = (r) => r.target || r.now.total || r.last.total;
   const q = targetPage.q.trim().toLowerCase(), hit = (t) => String(t || "").toLowerCase().includes(q);
-  const all = d.clients.map((c) => ({ ...c, rows: c.brands.map((id) => byId.get(id)).filter(has) })).filter((c) => c.rows.length);
+  const all = d.clients.map((c) => ({ ...c, rows: c.brands.map((id) => byId.get(id)).filter((r) => c.shared || has(r)) })).filter((c) => (c.shared ? has(c) : c.rows.length));
   const outletHit = (b) => b.outlets.some((o) => hit(o.name) || hit(o.city));
-  const found = all.filter((c) => !q || hit(c.name) || c.rows.some((b) => hit(b.name) || outletHit(b)));
+  const found = all.filter((c) => !q || hit(c.name) || c.rows.some((b) => hit(b.name) || hit(b.client) || outletHit(b)));
   const dash = '<span class="muted">–</span>', money = (v) => (v == null ? dash : `₹${inr.format(Math.round(v))}`), signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
   if (!found.length) {
     body.innerHTML = `<div class="card empty-state"><h3>${all.length ? "Nothing matches" : "No brands to show"}</h3><p>Try another name, team or month.</p></div>`;
@@ -5090,7 +5091,7 @@ function drawBrandTargets(body, d) {
   const gap = (r) => (r.missing ? `<small class="tg-gap" title="${plural(r.missing, "day")} of an outlet on an app without sales figures">Some sales not in yet</small>` : "");
   const lastGap = (r) => (r.last.days != null && r.last.days < d.last_days && d.last_over ? `<small class="tg-gap">${r.last.days ? `${r.last.days} of ${d.last_days} days` : "No sales read"}</small>` : "");
   // plain: an outlet, or a brand without a target: there is nothing to compare its sales with
-  const cells = (r, outlet = false) => `<td>${r.target ? `<b>${money(r.target)}</b><small>${money(r.need)} a day</small>` : outlet ? "" : '<span class="muted">No target</span>'}</td>
+  const cells = (r, outlet = false) => `<td>${r.target ? `<b>${money(r.target)}</b><small>${money(r.need)} a day</small>` : outlet ? "" : `<span class="muted">${r.shared && r.outlets ? "Shared" : "No target"}</span>`}</td>
     ${started ? `<td><b>${money(r.now.total)}</b>${apps(r.now)}${gap(r)}</td><td class="tb-left">${r.target ? bar(r) : ""}</td><td>${money(r.avg)}</td><td class="tb-mid">${r.target ? chip(r) : ""}</td>${over ? "" : `<td>${!r.target ? "" : r.need_now === 0 ? '<span class="pf-up">Nothing more</span>' : `<b>${money(r.need_now)}</b>`}</td>`}` : ""}
     <td class="tg-line">${money(r.last.total)}${apps(r.last)}${lastGap(r)}</td><td>${r.growth == null ? (outlet || !r.target ? "" : dash) : signed(r.growth)}</td>`;
   // a search opens what it found inside a client or brand
@@ -5104,18 +5105,18 @@ function drawBrandTargets(body, d) {
   const line = (c) => {
     const open = cOpen(c), b0 = c.rows[0], having = c.rows.filter((b) => b.target).length;
     const late = many(c) ? c.rows.filter((b) => ["behind", "missed"].includes(b.status)).length : 0;
-    const small = many(c) ? `${c.rows.length} brands${having && having < c.rows.length ? `, ${having} with a target` : ""}${late && !["behind", "missed"].includes(c.status) ? ` · <span class="pf-down">${late} ${over ? "missed" : "behind"}</span>` : ""}`
+    const small = c.shared ? `${c.rows.length} brands, one shared target` : many(c) ? `${c.rows.length} brands${having && having < c.rows.length ? `, ${having} with a target` : ""}${late && !["behind", "missed"].includes(c.status) ? ` · <span class="pf-down">${late} ${over ? "missed" : "behind"}</span>` : ""}`
       : `${b0.name !== c.name ? `${esc(b0.name)} · ` : ""}${plural(b0.outlets.length, "outlet")}`;
     const head = `<tr class="tb-client ${open ? "open" : ""}" data-tbrow="${cid(c)}"><td class="pf-name"><div>${tog(cid(c), open, c.name)}<span><b title="${esc(c.name)}">${esc(c.name)}</b><small class="muted">${small}</small></span></div></td>${cells(c)}</tr>`;
     if (!open) return head;
     if (!many(c)) return head + outlets(b0, false);
-    return head + order(c.rows).map((b) => { const on = bOpen(b); return `<tr class="tb-brand" data-tbrow="${bid(b)}"><td class="pf-name"><div>${tog(bid(b), on, b.name)}<span><b title="${esc(b.name)}">${esc(b.name)}</b><small class="muted">${plural(b.outlets.length, "outlet")}</small></span></div></td>${cells(b)}</tr>${on ? outlets(b, true) : ""}`; }).join("");
+    return head + order(c.rows).map((b) => { const on = bOpen(b); return `<tr class="tb-brand" data-tbrow="${bid(b)}"><td class="pf-name"><div>${tog(bid(b), on, b.name)}<span><b title="${esc(b.name)}">${esc(b.name)}</b><small class="muted">${c.shared && b.client !== b.name && b.client !== c.name ? `${esc(b.client)} · ` : ""}${plural(b.outlets.length, "outlet")}</small></span></div></td>${cells(b)}</tr>${on ? outlets(b, true) : ""}`; }).join("");
   };
   const table = (list) => `<div class="pf-wrap"><table class="pf-table tb-table"><thead><tr>${th("name", "Client", "", "pf-name")}${th("target", `${esc(month)} target`, "and per day")}
       ${started ? `${th("nt", over ? "Sold" : "Sold so far", over ? "whole month" : `till ${till}`)}${th("reached", "Progress", "of the target", "tb-left")}${th("avg", "Average per day", over ? "" : "so far")}${th("pace", "Status", "average vs needed", "tb-mid")}${over ? "" : th("need_now", "Needed per day now", `${plural(left, "day")} left`)}` : ""}
       ${th("lt", `${esc(last)} sales`, "for reference", "tg-line")}${th("growth", "Planned growth", `target vs ${esc(last)}`)}</tr></thead><tbody>${order(list).map(line).join("")}</tbody></table></div>`;
   const t = d.total, card = (label, value, small = "", cls = "", tip = "") => `<div class="tb-card ${cls}" ${tip ? `title="${tip}"` : ""}><span>${label}</span><b>${value}</b>${small ? `<small>${small}</small>` : ""}</div>`;
-  const cards = t && !q ? `<div class="tb-cards">${card(`${esc(month)} target`, money(t.target), `${plural(d.rows.filter((r) => r.target).length, "brand")} with a target`)}
+  const cards = t && !q ? `<div class="tb-cards">${card(`${esc(month)} target`, money(t.target), `${plural(d.covered, "brand")} with a target`)}
     ${started ? `${card(over ? "Sold" : "Sold so far", money(t.now.total), `${over ? "whole month" : `till ${till}`}${t.missing ? ", some sales not in yet" : ""}`)}
     ${card("Reached", `${t.reached.toFixed(1)}%`, bar({ ...t, status: "" }), "wide")}
     ${t.pace == null ? "" : card("Average per day", money(t.avg), `<span class="${t.pace >= 0 ? "pf-up" : "pf-down"}">${signed(t.pace)}</span> against ${money(t.need)} needed`)}
