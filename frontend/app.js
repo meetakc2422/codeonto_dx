@@ -624,7 +624,7 @@ async function render() {
     else if (route === "store_uptime") await renderUptime(page);
     else if (route === "reconciliation") {
       if (state.hasDiningPayouts && state.reconView === "dining") await renderDiningPayouts(page);
-      else { await renderReconciliation(page); addReconToggle(page); }
+      else { await (brandsTogether() ? renderBrandPayouts(page) : renderReconciliation(page)); addReconToggle(page); }
     }
     else if (route === "marketplace_ads") await renderAds(page);
     else if (route === "alerts") await renderAlerts(page);
@@ -3056,6 +3056,78 @@ function zomatoMonthHtml(z) {
 // the list filters last only while you stay on the page: left on, they hide payouts the next time
 function clearPayoutFilters() { Object.assign(payoutFilters, { status: "", q: "", issue: "", open: null }); }
 
+// ---------- one client's brands side by side ("Brands together"), one row each and a total ----------
+const brandPay = { client: null, on: false, off: new Set(), app: "" };  // off: brands unticked, kept while the same client is open
+const clientBrands = () => { const id = state.config?.brand?.client_id; return id == null ? [] : (state.brands || []).filter((b) => b.client_id === id); };
+function brandsTogether() {
+  const id = state.config?.brand?.client_id;
+  if (brandPay.client !== id) Object.assign(brandPay, { client: id, on: false, off: new Set(), app: "" });
+  return brandPay.on && clientBrands().length > 1;
+}
+function brandsBarHtml() {
+  const n = clientBrands().length;
+  if (n < 2) return "";
+  const on = brandsTogether();
+  return `<div class="bp-bar"><div class="segmented" id="bpMode"><button type="button" data-together="" class="${on ? "" : "active"}">${esc(state.config.brand.name)}</button><button type="button" data-together="1" class="${on ? "active" : ""}">Brands together (${n})</button></div></div>`;
+}
+function bindBrandsBar(page) {
+  page.querySelector("#bpMode")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-together]");
+    if (!b || Boolean(b.dataset.together) === brandPay.on) return;
+    brandPay.on = Boolean(b.dataset.together); render();
+  });
+}
+
+async function renderBrandPayouts(page) {
+  const brands = clientBrands(), picked = brands.filter((b) => !brandPay.off.has(b.id));
+  const params = { ...range(), platform: state.platform, brands: picked.length === brands.length ? "" : picked.map((b) => b.id).join(",") };
+  const path = `/clients/${state.config.brand.client_id}/payouts/brands`;
+  const d = picked.length ? await api(path, params) : null;
+  if (d && !d.apps.includes(brandPay.app)) brandPay.app = "";
+  const xlsx = new URL(`${API}${path}/xlsx`, location.origin);
+  Object.entries(params).forEach(([k, v]) => { if (v !== "" && v != null) xlsx.searchParams.set(k, v); });
+  const fig = (r) => (brandPay.app ? r.apps[brandPay.app] : r);
+  const cells = (f) => (f.payouts ? `<td class="num">${inr.format(f.payouts)}<br><span class="muted">${plural(f.outlets, "outlet")}</span></td><td class="num">${inr.format(f.orders)}</td>
+      <td class="num">${rupees(f.sales)}</td><td class="num">${rupees(f.deductions)}${f.deductions_pct == null ? "" : `<br><span class="muted">${f.deductions_pct.toFixed(2)}%</span>`}</td>
+      <td class="num"><b>${rupees(f.payout)}</b></td><td class="num">${rupees(f.paid)}</td><td class="num">${rupees(f.to_be_paid)}</td><td class="num">${f.to_check ? `<span class="bad-text">${inr.format(f.to_check)}</span>` : "0"}</td>`
+    : `<td colspan="8" class="muted">No payouts end within these dates</td>`);
+  const noSales = d ? fig(d.total).no_sales : 0;
+  page.innerHTML = `${brandsBarHtml()}
+    <div class="card">
+      <div class="toolbar">
+        <label class="payout-date">From <input id="bpFrom" type="date" value="${range().start}" max="${isoDate(new Date())}"></label>
+        <label class="payout-date">To <input id="bpTo" type="date" value="${range().end}" max="${isoDate(new Date())}"></label>
+        ${d?.apps.length > 1 ? `<div class="segmented" id="bpApp">${[["", "Both"], ...d.apps.map((a) => [a, a === "swiggy" ? "Swiggy" : "Zomato"])].map(([v, l]) => `<button type="button" data-app="${v}" class="${brandPay.app === v ? "active" : ""}">${l}</button>`).join("")}</div>` : ""}
+        ${d ? `<a class="btn blue" id="bpXlsx" href="${esc(xlsx.pathname + xlsx.search)}" download>Export Excel</a>` : ""}
+      </div>
+      <div class="bp-picks"><span class="muted">Brands</span>${brands.map((b) => `<label class="check"><input type="checkbox" data-bp="${b.id}" ${brandPay.off.has(b.id) ? "" : "checked"}> ${esc(b.name)}</label>`).join("")}
+        <button type="button" class="linkish" id="bpAll">${brandPay.off.size ? "Tick all" : "Untick all"}</button></div>
+      ${d ? `<div class="table-wrap"><table class="ov-table bp-table"><thead><tr><th>Brand</th><th class="num">Payouts</th><th class="num">Orders</th><th class="num">Net sales</th><th class="num">Deductions</th><th class="num">Net payout</th><th class="num">Paid</th><th class="num">To be paid</th><th class="num">To check</th></tr></thead>
+        <tbody>${d.rows.map((r) => `<tr><td><button type="button" class="linkish" data-open-brand="${r.id}" title="Open this brand's payouts">${esc(r.name)}</button></td>${cells(fig(r))}</tr>`).join("")}</tbody>
+        <tfoot><tr class="bp-total"><td>Total<br><span class="muted">${plural(d.rows.length, "brand")}</span></td>${cells(fig(d.total))}</tr></tfoot></table></div>
+      <p class="muted" style="margin:10px 0 0">Payout cycles ending within your dates, all outlets of each brand. Deductions are everything between net sales and the payout: fees, taxes, ads, Hyperpure and adjustments.${noSales ? ` ${plural(noSales, "payout")} without a sales line on the statement ${noSales === 1 ? "is" : "are"} in Net payout but not in Net sales or Deductions.` : ""}</p>`
+      : '<div class="empty-state"><h3>No brand ticked</h3><p>Tick at least one brand above.</p></div>'}
+    </div>`;
+  bindBrandsBar(page);
+  const again = () => renderBrandPayouts(page).then(() => addReconToggle(page)).catch((e) => toast(userMessage(e)));
+  const pickDates = () => {
+    const start = $("#bpFrom").value, end = $("#bpTo").value;
+    if (!start || !end) return;
+    if (start > end) return toast("The start date is after the end date");
+    applyCustomRange(start, end);
+  };
+  $("#bpFrom").addEventListener("change", pickDates);
+  $("#bpTo").addEventListener("change", pickDates);
+  $("#bpApp")?.addEventListener("click", (e) => { const b = e.target.closest("[data-app]"); if (b) { brandPay.app = b.dataset.app; again(); } });
+  page.querySelectorAll("[data-bp]").forEach((x) => x.addEventListener("change", () => { brandPay.off[x.checked ? "delete" : "add"](Number(x.dataset.bp)); again(); }));
+  $("#bpAll").addEventListener("click", () => { if (brandPay.off.size) brandPay.off.clear(); else brands.forEach((b) => brandPay.off.add(b.id)); again(); });
+  page.querySelectorAll("[data-open-brand]").forEach((b) => b.addEventListener("click", () => {
+    brandPay.on = false;
+    if (Number(b.dataset.openBrand) === Number(state.brandId)) return render();
+    const sel = $("#brandSelect"); sel.value = b.dataset.openBrand; sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }));
+}
+
 async function renderReconciliation(page) {
   const listParams = filterParams({ status: payoutFilters.status, q: payoutFilters.q, issue: payoutFilters.issue });
   const [summary, cycles, combined] = await Promise.all([
@@ -3077,7 +3149,7 @@ async function renderReconciliation(page) {
     payoutFilters.status && `<b>${{ issues: "To check", paid: "Paid", to_be_paid: "To be paid" }[payoutFilters.status]}</b>`,
     payoutFilters.q && `search <b>“${esc(payoutFilters.q)}”</b>`,
   ].filter(Boolean);
-  page.innerHTML = `
+  page.innerHTML = `${brandsBarHtml()}
     <div class="card rc-strip">
       <div class="rc-stat main ${summary.with_issues ? "bad" : ""}"><small>${summary.with_issues === 1 ? "Payout" : "Payouts"} to check</small><b>${inr.format(summary.with_issues)}</b><span>${inr.format(summary.reconciled)} of ${inr.format(summary.cycles)} checked</span></div>
       <div class="rc-stat"><small>Unexplained difference</small><b>${rupees(summary.discrepancy_total)}</b></div>
@@ -3140,6 +3212,7 @@ async function renderReconciliation(page) {
     if (start > end) return toast("The start date is after the end date");
     applyCustomRange(start, end);
   };
+  bindBrandsBar(page);
   $("#payoutFrom").addEventListener("change", pickDates);
   $("#payoutTo").addEventListener("change", pickDates);
   let timer;

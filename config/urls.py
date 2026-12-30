@@ -28,6 +28,7 @@ from apps.uptime import api as uptime, loss as uptime_loss
 from apps.payouts import ads as payout_ads
 from apps.payouts import ad_budget
 from apps.payouts import api as payouts
+from apps.payouts import brands_api as payout_brands
 from apps.payouts import dining_api as payout_dining
 from apps.payouts import dining_cycles_api as payout_dining_cycles
 from apps.payouts import share as payout_share
@@ -157,6 +158,8 @@ api = [
     path("brands/<int:brand_id>/money-leaked", insights.money_leaked),
     path("brands/<int:brand_id>/items", insights.item_scorecard),
     path("brands/<int:brand_id>/items/xlsx", insights.item_scorecard_xlsx),
+    path("clients/<int:client_id>/payouts/brands", payout_brands.brand_payouts),
+    path("clients/<int:client_id>/payouts/brands/xlsx", payout_brands.brand_payouts_xlsx),
     path("clients/<int:client_id>/ownership-comparison", ownership_api.ownership_comparison),
     path("clients/<int:client_id>/ownership-comparison/payouts", ownership_payouts.ownership_payouts),
     path("clients/<int:client_id>/ownership-comparison/payouts/xlsx", ownership_payouts.ownership_payouts_xlsx),

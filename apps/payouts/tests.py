@@ -351,3 +351,61 @@ class DiningMonthlyTests(TestCase):
         ws = load_workbook(io.BytesIO(r.content)).active
         self.assertEqual([c.value for c in ws[1]][6:10], ["Gross Sales", "Discounts", "Discount %", "Net Sales (Gross-Discount)"])
         self.assertEqual(ws.cell(ws.max_row, 1).value, "Total")
+
+class BrandsTogetherTests(PayoutTests):
+    """One client's brands in one table: the same amounts as each brand's own page, and nobody else's brands."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.c = BrandOutlet.objects.create(brand=cls.other_brand, outlet_name="Other", area="Noida")
+        cls.cycle(cls.c, 2, status="PAID", net=D("300.55"))
+        cls.quiet = Brand.objects.create(client=cls.brand.client, name="Quiet", industry=cls.brand.industry)
+        cls.stranger = Client.objects.create(name="Stranger")
+        theirs = Brand.objects.create(client=cls.stranger, name="Theirs", industry=cls.brand.industry)
+        cls.their_brand = theirs.pk
+        cls.cycle(BrandOutlet.objects.create(brand=theirs, outlet_name="T", area="T"), 2, status="PAID", net=D("999"))
+
+    def brands(self, user, client=None, tail="", **q):
+        c = APIClient()
+        c.force_login(user)
+        return c.get(f"/api/clients/{client or self.client_id}/payouts/brands{tail}", q)
+
+    def test_each_row_is_that_brands_own_page_and_the_total_adds_up(self):
+        d = self.brands(self.owner).json()
+        rows = {r["name"]: r for r in d["rows"]}
+        self.assertEqual(sorted(rows), ["Brand", "Other", "Quiet"])
+        own, one = self.get(self.owner, "summary").json(), self.get(self.owner, "combined").json()["total"]
+        b = rows["Brand"]
+        self.assertEqual((b["payouts"], b["paid"], b["to_be_paid"], b["to_check"]), (own["cycles"], own["paid_total"], own["to_be_paid_total"], own["with_issues"]))
+        self.assertEqual((b["payout"], b["orders"]), (one["net_payout"], one["orders"]))
+        self.assertEqual((b["sales"], b["deductions"], b["deductions_pct"]), (4800.0, 1700.0, 35.42))
+        self.assertEqual((d["total"]["payout"], d["total"]["payouts"], d["total"]["sales"]), (3400.55, 5, 6000.0))
+        self.assertEqual((rows["Quiet"]["payouts"], rows["Quiet"]["sales"]), (0, None))
+        self.assertEqual(d["total"]["apps"]["zomato"]["payout"], 3400.55)
+
+    def test_a_payout_without_a_sales_line_is_counted_not_guessed(self):
+        PayoutCycle.objects.filter(outlet=self.c).update(breakdown=[])
+        r = next(r for r in self.brands(self.owner).json()["rows"] if r["name"] == "Other")
+        self.assertEqual((r["payout"], r["sales"], r["deductions"], r["no_sales"]), (300.55, None, None, 1))
+
+    def test_only_ticked_brands(self):
+        d = self.brands(self.owner, brands=str(self.other_brand.pk)).json()
+        self.assertEqual(([r["name"] for r in d["rows"]], d["total"]["payout"]), (["Other"], 300.55))
+
+    def test_a_client_never_sees_another_clients_brands(self):
+        self.assertEqual(self.brands(self.owner, client=self.stranger.pk).status_code, 404)
+        self.assertEqual(self.brands(self.owner, brands=str(self.their_brand)).status_code, 404)
+        self.assertNotIn("Theirs", [r["name"] for r in self.brands(self.owner, brands=f"{self.their_brand},{self.brand.pk}").json()["rows"]])
+        self.assertEqual(self.brands(self.owner, client=self.stranger.pk, tail="/xlsx").status_code, 404)
+
+    def test_a_manager_sees_only_the_assigned_outlets(self):
+        d = self.brands(self.manager).json()
+        self.assertEqual([(r["name"], r["payout"]) for r in d["rows"]], [("Brand", 1500.0)])
+
+    def test_the_excel_has_the_same_figures(self):
+        import io
+        from openpyxl import load_workbook
+        ws = load_workbook(io.BytesIO(self.brands(self.owner, tail="/xlsx").content)).active
+        got = {r[0]: r for r in ws.iter_rows(min_row=4, values_only=True)}
+        self.assertEqual((got["Brand"][7], got["Total"][7], got["Quiet"][1]), (3100, 3400.55, "No payouts"))
