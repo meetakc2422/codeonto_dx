@@ -453,17 +453,28 @@ def payout_book(request, brand_id):
     """Excel book of the statement view: a summary sheet, then one sheet per outlet and platform with its cycles as
     columns and a Combined column. ?cycles=1,2,3 keeps only the ticked cycles, ?hyperpure=0 leaves Hyperpure out,
     ?basis=gross takes the percentages of gross sales instead of net sales."""
-    import io
-
     from django.http import HttpResponse
     from django.utils import timezone
+
+    only = {int(x) for x in str(request.query_params.get("cycles") or "").split(",") if x.strip().isdigit()} or None
+    groups = _without_hyperpure(request, _statement_groups((c for c, _ in _listed(request, brand_id)), only))
+    brand = get_brand(request.user, brand_id)
+    resp = HttpResponse(build_book(groups, request.query_params.get("basis")), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="{brand.name.lower().replace(" ", "-")}-payout-book-{timezone.localdate():%Y-%m-%d}.xlsx"'
+    return resp
+
+
+def build_book(groups: list[dict], basis: str | None) -> bytes:
+    """The Excel book of these statements. Groups of several brands carry their "brand": the summary then starts with a Brand column
+    and has a total after each brand, and every sheet is named after its brand too."""
+    import io
+
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
 
-    only = {int(x) for x in str(request.query_params.get("cycles") or "").split(",") if x.strip().isdigit()} or None
-    groups = _without_hyperpure(request, _statement_groups((c for c, _ in _listed(request, brand_id)), only))
-    basis = "gross" if request.query_params.get("basis") == "gross" else "net"
+    basis = "gross" if basis == "gross" else "net"
+    lead = 1 if any(g.get("brand") for g in groups) else 0  # the extra Brand column
     of_sales = f"% of {basis} sales"
     left_out = any(g["net_label"] != "Net payout" for g in groups)
     wb = Workbook()
@@ -471,11 +482,12 @@ def payout_book(request, brand_id):
     summary.title = "Summary"
     bold, head_fill = Font(bold=True), PatternFill("solid", fgColor="E8EEF6")
     money = '#,##0.00;[Red]-#,##0.00'
-    summary.append(["Outlet", "City", "Platform", "Res ID", "Cycles", "Orders", f"{basis.title()} sales", "Net payout without Hyperpure" if left_out else "Net payout", of_sales])
+    summary.append(["Brand"][:lead] + ["Outlet", "City", "Platform", "Res ID", "Cycles", "Orders", f"{basis.title()} sales", "Net payout without Hyperpure" if left_out else "Net payout", of_sales])
     for cell in summary[1]:
         cell.font, cell.fill = bold, head_fill
     used, grand = set(), {"orders": 0, "paid": Decimal(0), "net": Decimal(0)}
-    for g in groups:
+    of_brand = {"cycles": 0, "orders": 0, "paid": Decimal(0), "net": Decimal(0)}
+    for n_group, g in enumerate(groups):
         o, cs = g["outlet"], g["cycles"]
         name = "Swiggy" if g["platform"] == "swiggy" else "Zomato"
         res_id = o.swiggy_id if g["platform"] == "swiggy" else o.zomato_id
@@ -495,14 +507,23 @@ def payout_book(request, brand_id):
         grand["orders"] += orders
         grand["paid"] += paid
         grand["net"] += net
-        summary.append([o.area or o.outlet_name, o.city, name, res_id, len(cs), orders, paid, net, _share_of(net, paid)])
-        base = f"{(o.area or o.outlet_name)[:22]} {name[:1]}".replace("/", "-").replace("\\", "-").replace("*", "").replace("?", "").replace("[", "(").replace("]", ")").replace(":", "-")
+        summary.append([g.get("brand")][:lead] + [o.area or o.outlet_name, o.city, name, res_id, len(cs), orders, paid, net, _share_of(net, paid)])
+        if lead:
+            for k, v in (("cycles", len(cs)), ("orders", orders), ("paid", paid), ("net", net)):
+                of_brand[k] += v
+            if n_group + 1 == len(groups) or groups[n_group + 1]["brand"] != g["brand"]:
+                summary.append([f"{g['brand']} total", "", "", "", "", *of_brand.values(), _share_of(of_brand["net"], of_brand["paid"])])
+                for cell in summary[summary.max_row]:
+                    cell.font, cell.fill = bold, head_fill
+                of_brand = {"cycles": 0, "orders": 0, "paid": Decimal(0), "net": Decimal(0)}
+        base = f"{g['brand'][:11]} {(o.area or o.outlet_name)[:16]} {name[:1]}" if lead else f"{(o.area or o.outlet_name)[:22]} {name[:1]}"
+        base = base.replace("/", "-").replace("\\", "-").replace("*", "").replace("?", "").replace("[", "(").replace("]", ")").replace(":", "-")
         title, n = base[:31], 2
-        while title in used:
+        while title.lower() in used:  # Excel takes "Noida Z" and "NOIDA Z" for the same name
             title, n = f"{base[:28]} {n}"[:31], n + 1
-        used.add(title)
+        used.add(title.lower())
         ws = wb.create_sheet(title)
-        ws.append([f"{o.outlet_name} · {o.area or ''} · {o.city or ''}", f"{name} {res_id or ''}"])
+        ws.append([f"{o.outlet_name} · {o.area or ''} · {o.city or ''}", f"{name} {res_id or ''}"] + [g.get("brand")][:lead])
         ws["A1"].font = Font(bold=True, size=12)
         ws.append(["Particulars"] + pairs([f"{c.start_date:%d %b} – {c.end_date:%d %b %Y}" for c in cs], "Combined"))
         ws.append(["Status"] + pairs([c.status for c in cs]))
@@ -539,23 +560,20 @@ def payout_book(request, brand_id):
             for cell in row:
                 cell.alignment = Alignment(wrap_text=True, horizontal="center")
     summary.append([])
-    summary.append(["TOTAL", "", "", "", sum(len(g["cycles"]) for g in groups), grand["orders"], grand["paid"], grand["net"], _share_of(grand["net"], grand["paid"])])
+    summary.append(["TOTAL"] + [""] * (3 + lead) + [sum(len(g["cycles"]) for g in groups), grand["orders"], grand["paid"], grand["net"], _share_of(grand["net"], grand["paid"])])
     for cell in summary[summary.max_row]:
         cell.font = bold
-    for row in summary.iter_rows(min_row=2, min_col=7, max_col=8):
+    for row in summary.iter_rows(min_row=2, min_col=7 + lead, max_col=8 + lead):
         for cell in row:
             cell.number_format = money
     if left_out:
         summary.append([])
         summary.append([HYPERPURE_NOTE.format(f"₹{-sum(g['hyperpure'] for g in groups):,.0f}")])
-    for col, width in zip("ABCDEFGHI", (30, 16, 10, 12, 8, 10, 16, 30 if left_out else 16, 10)):
+    for col, width in zip("ABCDEFGHIJ", (*(26,) * lead, 30, 16, 10, 12, 8, 10, 16, 30 if left_out else 16, 10)):
         summary.column_dimensions[col].width = width
     buf = io.BytesIO()
     wb.save(buf)
-    brand = get_brand(request.user, brand_id)
-    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    resp["Content-Disposition"] = f'attachment; filename="{brand.name.lower().replace(" ", "-")}-payout-book-{timezone.localdate():%Y-%m-%d}.xlsx"'
-    return resp
+    return buf.getvalue()
 
 
 @api_view(["GET"])

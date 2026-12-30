@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from apps.billing.access import require_module
 from apps.outlets.access import brands_for, get_client, in_scope, outlet_ids
 
-from .api import _combine, _issues, _money, _sales_base
+from .api import _combine, _issues, _money, _sales_base, _statement_groups, _without_hyperpure, build_book
 from .models import PayoutCycle
 
 SUMS = ("payouts", "outlets", "orders", "sales", "deductions", "payout", "paid", "to_be_paid", "to_check", "no_sales")
@@ -53,7 +53,8 @@ def _add(rows: list[dict]) -> dict:
     return {k: (sum(v) if (v := [r[k] for r in rows if r[k] is not None]) else None) for k in SUMS}
 
 
-def build(request, client_id) -> dict:
+def _picked(request, client_id) -> tuple:
+    """(client, its ticked brands, start, end, {brand id: payouts}) for these filters, only what this login may see."""
     client = get_client(request.user, client_id)
     brands = list(brands_for(request.user).filter(client=client).order_by("name"))
     if not brands:
@@ -75,6 +76,11 @@ def build(request, client_id) -> dict:
     of: dict[int, list] = {b.id: [] for b in brands}
     for c in qs.select_related("outlet"):
         of[c.outlet.brand_id].append(c)
+    return client, brands, start, end, of
+
+
+def build(request, client_id) -> dict:
+    client, brands, start, end, of = _picked(request, client_id)
     apps = sorted({c.platform_id for cs in of.values() for c in cs}, reverse=True)  # Zomato first
     raw = [{"id": b.id, "name": b.name, "all": _figures(of[b.id]),
             "apps": {a: _figures([c for c in of[b.id] if c.platform_id == a]) for a in apps}} for b in brands]
@@ -128,6 +134,39 @@ def brand_payouts_xlsx(request, client_id):
         ws.freeze_panes = "B4"
     buf = io.BytesIO()
     wb.save(buf)
-    resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    resp["Content-Disposition"] = f'attachment; filename="{"-".join("".join(ch if ch.isascii() and ch.isalnum() else " " for ch in d["client"].lower()).split()) or "client"}-payouts-by-brand-{timezone.localdate():%Y-%m-%d}.xlsx"'
+    return _file(buf.getvalue(), d["client"], "payouts-by-brand", "xlsx")
+
+
+def _file(data: bytes, client: str, what: str, kind: str) -> HttpResponse:
+    name = "-".join("".join(ch if ch.isascii() and ch.isalnum() else " " for ch in client.lower()).split()) or "client"
+    resp = HttpResponse(data, content_type="application/pdf" if kind == "pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="{name}-{what}-{timezone.localdate():%Y-%m-%d}.{kind}"'
     return resp
+
+
+def _statements(request, client_id) -> tuple:
+    """Every ticked brand's statements in one list, brand after brand, as on screen. ?skip=1,2,3 leaves out the unticked payouts (the
+    ticked ones can be thousands, too many for an address), ?hyperpure=0 leaves Hyperpure out."""
+    client, brands, start, end, of = _picked(request, client_id)
+    skip = set(outlet_ids(request.query_params.get("skip")) or [])
+    groups = []
+    for b in brands:
+        mine = _without_hyperpure(request, _statement_groups(c for c in of[b.id] if c.id not in skip))
+        groups += [{**g, "brand": b.name} for g in mine]
+    if not groups:
+        raise ValidationError({"detail": "There are no payouts for these filters."})
+    return client, start, end, groups
+
+
+@api_view(["GET"])
+def brand_book(request, client_id):
+    client, _, _, groups = _statements(request, client_id)
+    return _file(build_book(groups, request.query_params.get("basis")), client.name, "payout-book", "xlsx")
+
+
+@api_view(["GET"])
+def brand_book_pdf(request, client_id):
+    from .share import _period, build_statement_pdf
+
+    client, start, end, groups = _statements(request, client_id)
+    return _file(build_statement_pdf(f"{client.name} - Payout statements", client.name, _period(start, end), groups, request.query_params.get("basis")), client.name, "payout-statements", "pdf")

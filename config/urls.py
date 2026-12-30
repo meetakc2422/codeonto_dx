@@ -160,6 +160,8 @@ api = [
     path("brands/<int:brand_id>/items/xlsx", insights.item_scorecard_xlsx),
     path("clients/<int:client_id>/payouts/brands", payout_brands.brand_payouts),
     path("clients/<int:client_id>/payouts/brands/xlsx", payout_brands.brand_payouts_xlsx),
+    path("clients/<int:client_id>/payouts/brands/book", payout_brands.brand_book),
+    path("clients/<int:client_id>/payouts/brands/book/pdf", payout_brands.brand_book_pdf),
     path("clients/<int:client_id>/ownership-comparison", ownership_api.ownership_comparison),
     path("clients/<int:client_id>/ownership-comparison/payouts", ownership_payouts.ownership_payouts),
     path("clients/<int:client_id>/ownership-comparison/payouts/xlsx", ownership_payouts.ownership_payouts_xlsx),

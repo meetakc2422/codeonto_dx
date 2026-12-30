@@ -3109,11 +3109,11 @@ async function renderBrandPayouts(page) {
         ${d ? `<div class="segmented" id="bpView">${[["totals", "Totals"], ["statements", "Statement view"]].map(([v, l]) => `<button type="button" data-bpview="${v}" class="${brandPay.view === v ? "active" : ""}">${l}</button>`).join("")}</div>` : ""}
         ${sheets?.some((x) => x.groups.some((g) => g.hyperpure)) ? `<label class="check hyper-check" title="Untick to see Zomato payouts as if the Hyperpure purchases had not been taken out of them. The exports follow this too."><input id="bpHyper" type="checkbox" ${payoutFilters.hyperpure ? "checked" : ""}> Deduct Hyperpure</label>` : ""}
         ${d && !inFull ? `<a class="btn blue" id="bpXlsx" href="${esc(xlsx.pathname + xlsx.search)}" download>Export Excel</a>` : ""}
+        ${sheets?.some((x) => x.groups.length) ? '<span class="btn-row"><button type="button" class="btn blue" data-bpbook="book" title="One Excel of every ticked brand: a summary, then a sheet per outlet">Export Book</button><button type="button" class="btn light" data-bpbook="book/pdf" title="One PDF of every ticked brand">Export PDF</button></span>' : ""}
       </div>
       <div class="bp-picks"><span class="muted">Brands</span>${brands.map((b) => `<label class="check"><input type="checkbox" data-bp="${b.id}" ${brandPay.off.has(b.id) ? "" : "checked"}> ${esc(b.name)}</label>`).join("")}
         <button type="button" class="linkish" id="bpAll">${brandPay.off.size ? "Tick all" : "Untick all"}</button></div>
-      ${sheets ? `${stmtBasisBar()}${sheets.map((x, i) => `<details class="bp-brand" data-sheet="${i}" open><summary><span class="bp-name">${esc(x.name)}</span><span class="muted" data-sheet-total>${x.groups.length ? sheetTotal(x) : ""}</span>
-          ${x.groups.length ? '<span class="btn-row"><button type="button" class="btn light" data-bpbook="book" title="Excel, one sheet per outlet">Export Book</button><button type="button" class="btn light" data-bpbook="book/pdf">Export PDF</button></span>' : ""}</summary>
+      ${sheets ? `${stmtBasisBar()}${sheets.map((x, i) => `<details class="bp-brand" data-sheet="${i}" open><summary><span class="bp-name">${esc(x.name)}</span><span class="muted" data-sheet-total>${x.groups.length ? sheetTotal(x) : ""}</span></summary>
           ${x.error ? `<p class="bad-text">${esc(x.error)}</p>` : x.groups.length ? renderStatementBlocks(x.groups, false) : '<p class="muted">No payouts end within these dates</p>'}</details>`).join("")}`
       : d ? `<div class="table-wrap"><table class="ov-table bp-table"><thead><tr><th>Brand</th><th class="num">Payouts</th><th class="num">Orders</th><th class="num">Net sales</th><th class="num">Deductions</th><th class="num">Net payout</th><th class="num">Paid</th><th class="num">To be paid</th><th class="num">To check</th></tr></thead>
         <tbody>${d.rows.map((r) => `<tr><td><button type="button" class="linkish" data-open-brand="${r.id}" title="Open this brand's payouts">${esc(r.name)}</button></td>${cells(fig(r))}</tr>`).join("")}</tbody>
@@ -3138,8 +3138,15 @@ async function renderBrandPayouts(page) {
     const x = sheets[Number(box.dataset.sheet)];
     wireStatementBlocks(box, x.groups);
     box.addEventListener("change", (e) => { if (e.target.dataset.cycle) box.querySelector("[data-sheet-total]").innerHTML = sheetTotal(x); });
-    box.querySelectorAll("[data-bpbook]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); exportBook(b, b.dataset.bpbook, x.id, x.groups, stmtParams); }));
   });
+  // one file of every ticked brand, without the payouts unticked in their statements
+  page.querySelectorAll("[data-bpbook]").forEach((b) => b.addEventListener("click", () => {
+    const all = sheets.flatMap((x) => x.groups.flatMap((g) => g.cycles.map((c) => ({ id: c.id, off: stmtSel.get(stmtKey(g))?.has(c.id) })))), skip = all.filter((c) => c.off).map((c) => c.id);
+    if (skip.length === all.length) return toast("Tick at least one payout cycle first");
+    const url = new URL(`${API}${path}/${b.dataset.bpbook}`, location.origin);
+    Object.entries({ ...params, ...stmtParams, skip: skip.join(","), hyperpure: payoutFilters.hyperpure ? "" : "0", basis: payoutFilters.basis }).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
+    downloadFile(b, url);
+  }));
   $("#bpApp")?.addEventListener("click", (e) => { const b = e.target.closest("[data-app]"); if (b) { brandPay.app = b.dataset.app; again(); } });
   page.querySelectorAll("[data-bp]").forEach((x) => x.addEventListener("change", () => { brandPay.off[x.checked ? "delete" : "add"](Number(x.dataset.bp)); again(); }));
   $("#bpAll").addEventListener("click", () => { if (brandPay.off.size) brandPay.off.clear(); else brands.forEach((b) => brandPay.off.add(b.id)); again(); });

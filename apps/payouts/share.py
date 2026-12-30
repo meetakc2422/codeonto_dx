@@ -161,7 +161,8 @@ def statement_pages(g: dict, basis: str | None = "net") -> list[dict]:
 
 
 def build_statement_pdf(title: str, name: str, period: str, groups: list[dict], basis: str | None = "net") -> bytes:
-    """The statement view on paper: each outlet and platform starts a page, its payout cycles as columns. name: the brand."""
+    """The statement view on paper: each outlet and platform starts a page, its payout cycles as columns. name: the brand
+    (a group with its own "brand" shows that one)."""
     sheets = []
     for g in groups:
         o, cs, swiggy = g["outlet"], g["cycles"], g["platform"] == "swiggy"
@@ -174,7 +175,7 @@ def build_statement_pdf(title: str, name: str, period: str, groups: list[dict], 
             columns = [(c.status.title(), _day(c.start_date) + ("" if c.end_date == c.start_date else f" - {_day(c.end_date)}"), f"UTR {c.utr}" if c.utr else "no UTR yet") for c in page["cycles"]]
             columns += [(f"{len(cs)} payouts", "Combined", "")] if page["combined"] else []
             rows = [(kind, r[0], list(zip(r[1::2], r[2::2]))) for kind, r in page["rows"]]
-            sheets.append(paper.Sheet(g["platform"], "Payout statement", f"{name} · {place}", period, columns, rows, note))
+            sheets.append(paper.Sheet(g["platform"], "Payout statement", f"{g.get('brand') or name} · {place}", period, columns, rows, note))
     return paper.build(title, sheets, upright=max(len(g["cycles"]) for g in groups) <= PORTRAIT_CYCLES)
 
 

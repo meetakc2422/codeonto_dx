@@ -409,3 +409,30 @@ class BrandsTogetherTests(PayoutTests):
         ws = load_workbook(io.BytesIO(self.brands(self.owner, tail="/xlsx").content)).active
         got = {r[0]: r for r in ws.iter_rows(min_row=4, values_only=True)}
         self.assertEqual((got["Brand"][7], got["Total"][7], got["Quiet"][1]), (3100, 3400.55, "No payouts"))
+
+    def test_one_book_of_every_ticked_brand(self):
+        import io
+        from openpyxl import load_workbook
+        def rows(**q):
+            wb = load_workbook(io.BytesIO(self.brands(self.owner, tail="/book", **q).content))
+            return wb, {r[0]: r for r in wb["Summary"].iter_rows(min_row=2, values_only=True) if r[0]}
+        wb, got = rows()
+        self.assertEqual((got["Brand total"][8], got["Other total"][8], got["TOTAL"][8], got["TOTAL"][5]), (3100, 300.55, 3400.55, 5))
+        self.assertEqual(len(wb.sheetnames), 1 + PayoutCycle.objects.filter(outlet__brand__client_id=self.client_id).values("outlet_id", "platform_id").distinct().count())
+        self.assertTrue(any(n.startswith("Other Noida") for n in wb.sheetnames))
+        off = PayoutCycle.objects.get(outlet=self.c).pk
+        self.assertEqual(rows(skip=str(off))[1]["TOTAL"][8], 3100)
+        self.assertEqual(rows(brands=str(self.other_brand.pk))[1]["TOTAL"][8], 300.55)
+
+    def test_one_pdf_of_every_ticked_brand(self):
+        r = self.brands(self.owner, tail="/book/pdf")
+        self.assertEqual((r.status_code, r["Content-Type"], r.content[:4]), (200, "application/pdf", b"%PDF"))
+        self.assertEqual(self.brands(self.owner, tail="/book/pdf", brands=str(self.quiet.pk)).status_code, 400)
+
+    def test_the_joint_files_keep_to_the_logins_own_client_and_outlets(self):
+        import io
+        from openpyxl import load_workbook
+        for tail in ("/book", "/book/pdf"):
+            self.assertEqual(self.brands(self.owner, client=self.stranger.pk, tail=tail).status_code, 404)
+        ws = load_workbook(io.BytesIO(self.brands(self.manager, tail="/book").content))["Summary"]
+        self.assertEqual({r[0]: r[8] for r in ws.iter_rows(min_row=2, values_only=True) if r[0]}["TOTAL"], 1500)
