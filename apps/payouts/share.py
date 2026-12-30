@@ -212,13 +212,13 @@ def build_combined_pdf(title: str, name: str, period: str, per: list[dict], basi
         for sec in p["sections"]:
             rows.append(("section", sec["label"], cell(sec["value"], sec)))
             rows += [("item", it["label"], cell(it["value"], sec)) for it in sec["items"]]
-        rows += [("net", "Net payout", cell(p["net_payout"], p)), ("orders", "of which paid", [(_rupees(p["paid"]), "")]), ("orders", "of which to be paid", [(_rupees(p["to_be_paid"]), "")])]
+        rows += [("net", "Net payout", cell(p["net_payout"], p))]
         note = [f"Percentages are of {sales} sales{' (before the restaurant discounts)' if key == 'gross_base' else ''}."]
         if p["commissionable"] and p["platform"] == "zomato":
             note.append(f"The service fee is charged on a commissionable value of {_rupees(p['commissionable'])}.")
         if only:
             note.append(f"Only {only} are added up here.")
-        sheets.append(paper.Sheet(p["platform"], "Combined statement", name, period, [(count(p["outlets"], "outlet"), count(p["payouts"], "payout"), "")], rows, " ".join(note)))
+        sheets.append(paper.Sheet(p["platform"], "Combined statement", name, period, [("", count(p["outlets"], "outlet"), "")], rows, " ".join(note)))
     return paper.build(title, sheets, upright=True)
 
 

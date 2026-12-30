@@ -5,6 +5,8 @@ from decimal import Decimal as D
 
 from django.contrib.auth import get_user_model
 from django.db import connection
+from unittest import mock
+
 from django.test import TestCase, override_settings
 from django.utils.timezone import now
 from rest_framework.test import APIClient
@@ -79,6 +81,11 @@ class PayoutTests(TestCase):
             self.assertEqual((rows["Service fee"][2], rows[None if None in rows else ""][2]), (fee, f"% of {basis} sales"))
             r = self.get(self.owner, "combined/pdf", basis=basis)
             self.assertEqual((r.status_code, r.content[:4]), (200, b"%PDF"))
+        with mock.patch("apps.payouts.share.paper.build", return_value=b"%PDF") as built:  # the PDF goes to clients: no payout count, no paid / to be paid
+            self.get(self.owner, "combined/pdf")
+        sheet = built.call_args.args[1][0]
+        self.assertEqual((sheet.rows[-1][1], sheet.columns), ("Net payout", [("", sheet.columns[0][1], "")]))
+        self.assertIn("outlet", sheet.columns[0][1])
         self.assertEqual(self.get(self.owner, "combined/pdf", start="2020-01-01", end="2020-01-02").status_code, 400)
 
     def test_commissionable_value_shows_in_summary_cycle_and_combined(self):
