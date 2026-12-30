@@ -8485,7 +8485,7 @@ boot().catch((e) => { $("#page").innerHTML = `<div class="card empty-state"><h3>
 
 
 // ---------- AI assistant (read-only chat) ----------
-const assistant = { open: false, busy: false, thread: null, started: false };
+const assistant = { open: false, busy: false, thread: null, started: false, files: [] };  // files: the Excel of each answer that has data
 const ASK_GROUPS = [
   ["Reviews", ["Summarise this week's negative reviews", "Which outlets have the lowest rating this month?"]],
   ["Sales", ["How are Swiggy and Zomato orders trending vs last week?", "Analyse my sales this month and tell me where we can grow revenue"]],
@@ -8510,15 +8510,24 @@ function ensureAssistant() {
   try { assistant.thread = sessionStorage.getItem("ss_ask_thread"); } catch { /* private window */ }
   $("#askBtn").addEventListener("click", () => toggleAsk(true));
   $("#askClose").addEventListener("click", () => toggleAsk(false));
-  $("#askNew").addEventListener("click", () => { assistant.thread = null; try { sessionStorage.removeItem("ss_ask_thread"); } catch { /* */ } $("#askMsgs").innerHTML = ""; askWelcome(); });
+  $("#askNew").addEventListener("click", () => { assistant.thread = null; assistant.files = []; try { sessionStorage.removeItem("ss_ask_thread"); } catch { /* */ } $("#askMsgs").innerHTML = ""; askWelcome(); });
   $("#askForm").addEventListener("submit", (e) => { e.preventDefault(); sendAsk($("#askInput").value); });
   $("#askInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#askForm").requestSubmit(); } });
   $("#askInput").addEventListener("input", askSync);
   $("#askMsgs").addEventListener("click", (e) => {
+    const x = e.target.closest("[data-askfile]"); if (x) return askDownload(assistant.files[Number(x.dataset.askfile)]);
     const b = e.target.closest("[data-copy]"); if (!b) return;
     navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1400); }).catch(() => {});
   });
   askWelcome();
+}
+
+function askDownload(file) {
+  if (!file) return;
+  const bytes = Uint8Array.from(atob(file.content), (c) => c.charCodeAt(0)), a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 // the box grows with what is typed (up to 5 lines) and Send is only live when there is something to send
@@ -8621,7 +8630,7 @@ async function sendAsk(text) {
       context: { brand_id: state.brandId, outlet_id: state.locationId, start: r.start, end: r.end, page: currentRoute() } });
     assistant.thread = res.thread_id;
     try { sessionStorage.setItem("ss_ask_thread", res.thread_id); } catch { /* */ }
-    $("#askThinking").outerHTML = `<div class="ask-msg bot">${askMarkdown(res.answer)}<button class="ask-copy" data-copy="${esc(res.answer)}">Copy</button></div>`;
+    $("#askThinking").outerHTML = `<div class="ask-msg bot">${askMarkdown(res.answer)}<div class="ask-foot">${res.file ? `<button class="ask-xlsx" data-askfile="${assistant.files.push(res.file) - 1}" title="The table and all the rows behind this answer">Download Excel</button>` : ""}<button class="ask-copy" data-copy="${esc(res.answer)}">Copy</button></div></div>`;
   } catch (e) {
     $("#askThinking").outerHTML = e.body?.code === "not_configured"
       ? `<div class="ask-msg bot muted">The assistant isn't configured yet.</div>`

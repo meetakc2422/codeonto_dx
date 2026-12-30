@@ -20,8 +20,11 @@ from .guard import UnsafeSQL
 from .prompt import parts
 
 MEMORY = MemorySaver()
-MODEL_ROWS = 40       # rows the model sees per query (the user sees more in the trace)
+TOO_BROAD = "That question is too broad for me to answer in one go. Try narrowing it, for example to one outlet or one week."
+NO_ANSWER = "I could not produce an answer. Please rephrase the question."
+MODEL_ROWS = 40       # rows the model sees per query (all of them go in the Excel under the answer)
 CELL_CHARS = 150
+QUERY_LIMIT = 7      # after this many the model is told to answer with what it has, before its steps run out
 REVIEW_TOOLS_NOTE = ("\nREVIEW TOPICS\n- You also have a third tool, top_topics: use it for what customers talk about or complain about most. "
                      "Say the counts are approximate (they come from keywords).\n")
 
@@ -76,9 +79,11 @@ def _tools(client_id, trace: list, outlet_ids=None):
         return json.dumps(db.describe())
 
     @tool
-    def run_sql(sql: str) -> str:
-        """Run ONE PostgreSQL SELECT on the views from describe_schema. Returns JSON {columns, rows, truncated}. Read-only."""
-        entry = {"sql": sql}
+    def run_sql(sql: str, excel_sheet: str = "") -> str:
+        """Run ONE PostgreSQL SELECT on the views from describe_schema. Returns JSON {columns, rows, truncated}. Read-only.
+        excel_sheet: a short title, such as "Net sales by outlet", when these rows are the data your answer gives the user; they become
+        a sheet of the Excel under the answer. Leave it empty for a look-up or a check (which codes, dates or names exist)."""
+        entry = {"sql": sql, "sheet": excel_sheet.strip()}
         trace.append(entry)
         try:
             res = db.run(sql, client_id, outlet_ids)
@@ -88,11 +93,17 @@ def _tools(client_id, trace: list, outlet_ids=None):
         except Exception as e:  # a database error the model can read and fix
             entry["error"] = str(e).strip().splitlines()[0][:300]
             return f"SQL error: {entry['error']}"
-        entry.update(columns=res["columns"], rows=res["rows"][:50], total_rows=len(res["rows"]), truncated=res["truncated"], ms=res["ms"])
+        entry.update(columns=res["columns"], rows=res["rows"], total_rows=len(res["rows"]), truncated=res["truncated"], ms=res["ms"])
         shown = [{k: (v[:CELL_CHARS] if isinstance(v, str) else v) for k, v in r.items()} for r in res["rows"][:MODEL_ROWS]]
         note = ""
         if len(res["rows"]) > MODEL_ROWS or res["truncated"]:
-            note = f"Only the first {MODEL_ROWS} rows are shown; aggregate or filter to see the rest."
+            note = f"You are shown the first {MODEL_ROWS} rows."
+            note += (" The Excel has all of them: do not query again to read the rest, answer now." if entry["sheet"] and not res["truncated"]
+                     else f" The Excel is cut at {len(res['rows'])} rows: tell the user it is not the full list and to ask for a shorter period or fewer outlets."
+                     if entry["sheet"] else " Aggregate or filter to see the rest.")
+        left = QUERY_LIMIT - len(trace)
+        if left <= 2:
+            note += " Your work limit is reached: write the answer now." if left <= 0 else f" Only {left} more quer{'y' if left == 1 else 'ies'}, then answer."
         return json.dumps({"columns": res["columns"], "rows": shown, "row_count": len(res["rows"]), "note": note}, default=str)
 
     tools = [describe_schema, run_sql]
@@ -174,7 +185,7 @@ def ask_stream(message: str, thread_key: str, client_id, who: str, page: str, ll
                 yield "step", ("That query didn't work, trying another way" if q.get("error")
                                else f"Found {q.get('total_rows', 0)} row{'' if q.get('total_rows') == 1 else 's'}")
     except GraphRecursionError:
-        yield "answer", ("That question is too broad for me to answer in one go. Try narrowing it, for example to one outlet or one week.", trace)
+        yield "answer", (TOO_BROAD, trace)
         return
     text = _text(last.content) if last is not None else ""
     if not text.strip():
@@ -184,7 +195,7 @@ def ask_stream(message: str, thread_key: str, client_id, who: str, page: str, ll
                                             (getattr(last, "response_metadata", None) or {}).get("finish_reason"), getattr(last, "usage_metadata", None))
         if strict:
             raise EmptyAnswer("the model wrote no answer")
-    yield "answer", (text.strip() or "I could not produce an answer. Please rephrase the question.", trace)
+    yield "answer", (text.strip() or NO_ANSWER, trace)
 
 
 def ask(message: str, thread_key: str, client_id, who: str, page: str, llm=None, outlet_ids=None, strict: bool = False) -> tuple[str, list]:

@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 import time
@@ -57,7 +58,8 @@ def _prepare(request):
 
 
 def _run(user, message, client_id, who, page, outlet_ids, thread_id):
-    """One turn, as events: ("step", text), ("token", text), then ("answer", text) or ("error", text). Logged either way.
+    """One turn, as events: ("step", text), ("token", text), then ("answer", text) or ("error", text). Data behind the answer comes as
+    ("file", {name, content}) just before it: an Excel, its content in base64. Logged either way.
     The preferred model goes first; the other one gets the question only if the first one failed before any answer text was sent."""
     from .graph import ask_stream, make_llm, providers
 
@@ -93,7 +95,23 @@ def _run(user, message, client_id, who, page, outlet_ids, thread_id):
         return
     log.duration_ms = int((time.time() - started) * 1000)
     log.save()
+    if file := _file(message, answer, trace):
+        yield "file", file
     yield "answer", answer
+
+
+def _file(question, answer, trace):
+    """The Excel of an answer, or None when it has no data. A file that can't be made never costs the user the answer."""
+    from . import graph, sheet
+
+    if answer in (graph.TOO_BROAD, graph.NO_ANSWER):
+        return None
+    try:
+        made = sheet.build(question, answer, trace)
+    except Exception:
+        logging.getLogger(__name__).exception("assistant: the Excel failed")
+        return None
+    return made and {"name": made["name"], "content": base64.b64encode(made["content"]).decode()}
 
 
 @api_view(["POST"])
@@ -118,7 +136,7 @@ def chat_stream(request):
     """Same question as chat, answered as Server-Sent Events while the assistant works:
         event: step   data: "Looking up your data"     progress, one line at a time
         event: token  data: "Sales "                   answer text as it is written (a step after tokens means they were a draft)
-        event: done   data: {answer, thread_id}        the whole answer: show this one
+        event: done   data: {answer, thread_id, file?} the whole answer: show this one. file: {name, content}, an Excel in base64, only when there is data
         event: error  data: {detail}
     Refusals (not staff, empty question, hourly limit, not configured) are plain JSON with their status code, as in chat."""
     refused, run = _prepare(request)
@@ -126,10 +144,13 @@ def chat_stream(request):
         return refused
 
     def events():
+        extra = {}
         yield ": start\n\n"  # sends the headers at once, so the page knows the question was taken
         for kind, data in _run(**run):
-            if kind == "answer":
-                yield _sse("done", {"answer": data, "thread_id": run["thread_id"]})
+            if kind == "file":
+                extra = {"file": data}
+            elif kind == "answer":
+                yield _sse("done", {"answer": data, "thread_id": run["thread_id"], **extra})
             elif kind == "error":
                 yield _sse("error", {"detail": data})
             else:

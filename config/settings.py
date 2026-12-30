@@ -189,7 +189,7 @@ ASSISTANT_GEMINI_MODEL = env("ASSISTANT_GEMINI_MODEL", "gemini-3.8-flash")  # Go
 ASSISTANT_GEMINI_MAX_TOKENS = int(env("ASSISTANT_GEMINI_MAX_TOKENS", "8192"))  # Gemini counts its hidden "thinking" in this limit: too small and the answer comes back empty
 ASSISTANT_FALLBACK = env("ASSISTANT_FALLBACK", "true").lower() == "true"  # when the first model errors, try the other one if its key is set
 ASSISTANT_REVIEW_TOOLS = env("ASSISTANT_REVIEW_TOOLS", "false").lower() == "true"  # extra review tools, off until tested
-ASSISTANT_MAX_ROWS = int(env("ASSISTANT_MAX_ROWS", "200"))
+ASSISTANT_MAX_ROWS = int(env("ASSISTANT_MAX_ROWS", "5000"))  # per query; the model itself reads the first 40, the rest is for the Excel under the answer
 ASSISTANT_STATEMENT_TIMEOUT_MS = int(env("ASSISTANT_STATEMENT_TIMEOUT_MS", "8000"))
 ASSISTANT_MAX_STEPS = int(env("ASSISTANT_MAX_STEPS", "8"))
 ASSISTANT_MESSAGES_PER_HOUR = int(env("ASSISTANT_MESSAGES_PER_HOUR", "40"))
