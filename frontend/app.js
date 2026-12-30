@@ -448,6 +448,10 @@ async function render() {
     get(t, k) { const o = pageSeq === mine ? t : sink, v = o[k]; return typeof v === "function" ? v.bind(o) : v; },
     set(t, k, v) { (pageSeq === mine ? t : sink)[k] = v; return true; },
   });
+  // these pages write their own heading: the one of the client's page seen before (and its colours) must not stay above it
+  const ownHead = ["portfolio", "sessions", "report_opens", "activity", "consult", "reports_control", "internal_menu", "reply_service", "alert-settings"].includes(route);
+  $("#pageTitle").closest(".page-head").style.display = ownHead ? "none" : "";
+  if (ownHead) real.classList.remove("ov-glass", "ov-page", "calm");
   showPageSkeleton(page);
   document.body.classList.remove("nav-open");
 
@@ -4859,10 +4863,10 @@ function drawTargetResult(box, again) {
 function drawBrandTargets(body, d) {
   const name = (ym) => new Date(`${ym}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long" }), month = name(d.month), last = name(d.last_month);
   const q = targetPage.q.trim().toLowerCase(), hit = (r) => !q || r.name.toLowerCase().includes(q) || r.client.toLowerCase().includes(q);
-  const rows = d.rows.filter((r) => r.target && hit(r)), without = d.rows.filter((r) => !r.target && hit(r) && (r.now.total || r.last.total));
-  const none = without.length ? `<details class="card pf-unread"><summary><b>${plural(without.length, "brand")}</b> with sales ${without.length === 1 ? "has" : "have"} no target for ${esc(month)}</summary><ul>${without.map((r) => `<li>${esc(r.name)}${r.client !== r.name ? ` <span class="muted">${esc(r.client)}</span>` : ""}</li>`).join("")}</ul></details>` : "";
+  const rows = d.rows.filter((r) => hit(r) && (r.target || r.now.total || r.last.total)), without = rows.filter((r) => !r.target).length;
+  const none = without ? `<p class="muted tg-note">${d.total ? `${plural(without, "brand")} ${without === 1 ? "has" : "have"} no target for ${esc(month)} yet.` : `No targets for ${esc(month)} yet. Press <b>Upload targets</b> and pick your target sheet to fill in the target columns.`}</p>` : "";
   if (!rows.length) {
-    body.innerHTML = `<div class="card empty-state"><h3>${d.total ? "No brand matches" : `No brand targets for ${esc(month)} yet`}</h3><p>${d.total ? "Try another name or team." : "Press Upload targets and pick your target sheet."}</p></div>${none}`;
+    body.innerHTML = `<div class="card empty-state"><h3>${d.rows.length && q ? "No brand matches" : "No brands to show"}</h3><p>Try another name, team or month.</p></div>`;
     return;
   }
   const dash = '<span class="muted">–</span>', money = (v) => (v == null ? dash : `₹${inr.format(Math.round(v))}`);
@@ -4874,13 +4878,13 @@ function drawBrandTargets(body, d) {
     nz: (r) => r.now.zomato, ns: (r) => r.now.swiggy, nt: (r) => r.now.total, reached: (r) => r.reached, avg: (r) => r.avg, pace: (r) => r.pace, need_now: (r) => r.need_now };
   if (!started && ["nz", "ns", "nt", "reached", "avg", "pace", "need_now"].includes(targetPage.sort.key)) targetPage.sort = { key: "name", dir: 1 };
   const { key, dir } = targetPage.sort;
-  rows.sort((a, b) => { const x = get[key](a), y = get[key](b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  rows.sort((a, b) => { const x = get[key](a), y = get[key](b); if (x == null && y == null) return (b.now.total ?? b.last.total ?? 0) - (a.now.total ?? a.last.total ?? 0); if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
   const th = (k, label, small = "", cls = "") => `<th data-tgsort="${k}" class="${cls}">${label}${key === k ? (dir > 0 ? " ▲" : " ▼") : ""}${small ? `<small>${small}</small>` : ""}</th>`;
   const cells = (r) => `<td class="tg-line">${money(r.last.zomato)}</td><td>${money(r.last.swiggy)}</td><td class="pf-sum">${money(r.last.total)}${r.last.days != null && r.last.days < d.last_days && d.last_over ? `<small class="tg-gap">${r.last.days ? `${r.last.days} of ${d.last_days} days` : "No sales read"}</small>` : ""}</td>
     <td class="pf-sum tg-line">${money(r.target)}</td><td>${r.growth == null ? dash : signed(r.growth)}</td><td>${money(r.need)}</td>
     ${started ? `<td class="tg-line">${money(r.now.zomato)}</td><td>${money(r.now.swiggy)}</td><td class="pf-sum">${money(r.now.total)}${r.missing ? `<small class="tg-gap" title="${r.missing} day${r.missing === 1 ? "" : "s"} of an outlet on an app without sales figures">Some sales not in yet</small>` : ""}</td><td>${r.reached == null ? dash : `${r.reached.toFixed(1)}%`}</td>
     <td class="tg-line">${money(r.avg)}</td><td>${r.pace == null ? dash : `<span class="pf-chg ${tone(r.pace)}">${signed(r.pace)}</span>`}</td>${over ? "" : `<td>${r.need_now === 0 ? '<span class="pf-up">Reached</span>' : `<b>${money(r.need_now)}</b>`}</td>`}` : ""}`;
-  const all = !q && d.total ? `<tr class="pf-total"><td class="pf-name">All brands with a target (${rows.length})</td>${cells({ ...d.total, last: { ...d.total.last, days: null } })}</tr>` : "";
+  const all = !q && d.total ? `<tr class="pf-total"><td class="pf-name">All brands with a target (${d.rows.filter((r) => r.target).length})</td>${cells({ ...d.total, last: { ...d.total.last, days: null } })}</tr>` : "";
   const draw = () => {
     body.innerHTML = `${none}<div class="pf-wrap"><table class="pf-table tg-table tg-brands"><thead><tr>${th("name", "Brand", "", "pf-name")}${th("lz", "Zomato", last)}${th("ls", "Swiggy", last)}${th("lt", "Total", last)}
       ${th("target", "Target", month)}${th("growth", "Planned growth", `over ${last}`)}${th("need", "Needed per day", `${d.days} days`)}

@@ -2221,3 +2221,4 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .tg-brands thead th { cursor: pointer; } .tg-brands .tg-line { border-left: 2px solid var(--border); } .tg-brands .pf-name small { display: block; }
 .tg-match { margin: 8px 0 10px; border-collapse: collapse; } .tg-match td { padding: 4px 14px 4px 0; } .tg-match select { max-width: 320px; }
 .tg-brands th, .tg-brands td { padding-left: 7px; padding-right: 7px; } .tg-brands .pf-name { max-width: 190px; }
+.tg-note { margin: 4px 0 10px; }
