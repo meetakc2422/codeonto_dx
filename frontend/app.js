@@ -4416,7 +4416,7 @@ async function menuOutlet(outlet) {
 const TEAMS = [["team_a", "Team A"], ["team_b", "Team B"]];  // our own teams, as on the server (Client.TEAMS)
 const teamOptions = (now, none = "No team") => [["", none], ...TEAMS].map(([k, l]) => `<option value="${k}" ${k === (now || "") ? "selected" : ""}>${l}</option>`).join("");
 const pfInTeam = (c) => !portfolioPage.team || (portfolioPage.team === "none" ? !c.team : c.team === portfolioPage.team);
-const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day", week: true, avgs: false };  // week: day columns of the compared day's week only; avgs: the four average columns
+const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), shut: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day", week: true, avgs: false };  // week: day columns of the compared day's week only; avgs: the four average columns
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4488,9 +4488,21 @@ function pfRow(client, m, d) {
            dw: pfDelta(day, avg(wtd)), dm: pfDelta(day, avg(mtd)) };
 }
 
-function drawPortfolioBody(page) {
+// Redraw a table without losing the place: it scrolls in its own box, which every redraw replaces
+function pfKeepPlace(box, draw, top = false) {
+  const was = box.querySelector(".pf-wrap"), y = top ? 0 : was?.scrollTop || 0, x = was?.scrollLeft || 0;
+  draw();
+  const now = box.querySelector(".pf-wrap");
+  if (now) { now.scrollTop = y; now.scrollLeft = x; }
+}
+
+function drawPortfolioBody(page, top = false) {
   const d = portfolioPage.data, m = pfMetric(), q = portfolioPage.q.trim().toLowerCase();
-  const clients = d.clients.filter((c) => !q || c.name.toLowerCase().includes(q));
+  // the search finds a client, or outlets in it by brand, area, city or res ID: then only those outlets are listed, already open
+  const named = (c) => !q || c.name.toLowerCase().includes(q);
+  const outletHit = (o) => [o.name, o.brand, o.outlet, o.area, o.city, o.zomato_id, o.swiggy_id].some((x) => String(x || "").toLowerCase().includes(q));
+  const outletsOf = (c) => (named(c) ? c.outlets : c.outlets.filter(outletHit));
+  const clients = d.clients.filter((c) => named(c) || c.outlets?.some(outletHit));
   const total = { id: 0, name: `All clients (${clients.length})`, series: {} };
   for (const k of d.metrics) total.series[k] = d.days.map((_, i) => { let s = 0, any = false; for (const c of clients) { const v = c.series[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; });
   const rows = clients.map((c) => pfRow(c, m, d));
@@ -4506,18 +4518,19 @@ function drawPortfolioBody(page) {
     const v = pfDay(client.series, m, i), wk = [0, 6].includes(new Date(iso + "T00:00:00").getDay());
     return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}">${pfFmt(v, m)}</td>`;
   }).join("");
-  const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id);
+  const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id) || (!named(c) && !portfolioPage.shut.has(c.id));
   const outletMain = (o) => { const b = o.brand || "", n = o.outlet || ""; return n && b && !n.toLowerCase().includes(b.toLowerCase()) && !b.toLowerCase().includes(n.toLowerCase()) ? `${b} · ${n}` : n || b || o.name; };
   const sh = portfolioPage.show, pl = portfolioPage.platform;
   const outletDetail = (o) => [sh.sub && o.area, sh.city && o.city,
     sh.ids && [(!pl || pl === "zomato") && o.zomato_id ? `Zomato ${o.zomato_id}` : "", (!pl || pl === "swiggy") && o.swiggy_id ? `Swiggy ${o.swiggy_id}` : ""].filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
   const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}</span>${outletDetail(outlet) ? `<small>${esc(outletDetail(outlet))}</small>` : ""}</td>`
-    : `<td class="pf-name" title="${esc(client.name)}">${client.outlets?.length ? `<button class="pf-tog" data-tog="${client.id}" title="${isOpen(client) ? "Hide" : "Show"} this client's ${client.outlets.length} outlet${client.outlets.length === 1 ? "" : "s"}">${isOpen(client) ? "▾" : "▸"}</button>` : ""}${esc(client.name)}${client.outlets?.length ? ` <small class="muted">${client.outlets.length}</small>` : ""}</td>`;
+    : !client.outlets?.length ? `<td class="pf-name" title="${esc(client.name)}">${esc(client.name)}</td>`
+    : `<td class="pf-name pf-can" data-tog="${client.id}" title="${esc(client.name)}: ${isOpen(client) ? "hide" : "show"} outlets"><button class="pf-tog" aria-expanded="${isOpen(client)}">${isOpen(client) ? "▾" : "▸"}</button>${esc(client.name)} <small class="muted">${plural(client.outlets.length, "outlet")}</small></td>`;
   const line = (client, r, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}
     ${pfCell(r.day, m, "pf-sum")}${pfCell(r.lw, m, "pf-lw")}<td class="pf-lw">${pfChangeCell(r.dl, m)}</td>${pfCell(r.lm, m, "pf-lm")}<td class="pf-lm">${pfChangeCell(r.dlm, m)}</td>${pfCell(r.wtd, m, "pf-sum")}${pfCell(r.mtd, m, "pf-sum")}
     ${avgs ? `${pfCell(m.num ? null : r.wtdAvg, m)}${pfCell(m.num ? null : r.mtdAvg, m)}<td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>` : ""}${ranged ? `${pfCell(r.rt, m, "pf-sum")}${pfCell(m.num ? null : r.ra, m)}` : ""}${cells(outlet || client, r)}</tr>`;
   const bySort = (a, b) => { const x = pick(a), y = pick(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; };
-  const outletRows = (c) => !isOpen(c) ? "" : c.outlets.map((o) => ({ client: o, ...pfRow(o, m, d) })).sort((a, b) => key === "name" ? a.client.name.localeCompare(b.client.name) * dir : bySort(a, b))
+  const outletRows = (c) => !isOpen(c) ? "" : outletsOf(c).map((o) => ({ client: o, ...pfRow(o, m, d) })).sort((a, b) => key === "name" ? a.client.name.localeCompare(b.client.name) * dir : bySort(a, b))
     .map((r) => line(c, r, "pf-outlet", r.client)).join("");
   const refLabel = d.ref_index == null ? "–" : new Date(d.ref + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   const lastWeekLabel = d.ref_index == null ? "–" : new Date(pfShift(d.ref, -7) + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
@@ -4549,30 +4562,31 @@ function drawPortfolioBody(page) {
     const row = (client, e, cls, outlet) => `<tr class="${cls}">${nameCell(client, outlet)}${trio(e)}${avail(e)}</tr>`;
     const total = { id: 0, name: `All clients (${clients.length})`, series: sum(clients.map((c) => c.series)), platforms: { zomato: sum(clients.map((c) => c.platforms?.zomato || none)), swiggy: sum(clients.map((c) => c.platforms?.swiggy || none)) },
       online: { zomato: sumOn(clients, "zomato"), swiggy: sumOn(clients, "swiggy"), total: sumOn(clients, "total") } };
-    const body = clients.map((c) => row(c, c, "", null) + (isOpen(c) ? c.outlets.map((o) => row(c, o, "pf-outlet", o)).join("") : "")).join("");
+    const body = clients.map((c) => row(c, c, "", null) + (isOpen(c) ? outletsOf(c).map((o) => row(c, o, "pf-outlet", o)).join("") : "")).join("");
     return `<div class="pf-wrap"><table class="pf-table pf-split"><thead><tr><th class="pf-name" rowspan="2">Client</th>${SPLIT.map(([, l]) => `<th class="pf-grp" colspan="3">${l}</th>`).join("")}<th class="pf-grp" colspan="3" title="The share of the time the store was online, as Zomato and Swiggy report it, averaged over the outlets and days. Swiggy's comes two days late.">Serviceability</th></tr>
       <tr>${[...SPLIT, 0].map(() => `<th class="pf-z">${logos.zomato}</th><th class="pf-s">${logos.swiggy}</th><th>Total</th>`).join("")}</tr></thead>
       <tbody>${row(total, total, "pf-total", null)}${body}</tbody></table></div>`;
   };
   const basisLabel = { day: refLabel, wtd: "the week so far", mtd: "the month so far", range: "the whole range" }[portfolioPage.basis];
   const against = { day: "the same day last week", wtd: "the same days last week", mtd: "the same dates last month", range: "the stretch just before it (when those days are loaded)" }[portfolioPage.basis];
-  page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other. The change under each figure is against <b>${esc(against)}</b>. Serviceability is the online % each platform reports, averaged; Swiggy's comes two days late, so it shows a dash for the latest two days.</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
+  pfKeepPlace(page.querySelector("#pfBody"), () => { page.querySelector("#pfBody").innerHTML = portfolioPage.split ? (clients.length ? `<p class="muted pf-basis">Figures for <b>${esc(basisLabel)}</b>, Zomato and Swiggy next to each other. The change under each figure is against <b>${esc(against)}</b>. Serviceability is the online % each platform reports, averaged; Swiggy's comes two days late, so it shows a dash for the latest two days.</p>${splitTable()}` : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>') : rows.length ? `<div class="pf-wrap"><table class="pf-table"><thead><tr>
       ${th("name", "Client", "pf-name")}${th("day", `${refLabel}<small>the day</small>`)}${th("lw", `${lastWeekLabel}<small>same day last week</small>`, "pf-lw")}${th("dl", "Change<small>vs last week</small>", "pf-lw")}${th("lm", `${lastMonthLabel}<small>same date last month</small>`, "pf-lm")}${th("dlm", "Change<small>vs last month</small>", "pf-lm")}${th("wtd", "WTD<small>week so far</small>")}${th("mtd", "MTD<small>month so far</small>")}
       ${avgs ? `<th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}` : ""}${ranged ? th("rt", "Range total<small>all days picked</small>") + "<th>Range avg<small>per day</small></th>" : ""}${dayHead}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>`
-    : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>';
+    : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>'; }, top);
   page.querySelectorAll("[data-sort]").forEach((h) => h.addEventListener("click", () => {
     const k = h.dataset.sort;
     portfolioPage.sort = { key: k, dir: portfolioPage.sort.key === k ? -portfolioPage.sort.dir : k === "name" ? 1 : -1 };
-    drawPortfolioBody(page);
+    drawPortfolioBody(page, true);
   }));
   page.querySelectorAll("[data-ref]").forEach((h) => h.addEventListener("click", () => setPortfolioRef(page, h.dataset.ref)));
   page.querySelectorAll("[data-tog]").forEach((b) => b.addEventListener("click", (e) => {
     e.stopPropagation();
-    const id = Number(b.dataset.tog);
-    if (portfolioPage.all) { portfolioPage.all = false; d.clients.forEach((c) => portfolioPage.open.add(c.id)); }
-    portfolioPage.open.has(id) ? portfolioPage.open.delete(id) : portfolioPage.open.add(id);
+    const id = Number(b.dataset.tog), { open, shut } = portfolioPage, opened = isOpen(d.clients.find((c) => c.id === id));
+    if (portfolioPage.all) { portfolioPage.all = false; d.clients.forEach((c) => open.add(c.id)); }
+    if (opened) { open.delete(id); shut.add(id); } else { open.add(id); shut.delete(id); }
     drawPortfolioBody(page);
+    page.querySelector(`[data-tog="${id}"] .pf-tog`)?.focus({ preventScroll: true });
   }));
   const sp = portfolioPage.split, ranged2 = d.range_from != null;
   if (!ranged2 && portfolioPage.basis === "range") portfolioPage.basis = "day";
@@ -4623,9 +4637,12 @@ function pfPickParams() {
 function pfPickLabel(page) {
   const sel = portfolioPage.pick, btn = page.querySelector("#pfPickBtn");
   if (!btn) return;
-  const brands = portfolioPage.options.flatMap((c) => c.brands).filter((b) => b.outlets.some((o) => sel.has(o.id))).length;
+  const brands = portfolioPage.options.flatMap((c) => c.brands).filter((b) => b.outlets.some((o) => sel.has(o.id)));
+  const picked = brands.length === 1 ? brands[0].outlets.filter((o) => sel.has(o.id)) : [];
   btn.className = `btn ${sel.size ? "blue" : "light"}`;
-  btn.textContent = (sel.size ? `${brands} brand${brands === 1 ? "" : "s"} · ${sel.size} outlet${sel.size === 1 ? "" : "s"}` : "All brands & outlets") + " ▾";
+  btn.textContent = (!sel.size ? "All brands & outlets" : brands.length !== 1 ? `${plural(brands.length, "brand")} · ${plural(sel.size, "outlet")}`
+    : picked.length === brands[0].outlets.length ? brands[0].name : `${brands[0].name} · ${picked.length === 1 ? picked[0].name : plural(picked.length, "outlet")}`) + " ▾";
+  page.querySelector("#pfPickClear").hidden = !sel.size;
 }
 function pfPickDraw(page, draft) {
   const q = (page.querySelector("#pfPickFind").value || "").trim().toLowerCase();
@@ -4638,8 +4655,8 @@ function pfPickDraw(page, draft) {
       if (!outs.length) continue;
       shown += outs.length;
       const on = b.outlets.filter((o) => draft.has(o.id)).length;
-      part += `<details class="pf-pickbrand" ${q || on ? "open" : ""}><summary><input type="checkbox" data-pbrand="${b.id}" ${on === b.outlets.length ? "checked" : ""}> <b>${esc(b.name)}</b> <span class="muted">${on ? `${on} of ` : ""}${b.outlets.length} outlet${b.outlets.length === 1 ? "" : "s"}</span></summary>
-        <div class="pf-pickouts">${outs.map((o) => `<label><input type="checkbox" data-pout="${o.id}" ${draft.has(o.id) ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div></details>`;
+      part += `<details class="pf-pickbrand" ${q || on ? "open" : ""}><summary><input type="checkbox" data-pbrand="${b.id}" aria-label="Tick ${esc(b.name)}" ${on === b.outlets.length ? "checked" : ""}><button type="button" class="pf-only" data-only="${b.outlets.map((o) => o.id).join(",")}"><b>${esc(b.name)}</b></button><span class="pf-more">${on ? `${on} of ` : ""}${plural(b.outlets.length, "outlet")}</span></summary>
+        <div class="pf-pickouts">${outs.map((o) => `<div><input type="checkbox" data-pout="${o.id}" aria-label="Tick ${esc(o.name)}" ${draft.has(o.id) ? "checked" : ""}><button type="button" class="pf-only" data-only="${o.id}">${esc(o.name)}</button></div>`).join("")}</div></details>`;
     }
     if (part) html += `<div class="pf-pickclient">${esc(c.name)}</div>${part}`;
   }
@@ -4675,6 +4692,8 @@ async function loadPortfolio(page) {
   catch (e) { if (ask !== portfolioPage.ask) return; throw e; }
   if (ask !== portfolioPage.ask) return;  // something else was picked meanwhile: its answer is the one to show
   portfolioPage.data = got;
+  if (portfolioPage.justPicked && got.clients.length === 1) portfolioPage.open.add(got.clients[0].id);  // picked one: its outlets are what they came for
+  portfolioPage.justPicked = false;
   portfolioPage.month = portfolioPage.data.month;
   portfolioPage.ref = portfolioPage.data.ref;
   if (portfolioPage.data.options) portfolioPage.options = portfolioPage.data.options;
@@ -4767,16 +4786,16 @@ function drawTargets(body, d) {
   const draw = () => {
     const rows = d.clients.map((c) => {
       const open = targetPage.open.has(c.id), k = `c${c.id}`;
-      return `<tr><td class="pf-name"><button class="pf-tog" data-tgopen="${c.id}" aria-label="Show outlets">${open ? "▾" : "▸"}</button><b>${esc(c.name)}</b>${daysBtn(k)}</td>${cells(c)}</tr>${targetPage.days.has(k) ? strip(c) : ""}
+      return `<tr><td class="pf-name pf-can" data-tgopen="${c.id}"><button class="pf-tog" aria-expanded="${open}" aria-label="Show outlets">${open ? "▾" : "▸"}</button><b>${esc(c.name)}</b>${daysBtn(k)}</td>${cells(c)}</tr>${targetPage.days.has(k) ? strip(c) : ""}
         ${open ? c.outlets.map((o) => `<tr class="pf-outlet"><td class="pf-name pf-oname"><span>${esc(o.name)}</span>${daysBtn(`o${o.id}`)}</td>${cells(o)}</tr>${targetPage.days.has(`o${o.id}`) ? strip(o) : ""}`).join("") : ""}`;
     }).join("");
     body.innerHTML = `${d.no_target ? `<p class="muted">${d.no_target} res ID${d.no_target === 1 ? " has" : "s have"} sales this month but no target, and ${d.no_target === 1 ? "is" : "are"} not counted here.</p>` : ""}
       <div class="pf-wrap"><table class="pf-table tg-table"><thead><tr><th class="pf-name">Client</th><th>${esc(month)} target</th><th>Target so far${last ? `<small>till ${esc(last)}</small>` : ""}</th><th>Net sales so far</th><th>Reached</th>
       ${d.elapsed ? `<th>Target<small>${esc(last)}</small></th><th>Net sales<small>${esc(last)}</small></th><th>Reached<small>${esc(last)}</small></th>` : ""}${over ? "" : "<th>Needed per day<small>for the days left</small></th><th>Likely month end</th>"}</tr></thead>
       <tbody>${rows}<tr class="pf-total"><td class="pf-name">All clients (${d.clients.length})${daysBtn("all")}</td>${cells(d.total)}</tr>${targetPage.days.has("all") ? strip(d.total) : ""}</tbody></table></div>`;
-    const flip = (set, k) => { set.has(k) ? set.delete(k) : set.add(k); draw(); };
+    const flip = (set, k) => { set.has(k) ? set.delete(k) : set.add(k); pfKeepPlace(body, draw); };
     body.querySelectorAll("[data-tgopen]").forEach((b) => b.addEventListener("click", () => flip(targetPage.open, Number(b.dataset.tgopen))));
-    body.querySelectorAll("[data-tgdays]").forEach((b) => b.addEventListener("click", () => flip(targetPage.days, b.dataset.tgdays)));
+    body.querySelectorAll("[data-tgdays]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); flip(targetPage.days, b.dataset.tgdays); }));
   };
   draw();
 }
@@ -4796,15 +4815,16 @@ async function renderPortfolio(page) {
       <select id="pfMetrics" class="pf-metric" title="The figure shown">${PF_METRICS.map((x) => `<option value="${x.key}" ${x.key === portfolioPage.metric ? "selected" : ""}>${x.label}</option>`).join("")}</select>
       <div class="seg" id="pfBasis" hidden>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Whole range"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}</div>
       <div class="seg" id="pfPlats">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-platform="${k}">${l}</button>`).join("")}<button class="btn light" id="pfSplit" title="Zomato and Swiggy next to each other for sales, orders, ads and discounts">Side by side</button></div>
-      <select id="pfTeam" class="pf-metric" title="Only the clients of one team (set on the Clients page)">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <div class="pf-period pf-pick"><button class="btn light" id="pfPickBtn" title="Pick brands or single outlets">All brands &amp; outlets ▾</button>
+      <select id="pfTeam" class="pf-metric" title="Only the clients of one team (set on the Clients page)">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <div class="pf-period pf-pick"><button class="btn light" id="pfPickBtn" title="Pick brands or single outlets">All brands &amp; outlets ▾</button><button class="btn light" id="pfPickClear" title="Show every brand and outlet again" hidden>✕ Show all</button>
         <div class="pf-pop pf-pickpop" id="pfPickPop" hidden>
           <input type="search" id="pfPickFind" placeholder="Find a client, brand or outlet">
+          <p class="muted pick-hint">Click a name to see only that one. Tick the boxes to see several together.</p>
           <div class="pf-pickbar"><span id="pfPickCount" class="muted"></span><span><button class="btn light" id="pfPickAll" type="button">Select all shown</button> <button class="btn light" id="pfPickNone" type="button">Clear</button></span></div>
           <div id="pfPickList" class="pf-picklist"></div>
           <button class="btn blue" id="pfPickApply">Show these</button>
         </div></div>
-      <input type="search" id="pfSearch" placeholder="Find a client" value="${esc(portfolioPage.q)}">
+      <input type="search" id="pfSearch" placeholder="Find a client, brand or outlet" value="${esc(portfolioPage.q)}">
       <div class="pf-period pf-view"><button class="btn light" id="pfViewBtn" title="What the table shows">View ▾</button>
         <div class="pf-pop pf-viewpop" id="pfViewPop" hidden>
           <button class="btn light" id="pfOutlets">Show all outlets</button>
@@ -4833,7 +4853,7 @@ async function renderPortfolio(page) {
     downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx", { ...(from && to ? { from, to, platform: portfolioPage.platform }
       : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }), ...pfPickParams(), team: portfolioPage.team }, "client-portfolio");
   });
-  page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; drawPortfolioBody(page); });
+  page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; portfolioPage.shut.clear(); drawPortfolioBody(page, true); });
   const reload = () => loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; });
   page.querySelector("#pfTeam").addEventListener("change", (e) => {
     portfolioPage.team = e.target.value;
@@ -4881,7 +4901,10 @@ async function renderPortfolio(page) {
   let draft = new Set();
   page.querySelector("#pfPickBtn").addEventListener("click", () => {
     pickPop.hidden = !pickPop.hidden;
-    if (!pickPop.hidden) { draft = new Set(portfolioPage.pick); page.querySelector("#pfPickFind").value = ""; pfPickDraw(page, draft); }
+    if (!pickPop.hidden) { draft = new Set(portfolioPage.pick); page.querySelector("#pfPickFind").value = ""; pfPickDraw(page, draft);
+      pickPop.style.left = "0px";  // near the right edge it opens further left, so none of it is cut off
+      pickPop.style.left = `${Math.min(0, document.documentElement.clientWidth - 12 - pickPop.getBoundingClientRect().right)}px`;
+      page.querySelector("#pfPickFind").focus(); }
   });
   page.addEventListener("click", (e) => { if (!e.target.closest(".pf-pick")) pickPop.hidden = true; });
   page.querySelector("#pfPickFind").addEventListener("input", () => pfPickDraw(page, draft));
@@ -4896,7 +4919,14 @@ async function renderPortfolio(page) {
     pfPickDraw(page, draft);
   });
   page.querySelector("#pfPickNone").addEventListener("click", () => { draft.clear(); pfPickDraw(page, draft); });
-  page.querySelector("#pfPickApply").addEventListener("click", () => { portfolioPage.pick = new Set(draft); pickPop.hidden = true; reload(); });
+  const choose = (ids) => { portfolioPage.pick = new Set(ids); portfolioPage.justPicked = ids.size > 0; pickPop.hidden = true; pfPickLabel(page); reload(); };
+  page.querySelector("#pfPickApply").addEventListener("click", () => choose(draft));
+  page.querySelector("#pfPickClear").addEventListener("click", () => choose(new Set()));
+  page.querySelector("#pfPickList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-only]"); if (!b) return;
+    e.preventDefault();  // inside a fold's title: the click is for the name, not for the fold
+    choose(new Set(b.dataset.only.split(",").map(Number)));
+  });
   await loadPortfolio(page);
 }
 
@@ -8370,6 +8400,13 @@ $("#locationList").addEventListener("change", (e) => {
   }
   renderOutletList();
 });
+// a click on an outlet's name opens just that outlet; the box beside it ticks it, to see several together
+$("#locationList").addEventListener("click", (e) => {
+  const box = e.target.closest("span") && e.target.closest(".outlet-filter-item")?.querySelector("[data-location]");
+  if (!box) return;
+  e.preventDefault();
+  applyOutlets([box.dataset.location]);
+});
 $("#locationApply").addEventListener("click", () => applyOutlets([...pickSel]));
 $("#locationClear").addEventListener("click", () => applyOutlets([]));
 $("#locationPop").addEventListener("keydown", (e) => {
@@ -8382,7 +8419,7 @@ $("#locationPop").addEventListener("keydown", (e) => {
     if (next < 0) $("#locationSearch").focus(); else items[Math.min(next, items.length - 1)]?.focus();
   } else if (e.key === "Enter" && document.activeElement === $("#locationSearch")) {
     e.preventDefault();
-    items[0]?.click();
+    if (items[0] && e.target.value.trim()) applyOutlets([items[0].dataset.location]);
   }
 });
 document.addEventListener("click", (e) => { if (!e.target.closest("#outletFilter")) setOutletPicker(false); });
