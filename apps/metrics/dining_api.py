@@ -4,6 +4,7 @@ slots were left, how that changed across the readings so far, and which 15-minut
 from collections import defaultdict
 from datetime import date, timedelta
 
+from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -19,7 +20,8 @@ from difflib import SequenceMatcher
 
 from apps.insights.models import ItemSalesDaily
 
-from .models import DiningMenuItem, DiningMenuPage, DiningMenuStatus, DiningOfferSnapshot as Offer, DiningSlotAlert, DiningSlotSnapshot as Slot
+from . import eazydiner
+from .models import EazyDinerOutlet, DiningMenuItem, DiningMenuPage, DiningMenuStatus, DiningOfferSnapshot as Offer, DiningSlotAlert, DiningSlotSnapshot as Slot
 
 
 def _logo(bo) -> str:
@@ -99,6 +101,7 @@ def _dining_data(request, brand_id) -> dict:
                 row["days"].append({"date": d, **v})
         limit = DiningSlotAlert.objects.filter(outlet=bo).first()
         row["limits"] = {"lunch": limit.lunch_below if limit else None, "dinner": limit.dinner_below if limit else None}
+        row["eazydiner"] = eazydiner.shown(EazyDinerOutlet.objects.filter(outlet=bo).first())
         row["past"] = _past(rid, start, min(end, date.today() - timedelta(days=1)))
         out.append(row)
     return {"has_dining": bool(outlets), "can_set_limits": is_staff(request.user), "outlets": out}
@@ -121,6 +124,29 @@ def brand_dining_limits(request, brand_id):
         values[f"{meal}_below"] = int(v) if v else None
     DiningSlotAlert.objects.update_or_create(outlet=bo, defaults=values)
     return Response({"ok": True})
+
+
+@api_view(["POST"])
+def brand_dining_eazydiner(request, brand_id):
+    """Staff link one dining outlet to its EazyDiner page: {outlet_id, url}, and its offers are read at once. An empty url removes the link."""
+    get_brand(request.user, brand_id)
+    if not is_staff(request.user):
+        raise PermissionDenied("Only SocialSpork staff can change the EazyDiner link.")
+    bo = next((o for o in _dining_outlets(request, brand_id) if str(o.id) == str(request.data.get("outlet_id"))), None)
+    if bo is None:
+        return Response({"detail": "Not a dining outlet of this brand"}, status=400)
+    link = str(request.data.get("url") or "").strip()
+    if not link:
+        EazyDinerOutlet.objects.filter(outlet=bo).delete()
+        return Response({"eazydiner": None})
+    code = eazydiner.code_of(link)
+    if not code or len(code) > 250:
+        return Response({"detail": "Paste the restaurant's page link from eazydiner.com"}, status=400)
+    row, _ = EazyDinerOutlet.objects.get_or_create(outlet=bo, defaults={"code": code})
+    if row.code != code:
+        row.code, row.name, row.offers, row.read_at = code, "", [], None  # another restaurant: its old offers are not this one's
+    eazydiner.read(row)
+    return Response({"eazydiner": eazydiner.shown(row)})
 
 
 @api_view(["GET"])
@@ -149,7 +175,16 @@ def brand_dining_export(request, brand_id):
             d = date.fromisoformat(day["date"])
             for f in day["offers"]:
                 up.append([o["name"], d, d.strftime("%a"), f["meal"], f["offer"], f["discount_pct"], f["window"], f["slots_left"], f["booked_since_first"]])
-    for sheet in (past, up):
+    sheets = [past, up]
+    if any(o["eazydiner"] for o in data["outlets"]):
+        ez = wb.create_sheet("EazyDiner offers")
+        ez.append(["Outlet", "Read on", "Type", "Offer", "Left"])
+        for o in data["outlets"]:
+            e = o["eazydiner"]
+            for x in e["offers"] if e else ():
+                ez.append([o["name"], timezone.localtime(e["read_at"]).replace(tzinfo=None) if e["read_at"] else None, "Walk-in" if x["kind"] == "walkin" else "Booking", x["title"], x["left"]])
+        sheets.append(ez)
+    for sheet in sheets:
         for cell in sheet[1]:
             cell.font = Font(bold=True, color="FFFFFF")
             cell.fill = PatternFill("solid", fgColor="0B1229")

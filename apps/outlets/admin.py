@@ -132,7 +132,7 @@ class PlatformAccountAdmin(admin.ModelAdmin):
 class BrandOutletInline(admin.TabularInline):
     model = BrandOutlet
     extra = 1
-    fields = ["outlet_name", "area", "city", "ownership", "zomato", "swiggy", "google", "is_active"]
+    fields = ["outlet_name", "area", "city", "ownership", "zomato", "swiggy", "google", "dineout_id", "is_active"]
     autocomplete_fields = ["zomato", "swiggy", "google"]
 
 
@@ -295,7 +295,7 @@ class ClientUserAdmin(admin.ModelAdmin):
 class BrandOutletAdmin(admin.ModelAdmin):
     """Flat view of the whole mapping: every store with its three ids."""
 
-    list_display = ["outlet_name", "brand", "city", "ownership", "zomato_id", "swiggy_id", "google_id", "is_active"]
+    list_display = ["outlet_name", "brand", "city", "ownership", "zomato_id", "swiggy_id", "google_id", "dineout_id", "is_active"]
     list_editable = ["ownership"]
     list_filter = ["brand__client", "ownership", "brand__industry", "is_active", "city"]
     actions = ["mark_coco", "mark_foco", "clear_ownership"]

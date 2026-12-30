@@ -18,7 +18,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 
-from apps.metrics.models import DiningOfferSnapshot as Offer, DiningSlotAlert
+from apps.metrics import eazydiner
+from apps.metrics.models import DiningOfferSnapshot as Offer, DiningSlotAlert, EazyDinerOutlet
 from apps.metrics.report_pdf import F, FB, FS
 from apps.outlets.models import BrandOutlet
 
@@ -75,6 +76,7 @@ def outlets_now(now, brands=None) -> list[dict]:
     for (rid, meal, offer), readings in seen.items():
         by_outlet[rid].append((meal, offer, readings))
     out = []
+    eazy = {x.outlet_id: x for x in EazyDinerOutlet.objects.filter(outlet__in=outlets, read_at__gt=now - eazydiner.FRESH, read_at__lte=now)}
     for o in outlets:
         at, meals = latest.get(o.zomato_id), {}
         for meal, offer, readings in by_outlet[o.zomato_id] if at else ():
@@ -88,7 +90,7 @@ def outlets_now(now, brands=None) -> list[dict]:
                 m["offers"].append(offer)
                 if counts and counts[-1][0] == at:
                     m["left"] = (m["left"] or 0) + counts[-1][1]
-        out.append({"brand": o.brand.name, "name": ", ".join(x for x in (o.area or o.outlet_name, o.city) if x), "read_at": at, "meals": meals, "limits": limits.get(o.id, {})})
+        out.append({"brand": o.brand.name, "name": ", ".join(x for x in (o.area or o.outlet_name, o.city) if x), "read_at": at, "meals": meals, "limits": limits.get(o.id, {}), "eazy": eazy.get(o.id)})
     return out
 
 
@@ -182,6 +184,18 @@ def build_pdf(c: dict) -> bytes:
     story = [_p(f'<font name="{FB}">Codeonto</font> <font color="#6B7280">· Dining slots for today · {escape(c["when"])}</font>', 9.5), Spacer(1, 8),
              _p(escape(c["title"]), 19, FB, lead=23), Spacer(1, 10), Table(data, colWidths=[W - sum(figs), *figs], repeatRows=2, style=TableStyle(style)),
              Spacer(1, 8), _p(NOTE, 8, color=SOFT)]
+    linked = [r for r in c["rows"] if r.get("eazy")]
+    if linked:
+        cell = lambda r, kind: _p("<br/>".join(escape(x) for x in eazydiner.titles(r["eazy"], kind)) or "–", 8.5, lead=11)
+        data = [["Outlet", "With a booking", "Walk-in (no booking)", "Read at"]]
+        data += [[_p(f'<font name="{FB}">{escape((r["brand"] + " · " if many else "") + r["name"])}</font>', 9, lead=11.5), cell(r, "booking"), cell(r, "walkin"),
+                  f"{r['eazy'].read_at.astimezone(IST):%I:%M %p}".lstrip("0")] for r in linked]
+        story += [Spacer(1, 18), _p("EazyDiner offers", 13, FB, lead=17, keepWithNext=1), Spacer(1, 6),
+                  Table(data, colWidths=[W - 382, 160, 160, 62], repeatRows=1, style=TableStyle([
+                      ("FONT", (0, 0), (-1, -1), F, 9), ("TEXTCOLOR", (0, 0), (-1, -1), INK), ("ALIGN", (3, 0), (3, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                      ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6), ("FONT", (0, 0), (-1, 0), FS, 8), ("TEXTCOLOR", (0, 0), (-1, 0), SOFT),
+                      ("BACKGROUND", (0, 0), (-1, 0), PANEL), ("LINEBELOW", (0, 0), (-1, -1), 0.5, RULE)])),
+                  Spacer(1, 6), _p("Bank card offers are not listed.", 8, color=SOFT)]
     out = io.BytesIO()
     SimpleDocTemplate(out, pagesize=A4, leftMargin=MARGIN - 6, rightMargin=MARGIN - 6, topMargin=22, bottomMargin=30,
                       title=f"{c['title']}: dining slots").build(story, onFirstPage=_footer, onLaterPages=_footer)

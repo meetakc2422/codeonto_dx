@@ -1074,10 +1074,21 @@ function openMenuViewer(title, images, start = 0) {
   el.querySelector(".mv-x").focus();
 }
 
+// EazyDiner's offers for one outlet; staff paste the restaurant's page link once
+function eazyBlock(o, staff) {
+  const e = o.eazydiner;
+  if (!e && !staff) return "";
+  const list = (kind) => (e?.offers || []).filter((x) => x.kind === kind).map((x) => `<span class="comp-cuisine on">${esc(x.title)}${x.left == null ? "" : ` · ${esc(x.left)} left`}</span>`).join("") || '<span class="muted">None</span>';
+  return `<details class="dn-fold eazy" data-outlet="${o.outlet_id}" style="margin-top:14px" ${e?.read_at ? "open" : ""}><summary><b>EazyDiner offers</b> <small class="muted">${e ? (e.read_at ? `${esc(e.name)} · checked ${timeAgo(e.read_at)}` : "not read yet") : "not linked"}</small></summary>
+    ${e?.error && staff ? `<p class="login-error" style="margin:8px 0 0">Last try failed: ${esc(e.error)}</p>` : ""}
+    ${e?.read_at ? `<p style="margin:10px 0 4px"><b>With a booking</b></p><div class="comp-cuisine-row">${list("booking")}</div><p style="margin:10px 0 4px"><b>Walk-in</b></p><div class="comp-cuisine-row">${list("walkin")}</div>` : ""}
+    ${staff ? `<form class="eazy-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><input name="url" type="text" value="${esc(e?.url || "")}" placeholder="Paste the restaurant's eazydiner.com link" style="flex:1;min-width:240px;height:36px;border:1px solid var(--border);border-radius:8px;padding:0 10px"><button class="btn light">Save and read</button><span class="login-error" data-err></span></form>` : ""}</details>`;
+}
+
 function renderDiningView(box, d) {
   if (!d.outlets.length) { box.innerHTML = `<div class="card empty-state"><h3>No dining outlets in this selection</h3></div>`; return; }
   box.innerHTML = d.outlets.map((o, i) => {
-    if (!o.days.length) return `<div class="card" style="margin-bottom:16px"><h3>${esc(o.name)}</h3><p class="muted">No dining readings yet. The collector hasn't run for this outlet.</p></div>`;
+    if (!o.days.length) return `<div class="card" style="margin-bottom:16px"><h3>${esc(o.name)}</h3><p class="muted">No dining readings yet. The collector hasn't run for this outlet.</p>${eazyBlock(o, d.can_set_limits)}</div>`;
     const day = o.days[0];
     return `<details class="card dining-card" data-i="${i}" style="margin-bottom:16px" ${i === 0 ? "open" : ""}>
       <summary class="card-head" style="cursor:pointer"><h3>${outletAvatar(o.logo)}${esc(o.name)}</h3><small class="muted">checked ${timeAgo(o.last_checked)} · ${esc(o.readings)} reading${o.readings === 1 ? "" : "s"}</small>${districtLogo.replace("margin-right:6px","margin-left:10px;margin-right:0")}</summary>
@@ -1087,7 +1098,7 @@ function renderDiningView(box, d) {
         <label>Dinner <input type="number" name="dinner" min="1" value="${o.limits.dinner ?? ""}" placeholder="off" style="width:80px"></label>
         <button class="btn light">Save</button><span class="login-error" data-err></span></form>` : ""}
       <div class="segmented dining-days" style="margin:8px 0 12px;flex-wrap:wrap">${o.days.map((x, k) => `<button data-k="${k}" class="${k === 0 ? "active" : ""}">${new Date(x.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</button>`).join("")}</div>
-      <div class="dining-day">${diningDay(day)}</div>${diningPast(o.past || [])}</details>`;
+      <div class="dining-day">${diningDay(day)}</div>${eazyBlock(o, d.can_set_limits)}${diningPast(o.past || [])}</details>`;
   }).join("");
   box.querySelectorAll(".dining-limits").forEach((form) => form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1095,6 +1106,14 @@ function renderDiningView(box, d) {
     err.textContent = "";
     try { await apiJSON(`/brands/${state.brandId}/dining/limits`, "POST", { outlet_id: Number(form.dataset.outlet), lunch: form.elements.lunch.value, dinner: form.elements.dinner.value }); toast("Saved"); }
     catch (x) { err.textContent = userMessage(x); }
+  }));
+  box.querySelectorAll(".eazy-form").forEach((form) => form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = form.querySelector("[data-err]"), btn = form.querySelector("button"), fold = form.closest(".eazy");
+    const o = d.outlets.find((x) => String(x.outlet_id) === fold.dataset.outlet);
+    err.textContent = ""; btn.disabled = true;
+    try { o.eazydiner = (await apiJSON(`/brands/${state.brandId}/dining/eazydiner`, "POST", { outlet_id: o.outlet_id, url: form.elements.url.value })).eazydiner; renderDiningView(box, d); toast(o.eazydiner?.error ? "Saved, but it could not be read" : "Saved"); }
+    catch (x) { err.textContent = userMessage(x); btn.disabled = false; }
   }));
   box.querySelectorAll(".dining-card").forEach((card) => {
     const o = d.outlets[Number(card.dataset.i)];

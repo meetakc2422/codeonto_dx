@@ -138,6 +138,21 @@ class DiningSlotAlert(models.Model):
         db_table = "dining_slot_alerts"
 
 
+class EazyDinerOutlet(models.Model):
+    """A dining outlet's page on EazyDiner and the offers last read from it (eazydiner.py)."""
+
+    outlet = models.OneToOneField("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="eazydiner")
+    code = models.CharField(max_length=250, help_text="The page link after eazydiner.com/, e.g. delhi-ncr/drums-of-heaven-green-park-110911")
+    name = models.CharField(max_length=200, blank=True, db_default="")
+    offers = models.JSONField(default=list, db_default=[], help_text='[{"kind": "booking" or "walkin", "title", "left"}]')
+    read_at = models.DateTimeField(null=True, blank=True)
+    tried_at = models.DateTimeField(null=True, blank=True)
+    error = models.CharField(max_length=250, blank=True, db_default="")
+
+    class Meta:
+        db_table = "eazydiner_outlets"
+
+
 class SalesTarget(models.Model):
     """The net sales we want from one outlet on one app in one month, from the sheet staff upload in Client portfolio (targets.py)."""
 

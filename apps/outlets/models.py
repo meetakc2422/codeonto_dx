@@ -206,6 +206,8 @@ class BrandOutlet(TimeStamped):
                                   related_name="brand_outlet", db_column="swiggy_id", verbose_name="Swiggy outlet")
     google = models.OneToOneField(GoogleLocation, on_delete=models.SET_NULL, null=True, blank=True,
                                   related_name="brand_outlet", db_column="google_location_id", verbose_name="Google location")
+    dineout_id = models.CharField("Swiggy Dineout ID", max_length=32, null=True, blank=True, unique=True,
+                                  help_text="The dine-in listing on Swiggy Dineout; often not the same as the Swiggy delivery ID")
     is_active = models.BooleanField(default=True)
     COCO, FOCO = "coco", "foco"
     OWNERSHIP_CHOICES = [(COCO, "Company owned (COCO)"), (FOCO, "Franchise owned (FOCO)")]
