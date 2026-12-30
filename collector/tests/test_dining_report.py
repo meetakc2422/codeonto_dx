@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from unittest import mock
 
@@ -88,15 +89,31 @@ class Mailbox(unittest.TestCase):
             job._mailbox("main")
 
 
+class Inbox(unittest.TestCase):
+    def test_only_a_mail_of_this_request_is_read(self):
+        asked = datetime.now(job.IST).replace(microsecond=0)
+        def mail(name, minutes):
+            m = EmailMessage()
+            m["Subject"], m["Date"] = job.SUBJECT, asked + timedelta(minutes=minutes)
+            m.add_attachment(b"x", maintype="application", subtype="octet-stream", filename=name)
+            return m.as_bytes()
+        inbox = {b"1": mail("old.xlsx", -13), b"2": mail("just_before.xlsx", -3), b"3": mail("fresh.xlsx", 1)}
+        imap = mock.Mock(search=lambda *a: ("OK", [b" ".join(inbox)]), fetch=lambda eid, what: ("OK", [(None, inbox[eid])]))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(job.imaplib, "IMAP4_SSL", return_value=imap), \
+                mock.patch.object(job, "_mailbox", return_value=("a", "b", "c", 993)), mock.patch.object(job, "__file__", os.path.join(tmp, "zomato", "x.py")):
+            files = job.fetch_reports(asked, expected=1, tries=1)
+        self.assertEqual([os.path.basename(f) for f in files], ["fresh.xlsx"])
+
+
 class Daily(unittest.TestCase):
-    def run_job(self, stores, files=(), has=("11", "22"), already=(), late=(), asks=True, accounts=("main",)):
+    def run_job(self, stores, files=(), has=("11", "22"), already=(), asks=True, accounts=("main",), ads=None):
         saved, reads = [], []
         outlets = mock.Mock(side_effect=has) if isinstance(has, Exception) else mock.Mock(return_value=set(has))
         trigger = mock.Mock(side_effect=asks) if isinstance(asks, Exception) else mock.Mock(return_value=asks)
-        mails = mock.Mock(side_effect=lambda since, expected, **kw: list(late) if kw.get("tries") == 1 else list(files))
+        mails = mock.Mock(return_value=list(files))
         with mock.patch.multiple(job, _pause=lambda: None, require_env=mock.DEFAULT, trigger=trigger, login_outlets=outlets, _mailbox=lambda a: ("a", "b", "c", 993),
                                  _stores=lambda a: stores, _cookies=lambda c: {}, _already_read=lambda d: set(already), db=mock.MagicMock(), alerts=mock.DEFAULT,
-                                 fetch_reports=mails, save=lambda rows, only: saved.extend(rows) or len(rows), save_ads=lambda *a: 0,
+                                 fetch_reports=mails, save=lambda rows, only: saved.extend(rows) or len(rows), save_ads=mock.Mock(side_effect=ads, return_value=0),
                                  save_reads=lambda *a: reads.append(a)) as m, mock.patch.dict(os.environ, {"ONLY_RES_IDS": "", "BACKFILL_FROM": "", "BACKFILL_TO": ""}):
             ok = job.run_all(list(accounts))
             incidents = [c.args[0] for c in m["alerts"].incident.call_args_list]
@@ -111,13 +128,13 @@ class Daily(unittest.TestCase):
         self.assertEqual((outlets.call_count, trigger.call_count), (1, 1))
         self.assertEqual(trigger.call_args.args[1:4], (["11", "22"], str(start), str(YESTERDAY)))
 
+    def test_ad_lines_that_fail_do_not_hold_back_the_bills(self):
+        f = report(["11"], [("11", f"{YESTERDAY} 21:00:00", 500)], YESTERDAY, YESTERDAY)
+        ok, saved, reads, incidents, *_ = self.run_job({"main": ["11"]}, [f], ads=ValueError("too long"))
+        self.assertEqual((ok, len(saved), len(reads), incidents), (True, 1, 1, ["Zomato dining ad lines not saved"]))
+
     def test_nothing_is_asked_when_yesterday_is_there(self):
         ok, *_, outlets, trigger = self.run_job({"main": ["11", "22"]}, already=["11", "22"])
-        self.assertEqual((ok, outlets.call_count, trigger.call_count), (True, 0, 0))
-
-    def test_a_late_mail_is_used_instead_of_asking_again(self):
-        f = report(["11", "22"], [], YESTERDAY, YESTERDAY)
-        ok, *_, outlets, trigger = self.run_job({"main": ["11", "22"]}, late=[f])
         self.assertEqual((ok, outlets.call_count, trigger.call_count), (True, 0, 0))
 
     def test_only_outlets_still_missing_are_asked(self):

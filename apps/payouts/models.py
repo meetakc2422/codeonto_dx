@@ -179,7 +179,7 @@ class DiningAdLine(models.Model):
     outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     kind = models.CharField(max_length=12)  # ADDITION | DEDUCTION
     campaign_id = models.CharField(max_length=40, blank=True)
-    order_id = models.CharField(max_length=60, blank=True)
+    order_id = models.CharField(max_length=255, blank=True)  # some of Zomato's ad ids run past 60 characters
     line_date = models.DateField(null=True, blank=True)
     settlement_status = models.CharField(max_length=50, blank=True)
     utr_number = models.CharField(max_length=100, blank=True)
@@ -252,7 +252,7 @@ class DiningCycleAdjustment(models.Model):
     kind = models.CharField(max_length=40, blank=True)  # ADDITION | DEDUCTION
     details = models.CharField(max_length=200, blank=True)  # on other lines, e.g. ADVANCE_REVERSE
     campaign_id = models.CharField(max_length=40, blank=True)
-    order_id = models.CharField(max_length=60, blank=True)
+    order_id = models.CharField(max_length=255, blank=True)  # some of Zomato's ad ids run past 60 characters
     line_date = models.DateField(null=True, blank=True)
     utr_number = models.CharField(max_length=100, blank=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)

@@ -50,6 +50,7 @@ LOOKBACK_DAYS = cfg.integer("DINING_REPORT_LOOKBACK_DAYS", 10)
 OUTLETS_PER_REPORT = cfg.integer("DINING_REPORT_OUTLETS", 500)
 ASK_PAUSE_SEC = cfg.numbers("DINING_REPORT_PAUSE_SEC", "10,20")
 IST = timezone(timedelta(hours=5, minutes=30))
+MAX_AGE_SEC = 120  # a mail may be stamped this long before our request (clocks differ); anything older is not read
 INFO_SHEET, INFO_HEADER = "Outlet info", "res id"
 SHEET = "Transactions summary"
 HEADER_ROW = 7  # the column names sit on the 7th row of the sheet
@@ -334,7 +335,7 @@ def fetch_reports(since: datetime, expected: int, wait_sec: int = 30, tries: int
                 _, data = imap.fetch(eid, "(RFC822)")
                 msg = email.message_from_bytes(data[0][1])
                 sent = parsedate_to_datetime(msg.get("Date"))
-                if sent.timestamp() < since.timestamp() - 120:
+                if sent.timestamp() < since.timestamp() - MAX_AGE_SEC:  # an earlier report, not the one asked for now
                     continue
                 seen.add(eid)
                 for part in msg.walk():
@@ -402,8 +403,13 @@ def _take(files: list[str], wanted: set[str], end: date, today: date) -> tuple[s
     for f in files:
         rows = parse_report(f)
         n = save(rows, wanted)
-        ads = save_ads(parse_ads(f), wanted)
         saved += n
+        try:
+            ads = save_ads(parse_ads(f), wanted)
+        except Exception as e:  # the bills are the sales: an ad line that can't be saved must not hold them back
+            ads = 0
+            log.error("zomato dining_payouts: the ad lines of %s were not saved: %s: %s", os.path.basename(f), type(e).__name__, str(e)[:200])
+            alerts.incident("Zomato dining ad lines not saved", f"{type(e).__name__}: {str(e)[:200]}", "The bills were saved. The payout figures after ads are missing these lines.")
         covered, period = report_outlets(f) & wanted, report_period(f)
         if period:  # noted only after its bills are saved, and never for today, which is not over
             save_reads(covered, period[0], min(period[1], today - timedelta(days=1)))
@@ -419,7 +425,8 @@ def _pause() -> None:
 
 def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
     """Few requests on purpose: per login one to see its outlets and one for the report (up to OUTLETS_PER_REPORT outlets each). A later run
-    the same day asks only for outlets still without yesterday, after looking for a mail that came late. A block ends the run at once."""
+    the same day asks only for outlets still without yesterday (--force asks for all). Only the mail of this run's own request is read, never
+    a report that was already in the inbox. A block ends the run at once."""
     require_env("CODEONTO_DATABASE_URL")
     today = datetime.now(IST).date()
     named = bool(cfg.only_res_ids())
@@ -434,10 +441,6 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     read, saved = set(), 0
     if daily:
         read = _already_read(end) & wanted
-        if wanted - read:
-            late = fetch_reports(datetime.combine(today, datetime.min.time(), IST), expected=1, tries=1, account=accounts[0])
-            got, saved = _take(late, wanted, end, today)
-            read |= got
         if not wanted - read:
             log.info("zomato dining_payouts: all %d outlets already have their bills up to %s", len(wanted), end)
             return True
@@ -488,7 +491,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             ok = False
             log.error("zomato dining_payouts: no report came for %s", ", ".join(sorted(missing)))
             alerts.incident("Zomato dining report not received", f"{len(missing)} of {len(wanted)} dining outlets have no bills up to {end}",
-                            "Check that the report mails reach the mailbox (the login's own one); the next run looks for them before asking again.")
+                            "Check that the report mails reach the mailbox (the login's own one); the next scheduled run asks once more.")
     elif wanted - not_ours - read:
         ok = False
     log.info("zomato dining_payouts: %d bills saved; %d of %d outlets have their bills up to %s", saved, len(read), len(wanted), end)
