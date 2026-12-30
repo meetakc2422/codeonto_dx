@@ -3231,6 +3231,11 @@ function commBreakup(d, secId) {
     + (b.other ? row("Commissionable value: other", b.other) : "")
     + row("Commissionable value (total)", b.total) + row(`Service fee charged on the GST part`, b.fee_on_gst, "payout-culprit");
 }
+// one payout's statement: each line's share of net or gross sales, in a column of its own so the amounts stay lined up
+const pdBase = (d) => (payoutFilters.basis === "gross" ? d.gross_base : d.net_base);
+const pdShare = (v, d) => (Number(v) && pdBase(d) ? `${(100 * Math.abs(Number(v)) / pdBase(d)).toFixed(1)}%` : "");
+const pdPct = (v, d) => `<td class="pd-pct"><span class="pct" data-share="${Number(v) || 0}">${pdShare(v, d)}</span></td>`;
+const pdNote = (d) => (payoutFilters.basis === "gross" ? `Gross sales ${rupees(d.gross_base)}: before the restaurant's discounts` : `Net sales ${rupees(d.net_base)}: after the restaurant's discounts`);
 function stmtBase(sections) {
   const s = sections.find((x) => /^net order value/i.test(x.label || "")) || sections.find((x) => /^(total_order_value|total_customer_paid|gross_order_value)$/.test(x.id || ""));
   return s ? Math.abs(Number(s.value)) || null : null;
@@ -5221,9 +5226,10 @@ async function togglePayoutDetail(tr, id) {
     <div class="payout-columns">
       <div>
         <h4>${d.platform === "swiggy" ? "Swiggy" : "Zomato"}'s statement</h4>
+        ${d.breakdown.length && d.net_base ? `<div class="pd-basis"><div class="segmented">${[["net", "% of net sales"], ["gross", "% of gross sales"]].map(([v, l]) => `<button type="button" data-pdbasis="${v}" class="${payoutFilters.basis === v ? "active" : ""}">${l}</button>`).join("")}</div><span class="muted" data-pdnote>${pdNote(d)}</span></div>` : ""}
         ${d.new_columns?.length ? `<p class="muted" style="margin:0 0 8px">Zomato added ${plural(d.new_columns.length, "column")} to this payout's order sheet: ${esc(d.new_columns.join(", "))}. Their values are saved with each order.</p>` : ""}
-        ${d.breakdown.length ? `<table class="payout-statement"><tbody>${(() => { const base = stmtBase(d.breakdown); return d.breakdown.map((s) => `${commBreakup(d, s.id)}<tr class="section"><td>${esc(s.label)}</td><td>${rupees(s.value)}</td></tr>
-          ${s.items.filter((i) => i.value).map((i) => `<tr class="${(carried || gap) && bigLines.some((l) => l.label === i.label && l.value === i.value) ? "payout-culprit" : ""}"><td class="muted">${esc(i.label)}</td><td class="muted">${rupees(i.value)}</td></tr>`).join("")}`).join("") + `<tr class="section total"><td>Net payout</td><td>${rupees(d.net_payout)}</td></tr>`; })()}</tbody></table>` : '<p class="muted">No statement available.</p>'}
+        ${d.breakdown.length ? `<table class="payout-statement pd-stmt"><tbody>${(() => { return d.breakdown.map((s) => `${commBreakup(d, s.id).replaceAll("</tr>", "<td></td></tr>")}<tr class="section"><td>${esc(s.label)}</td><td>${rupees(s.value)}</td>${pdPct(s.value, d)}</tr>
+          ${s.items.filter((i) => i.value).map((i) => `<tr class="${(carried || gap) && bigLines.some((l) => l.label === i.label && l.value === i.value) ? "payout-culprit" : ""}"><td class="muted">${esc(i.label)}</td><td class="muted">${rupees(i.value)}</td>${pdPct(i.value, d)}</tr>`).join("")}`).join("") + `<tr class="section total"><td>Net payout</td><td>${rupees(d.net_payout)}</td>${pdPct(d.net_payout, d)}</tr>`; })()}</tbody></table>` : '<p class="muted">No statement available.</p>'}
       </div>
       <div>
         <h4>Our check</h4>
@@ -5249,6 +5255,12 @@ async function togglePayoutDetail(tr, id) {
         <td>${esc(o.settlement_status || "—")}${o.unsettled_amount ? ` <span class="muted">${rupees(o.unsettled_amount)} left</span>` : ""}</td>
         <td>${reasons(o).map((x) => `<span class="ov-issue ${x.money ? "money" : ""}">${esc(x.text)}</span>`).join(" ")}</td></tr>`).join("")}</tbody></table></div>` : ""}
   </div></td>`;
+  row.querySelectorAll("[data-pdbasis]").forEach((b) => b.addEventListener("click", () => {
+    payoutFilters.basis = b.dataset.pdbasis;  // the same choice as in the Statement view
+    row.querySelectorAll("[data-pdbasis]").forEach((x) => x.classList.toggle("active", x === b));
+    row.querySelectorAll("[data-share]").forEach((x) => { x.textContent = pdShare(x.dataset.share, d); });
+    row.querySelector("[data-pdnote]").textContent = pdNote(d);
+  }));
   row.querySelector(".pd-close")?.addEventListener("click", () => togglePayoutDetail(tr, id));
   tr.scrollIntoView({ behavior: "smooth", block: "nearest" });
   row.querySelector(".payout-only-flagged")?.addEventListener("change", (e) => {

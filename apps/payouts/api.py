@@ -572,7 +572,8 @@ def payout_cycle_detail(request, brand_id, cycle_id):
     require_module(request.user, get_brand(request.user, brand_id), "reconciliation")
     c = get_object_or_404(in_scope(PayoutCycle.objects.filter(outlet__brand_id=brand_id), request.user).select_related("outlet"), pk=cycle_id)
     return Response({
-        **_cycle_json(c), "commissionable_breakup": _commissionable_breakup(c), "breakdown": c.breakdown, "delivered_orders": c.delivered_orders, "rejected_orders": c.rejected_orders,
+        **_cycle_json(c), "commissionable_breakup": _commissionable_breakup(c), "breakdown": c.breakdown,
+        "net_base": _money(_sales_base(c)), "gross_base": _money(_sales_base(c, "gross")),  # what the statement's percentages are taken of "delivered_orders": c.delivered_orders, "rejected_orders": c.rejected_orders,
         "issue_labels": ISSUE_LABELS,
         "orders": [{"order_id": o.order_id, "order_date": o.order_date, "status": o.status, "payment_mode": o.payment_mode,
                     "gross_value": _money(o.subtotal + o.packaging_charge + o.gst_collected), "net_order_value": _money(o.net_order_value), "base_fee_pct": _money(o.base_fee_pct), "service_fee_pct": _money(o.service_fee_pct), "fees_total": _money(o.fees_total),

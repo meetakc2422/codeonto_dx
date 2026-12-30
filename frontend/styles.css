@@ -493,6 +493,10 @@ a.btn { text-decoration: none; }
 .payout-statement td { padding: 6px 10px; border: 0; }
 .payout-statement td:last-child { text-align: right; white-space: nowrap; }
 .payout-statement .section td { font-weight: 600; }
+.pd-stmt td:nth-child(2) { text-align: right; white-space: nowrap; }
+.pd-stmt td.pd-pct { width: 74px; padding-left: 0; }
+.pd-stmt .pct { margin: 0; } .pd-stmt .pct:empty { display: none; }
+.pd-basis { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px; font-size: 12.5px; }
 .payout-statement .total td { border-top: 1px solid var(--border); }
 .payout-orders { max-height: 380px; background: #fff; }
 .payout-orders tr.flagged td { background: var(--red-soft); }

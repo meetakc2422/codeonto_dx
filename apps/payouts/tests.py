@@ -116,6 +116,19 @@ class PayoutTests(TestCase):
         self.assertEqual((d["utr"], d["breakdown"][0]["id"], d["orders"][0]["order_id"], d["orders"][0]["payout"]), ("UTR-A", "total_order_value", "111", 1000.0))
         self.assertNotIn("customer", str(d["orders"][0]).lower())
 
+    def test_detail_gives_net_and_gross_sales_for_the_percentages(self):
+        d = self.get(self.owner, f"cycles/{self.good.pk}").json()
+        self.assertEqual((d["net_base"], d["gross_base"]), (1200.0, 1200.0))
+        def bases(platform, breakdown):
+            PayoutCycle.objects.filter(pk=self.good.pk).update(platform_id=platform, breakdown=breakdown)
+            d = self.get(self.owner, f"cycles/{self.good.pk}").json()
+            return d["net_base"], d["gross_base"]
+        self.assertEqual(bases("zomato", [{"id": "gross_order_value", "label": "Gross order value (A)", "value": 21031, "items": []},
+                                          {"id": "net", "label": "Net order value (A+B)", "value": 13665, "items": []}]), (13665.0, 21031.0))
+        self.assertEqual(bases("swiggy", [{"id": "total_customer_paid", "label": "Total customer paid", "value": 900,
+                                           "items": [{"label": "Restaurant discount", "value": -100}]}]), (900.0, 1000.0))
+        self.assertEqual(bases("zomato", []), (None, None))
+
     def test_manager_sees_only_assigned_outlets(self):
         s = self.get(self.manager, "summary").json()
         self.assertEqual((s["cycles"], s["paid_total"], s["discrepancy_total"], s["take_rate"]), (2, 1000.0, 0.0, 10.0))
