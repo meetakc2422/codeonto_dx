@@ -1078,11 +1078,12 @@ function openMenuViewer(title, images, start = 0) {
 function eazyBlock(o, staff) {
   const e = o.eazydiner;
   if (!e && !staff) return "";
-  const list = (kind) => (e?.offers || []).filter((x) => x.kind === kind).map((x) => `<span class="comp-cuisine on">${esc(x.title)}${x.left == null ? "" : ` · ${esc(x.left)} left`}</span>`).join("") || '<span class="muted">None</span>';
-  return `<details class="dn-fold eazy" data-outlet="${o.outlet_id}" style="margin-top:14px" ${e?.read_at ? "open" : ""}><summary><b>EazyDiner offers</b> <small class="muted">${e ? (e.read_at ? `${esc(e.name)} · checked ${timeAgo(e.read_at)}` : "not read yet") : "not linked"}</small></summary>
-    ${e?.error && staff ? `<p class="login-error" style="margin:8px 0 0">Last try failed: ${esc(e.error)}</p>` : ""}
-    ${e?.read_at ? `<p style="margin:10px 0 4px"><b>With a booking</b></p><div class="comp-cuisine-row">${list("booking")}</div><p style="margin:10px 0 4px"><b>Walk-in</b></p><div class="comp-cuisine-row">${list("walkin")}</div>` : ""}
-    ${staff ? `<form class="eazy-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><input name="url" type="text" value="${esc(e?.url || "")}" placeholder="Paste the restaurant's eazydiner.com link" style="flex:1;min-width:240px;height:36px;border:1px solid var(--border);border-radius:8px;padding:0 10px"><button class="btn light">Save and read</button><span class="login-error" data-err></span></form>` : ""}</details>`;
+  const list = (kind) => (e.offers || []).filter((x) => x.kind === kind).map((x) => `<span class="comp-cuisine on">${esc(x.title)}${x.left == null ? "" : ` · ${esc(x.left)} left`}</span>`).join("") || '<span class="muted">No offers</span>';
+  const state = !e ? "Not linked" : e.read_at ? `checked ${timeAgo(e.read_at)}` : e.error ? "Could not be read" : "Linked, waiting for the first reading";
+  return `<div class="eazy" data-outlet="${o.outlet_id}"><div class="eazy-head"><b>EazyDiner</b> <small class="muted">${state}</small></div>
+    ${e?.error && staff ? `<p class="login-error" style="margin:4px 0 0">Last try failed: ${esc(e.error)}</p>` : ""}
+    ${e?.read_at ? `<div class="eazy-row"><small>With a booking</small><div class="comp-cuisine-row">${list("booking")}</div></div><div class="eazy-row"><small>Walk-in</small><div class="comp-cuisine-row">${list("walkin")}</div></div>` : ""}
+    ${staff ? `<details class="eazy-link" ${e?.read_at ? "" : "open"}><summary>${e ? "Change link or read now" : "Add link"}</summary><form class="eazy-form"><input name="url" type="text" value="${esc(e?.url || "")}" placeholder="Paste the restaurant's eazydiner.com link"><button class="btn light">Save and read</button><span class="login-error" data-err></span></form></details>` : ""}</div>`;
 }
 
 function renderDiningView(box, d) {
@@ -1091,14 +1092,16 @@ function renderDiningView(box, d) {
     if (!o.days.length) return `<div class="card" style="margin-bottom:16px"><h3>${esc(o.name)}</h3><p class="muted">No dining readings yet. The collector hasn't run for this outlet.</p>${eazyBlock(o, d.can_set_limits)}</div>`;
     const day = o.days[0];
     return `<details class="card dining-card" data-i="${i}" style="margin-bottom:16px" ${i === 0 ? "open" : ""}>
-      <summary class="card-head" style="cursor:pointer"><h3>${outletAvatar(o.logo)}${esc(o.name)}</h3><small class="muted">checked ${timeAgo(o.last_checked)} · ${esc(o.readings)} reading${o.readings === 1 ? "" : "s"}</small>${districtLogo.replace("margin-right:6px","margin-left:10px;margin-right:0")}</summary>
+      <summary class="card-head" style="cursor:pointer"><h3>${outletAvatar(o.logo)}${esc(o.name)}</h3><small class="muted">checked ${timeAgo(o.last_checked)} · ${esc(o.readings)} reading${o.readings === 1 ? "" : "s"}</small>${districtLogo.replace("margin-right:6px","margin-left:10px;margin-right:0")}${o.eazydiner?.offers?.length ? `<small class="eazy-tag">EazyDiner: ${o.eazydiner.offers.length} offer${o.eazydiner.offers.length === 1 ? "" : "s"}</small>` : ""}</summary>
       ${d.can_set_limits ? `<form class="dining-limits" data-outlet="${o.outlet_id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
         <span class="muted">Alert when slots left are fewer than</span>
         <label>Lunch <input type="number" name="lunch" min="1" value="${o.limits.lunch ?? ""}" placeholder="off" style="width:80px"></label>
         <label>Dinner <input type="number" name="dinner" min="1" value="${o.limits.dinner ?? ""}" placeholder="off" style="width:80px"></label>
         <button class="btn light">Save</button><span class="login-error" data-err></span></form>` : ""}
+      ${eazyBlock(o, d.can_set_limits)}
+      <div class="eazy-head"><b>District</b></div>
       <div class="segmented dining-days" style="margin:8px 0 12px;flex-wrap:wrap">${o.days.map((x, k) => `<button data-k="${k}" class="${k === 0 ? "active" : ""}">${new Date(x.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</button>`).join("")}</div>
-      <div class="dining-day">${diningDay(day)}</div>${eazyBlock(o, d.can_set_limits)}${diningPast(o.past || [])}</details>`;
+      <div class="dining-day">${diningDay(day)}</div>${diningPast(o.past || [])}</details>`;
   }).join("");
   box.querySelectorAll(".dining-limits").forEach((form) => form.addEventListener("submit", async (e) => {
     e.preventDefault();

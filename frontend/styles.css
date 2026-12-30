@@ -266,7 +266,7 @@ small.warn { color: #b26a00; }
 .table-wrap { overflow: auto; max-height: 65vh; border: 1px solid var(--border); border-radius: 10px; }
 .setup-table th { position: sticky; top: 0; background: #faf6f2; z-index: 1; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: 12px; }
 .setup-table td { padding: 6px; }
-.setup-table select { height: 34px; border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; background: #fff; color: var(--text); }
+.setup-table select { appearance: none; -webkit-appearance: none; height: 34px; border: 1px solid var(--border); border-radius: 8px; padding: 0 24px 0 10px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center; color: var(--text); }
 .setup-table input { width: 100%; min-width: 120px; height: 34px; border: 1px solid transparent; border-radius: 8px; padding: 0 8px; background: transparent; }
 .setup-table input:hover { border-color: var(--border); background: #fff; }
 .setup-table input.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; min-width: 150px; }
@@ -1296,6 +1296,15 @@ body { padding-bottom: env(safe-area-inset-bottom, 0px); }
 .sl-rej-row:first-of-type { border-top: 0; }
 
 /* Slots & offers: collapsible sections */
+.eazy { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 12px 0 14px; }
+.eazy-head { display: flex; align-items: baseline; gap: 8px; }
+.eazy-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.eazy-row > small { flex: 0 0 100px; color: var(--muted); }
+.eazy-link { margin-top: 10px; font-size: 13px; }
+.eazy-link > summary { cursor: pointer; color: var(--blue); }
+.eazy-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.eazy-form input { flex: 1; min-width: 200px; height: 36px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; }
+.eazy-tag { border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; font-weight: 600; white-space: nowrap; }
 .dn-fold { border-top: 1px solid var(--border); padding: 10px 0; }
 .dn-fold > summary, .dining-card > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; }
 .dn-fold > summary::-webkit-details-marker, .dining-card > summary::-webkit-details-marker { display: none; }
