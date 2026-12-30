@@ -33,10 +33,12 @@ TIMES = "12:00,15:00,18:00,20:00"
 FRESH = timedelta(minutes=45)
 WAIT = timedelta(minutes=20)    # how long after the time to wait for outlets that were not read lately
 WINDOW = timedelta(minutes=50)  # a run this long after a time still does it
-MEALS = ("Lunch", "Dinner", "All Day")
+WALK_IN = "Walk-in"  # "No booking required" on District. The collector saves it under Lunch, the first meal it asks for, but it is on all day
+MEALS = ("Lunch", "Dinner", "All Day", WALK_IN)
 TEMPLATE, TEMPLATE_DEFAULT = "WHATSAPP_TEMPLATE_DINING_REPORT", "dining_slots_update"
 NOTE = ("Booked is an estimate: the most slots seen for today minus the slots left, so a cancelled booking or a change made by hand moves it too. "
-        "Offers that need no booking have no slots and are not counted.")
+        "Open: the offer is on, but District shows no slot count for it. Gone: the offer was there earlier today and is not showing now (sold out, switched off or over). "
+        "Walk-in offers need no booking and are not part of the lunch and dinner numbers.")
 
 
 def times_of(report: InternalReport) -> list[time]:
@@ -54,7 +56,8 @@ def read_times(values) -> str | None:
 
 
 def outlets_now(now, brands=None) -> list[dict]:
-    """Each dining outlet of these brands (None = all): when it was read, and per meal today's slots left (None: no longer offered) and booked."""
+    """Each dining outlet of these brands (None = all): when it was read, and per meal today's offers: still open or not, the slots left
+    (None: no count shown, or no longer offered) and booked."""
     qs = BrandOutlet.objects.filter(is_active=True, zomato__is_dining=True, zomato__is_active=True, brand__is_active=True, brand__client__is_active=True,
                                     brand__client__is_demo=False).select_related("brand").order_by("brand__name", "city", "area", "outlet_name")
     if brands is not None:
@@ -63,9 +66,8 @@ def outlets_now(now, brands=None) -> list[dict]:
     limits = {x.outlet_id: {"Lunch": x.lunch_below, "Dinner": x.dinner_below} for x in DiningSlotAlert.objects.filter(outlet__in=outlets)}
     seen, latest = defaultdict(list), {}
     rows = Offer.objects.filter(res_id__in=[o.zomato_id for o in outlets], for_date=today, taken_at__lte=now).order_by("taken_at")
-    for rid, at, meal, offer, left in rows.values_list("res_id", "taken_at", "meal_time", "offer", "slots_left"):
-        if left is not None:
-            seen[(rid, meal, offer)].append((at, left))
+    for rid, at, meal, offer, window, left in rows.values_list("res_id", "taken_at", "meal_time", "offer", "window", "slots_left"):
+        seen[(rid, WALK_IN if "no booking" in window.lower() else meal, offer)].append((at, left))
     # the last reading counts even when it had nothing for today: then today's offers are over, not the reading old
     for rid, at in Offer.objects.filter(res_id__in=[o.zomato_id for o in outlets], taken_at__gt=now - FRESH, taken_at__lte=now).order_by("taken_at").values_list("res_id", "taken_at"):
         latest[rid] = at
@@ -76,12 +78,16 @@ def outlets_now(now, brands=None) -> list[dict]:
     for o in outlets:
         at, meals = latest.get(o.zomato_id), {}
         for meal, offer, readings in by_outlet[o.zomato_id] if at else ():
-            when, left = readings[-1]
-            m = meals.setdefault(meal, {"left": None, "booked": 0, "offers": []})
-            m["booked"] += max(v for _, v in readings) - left
-            if when == at:
-                m["left"] = (m["left"] or 0) + left
+            counts = [(when, left) for when, left in readings if left is not None]
+            m = meals.setdefault(meal, {"open": False, "left": None, "booked": 0, "counted": False, "offers": []})
+            if counts:
+                m["counted"] = True
+                m["booked"] += max(left for _, left in counts) - counts[-1][1]
+            if readings[-1][0] == at:
+                m["open"] = True
                 m["offers"].append(offer)
+                if counts and counts[-1][0] == at:
+                    m["left"] = (m["left"] or 0) + counts[-1][1]
         out.append({"brand": o.brand.name, "name": ", ".join(x for x in (o.area or o.outlet_name, o.city) if x), "read_at": at, "meals": meals, "limits": limits.get(o.id, {})})
     return out
 
@@ -91,20 +97,27 @@ def _total(rows, meal) -> dict | None:
     if not got:
         return None
     still = [m["left"] for m in got if m["left"] is not None]
-    return {"left": sum(still) if still else None, "booked": sum(m["booked"] for m in got), "outlets": len(still)}
+    return {"left": sum(still) if still else None, "booked": sum(m["booked"] for m in got), "outlets": sum(m["open"] for m in got)}
 
 
 def _said(t: dict | None) -> str:
     if not t:
-        return "no slots today"
-    if t["left"] is None:
-        return f"closed for now, {t['booked']} booked"
-    return f"{t['left']} slots left, {t['booked']} booked, {t['outlets']} outlet{'' if t['outlets'] == 1 else 's'} open"
+        return "no booking offers today"
+    if not t["outlets"]:
+        return f"offers no longer showing, {t['booked']} booked"
+    return f"{'no slot count shown' if t['left'] is None else str(t['left']) + ' slots left'}, {t['booked']} booked, {t['outlets']} outlet{'' if t['outlets'] == 1 else 's'} open"
+
+
+def _walk_in(m: dict) -> str:
+    """'FLAT 10% OFF', with the slots when District counts them."""
+    return ", ".join(m["offers"]) + (f" ({m['left']} left, {m['booked']} booked)" if m["left"] is not None else "") if m["open"] else "no longer showing"
 
 
 def _outlet_line(r, many) -> str:
-    parts = [f"{meal.lower()} {'closed' if m['left'] is None else str(m['left']) + ' left'}, {m['booked']} booked" for meal in MEALS if (m := r["meals"].get(meal))]
-    return f"{r['brand'] + ' ' if many else ''}{r['name']}: {'; '.join(parts) or 'no slots today'}"
+    parts = [f"walk-in {_walk_in(m)}" if meal == WALK_IN else
+             f"{meal.lower()} {'no longer showing' if not m['open'] else 'open' if m['left'] is None else str(m['left']) + ' left'}" + (f", {m['booked']} booked" if m["counted"] else "")
+             for meal in MEALS if (m := r["meals"].get(meal))]
+    return f"{r['brand'] + ' ' if many else ''}{r['name']}: {'; '.join(parts) or 'no offers today'}"
 
 
 def compose(now, brands=None, link: str | None = None) -> dict:
@@ -119,7 +132,10 @@ def compose(now, brands=None, link: str | None = None) -> dict:
     details = " · ".join(lines)
     if len(details) > 600:  # too many to read in a message: the ones closest to full, the PDF has them all
         low = sorted((m["left"], r["name"] if not many else f"{r['brand']} {r['name']}", meal.lower()) for r in good for meal, m in r["meals"].items() if m["left"] is not None)[:5]
-        details = "Fewest slots left: " + ", ".join(f"{name} {meal} {left}" for left, name, meal in low) if low else "No slots are open now"
+        details = "Fewest slots left: " + ", ".join(f"{name} {meal} {left}" for left, name, meal in low) if low else "No slot counts are showing now"
+    walk = sum(1 for r in good if WALK_IN in r["meals"] and r["meals"][WALK_IN]["open"])
+    if walk:
+        details = f"Walk-in offers at {walk} outlet{'' if walk == 1 else 's'}. {details}"
     if any("All Day" in r["meals"] for r in good):
         details = f"All day: {_said(_total(good, 'All Day'))}. {details}"
     if stale:
@@ -130,31 +146,37 @@ def compose(now, brands=None, link: str | None = None) -> dict:
 
 
 def build_pdf(c: dict) -> bytes:
-    figs = [58, 58, 58, 58, 62]
+    figs = [40, 44, 40, 44, 66, 40, 44, 56]  # lunch, dinner: left and booked; walk-in: the offer too; read at
     many = len({r["brand"] for r in c["rows"]}) > 1
-    data = [["", "Lunch", "", "Dinner", "", ""], ["Outlet", "Left", "Booked", "Left", "Booked", "Read at"]]
+    data = [["", "Lunch", "", "Dinner", "", "Walk-in (no booking)", "", "", ""], ["Outlet", "Left", "Booked", "Left", "Booked", "Offer", "Left", "Booked", "Read at"]]
     style = [("FONT", (0, 0), (-1, -1), F, 9), ("TEXTCOLOR", (0, 0), (-1, -1), INK), ("ALIGN", (1, 1), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-             ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6), ("SPAN", (1, 0), (2, 0)), ("SPAN", (3, 0), (4, 0)),
-             ("ALIGN", (1, 0), (-1, 0), "CENTER"), ("FONT", (0, 0), (-1, 0), FB, 9), ("BACKGROUND", (1, 0), (4, 0), INK), ("TEXTCOLOR", (1, 0), (4, 0), colors.white),
+             ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6), ("SPAN", (1, 0), (2, 0)), ("SPAN", (3, 0), (4, 0)), ("SPAN", (5, 0), (7, 0)), ("LEFTPADDING", (1, 0), (-1, -1), 3),
+             ("ALIGN", (1, 0), (-1, 0), "CENTER"), ("FONT", (0, 0), (-1, 0), FB, 9), ("BACKGROUND", (1, 0), (7, 0), INK), ("TEXTCOLOR", (1, 0), (7, 0), colors.white),
              ("FONT", (0, 1), (-1, 1), FS, 8), ("TEXTCOLOR", (0, 1), (-1, 1), SOFT), ("BACKGROUND", (0, 1), (-1, 1), PANEL),
-             ("LINEBELOW", (0, 2), (-1, -1), 0.5, RULE), ("LINEBEFORE", (3, 0), (3, -1), 0.5, RULE)]
+             ("LINEBELOW", (0, 2), (-1, -1), 0.5, RULE), *(("LINEBEFORE", (x, 0), (x, -1), 0.5, RULE) for x in (3, 5, 8))]
     for i, r in enumerate(c["rows"], 2):
-        offers = [f"{meal}: {', '.join(m['offers'])}" for meal in MEALS if (m := r["meals"].get(meal)) and m["offers"]]
+        offers = [f"{meal}: {', '.join(m['offers']) or 'offer no longer showing'}" for meal in MEALS if meal != WALK_IN and (m := r["meals"].get(meal))]
+        if r["read_at"] and not r["meals"]:
+            offers = ["No offers today"]
         if (whole := r["meals"].get("All Day")) and whole["left"] is not None:
             offers.append(f"All day {whole['left']} left, {whole['booked']} booked")
         name = f'<font name="{FB}">{escape((r["brand"] + " · " if many else "") + r["name"])}</font>' + (f'<br/><font size="7.5" color="#6B7280">{escape(" · ".join(offers))}</font>' if offers else "")
         cells = []
-        for j, meal in enumerate(("Lunch", "Dinner")):
+        for meal, x in (("Lunch", 1), ("Dinner", 3), (WALK_IN, 6)):  # x: the column of the slots left
             m = r["meals"].get(meal)
-            cells += ["–", "–"] if not m else ["Closed" if m["left"] is None else str(m["left"]), str(m["booked"])]
+            if meal == WALK_IN:
+                cells.append(_p(escape(", ".join(m["offers"]) or "–"), 8, lead=10, alignment=2) if m else "–")
+            cells += ["–", "–"] if not m else ["Gone" if not m["open"] else "Open" if m["left"] is None else str(m["left"]), str(m["booked"]) if m["counted"] else "–"]
             if m and m["left"] is not None and (m["left"] == 0 or m["left"] < (r["limits"].get(meal) or 0)):
-                style += [("TEXTCOLOR", (1 + 2 * j, i), (1 + 2 * j, i), BAD), ("FONT", (1 + 2 * j, i), (1 + 2 * j, i), FB, 9)]
+                style += [("TEXTCOLOR", (x, i), (x, i), BAD), ("FONT", (x, i), (x, i), FB, 9)]
         data.append([_p(name, 9, lead=11.5), *cells, f"{r['read_at'].astimezone(IST):%I:%M %p}".lstrip("0") if r["read_at"] else "Not read"])
     total = []
     good = [r for r in c["rows"] if r["read_at"]]
-    for meal in ("Lunch", "Dinner"):
+    for meal in ("Lunch", "Dinner", WALK_IN):
         t = _total(good, meal)
-        total += ["–", "–"] if not t else ["Closed" if t["left"] is None else str(t["left"]), str(t["booked"])]
+        if meal == WALK_IN:
+            total.append(f"{t['outlets']} outlet{'' if t['outlets'] == 1 else 's'}" if t else "–")
+        total += ["–", "–"] if not t else ["Gone" if not t["outlets"] else "Open" if t["left"] is None else str(t["left"]), str(t["booked"])]
     data.append(["Total", *total, ""])
     style += [("FONT", (0, -1), (-1, -1), FB, 9), ("BACKGROUND", (0, -1), (-1, -1), PANEL)]
     story = [_p(f'<font name="{FB}">Codeonto</font> <font color="#6B7280">· Dining slots for today · {escape(c["when"])}</font>', 9.5), Spacer(1, 8),

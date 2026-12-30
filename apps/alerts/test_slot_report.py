@@ -65,8 +65,22 @@ class SlotReportTests(TestCase):
         self.read("1", at(17), 12, 20)
         self.read("1", at(19, 50), None, 11)
         p = sr.compose(at(20), (self.coffee.id,))["params"]
-        self.assertEqual(p[1:3], ["closed for now, 8 booked", "11 slots left, 9 booked, 1 outlet open"])
+        self.assertEqual(p[1:3], ["offers no longer showing, 8 booked", "11 slots left, 9 booked, 1 outlet open"])
         self.assertIn("Not read lately, so not counted: Indiranagar", p[3])
+
+    def test_walk_in_offers_show_with_or_without_a_slot_count(self):
+        walk = lambda rid, when, left: Offer.objects.create(res_id=rid, taken_at=when, for_date=DAY, meal_time="Lunch", offer="FLAT 10% OFF", window="No booking required", slots_left=left)
+        walk("1", at(10), 40)  # counted in the morning, still on without a count
+        walk("1", at(14, 55), None)
+        walk("2", at(10), 40)
+        walk("2", at(14, 55), 38)
+        self.read("2", at(14, 55), None, 12)
+        Offer.objects.create(res_id="3", taken_at=at(14, 55), for_date=DAY, meal_time="Dinner", offer="FLAT 20% OFF", window="From 6:00 PM, today")
+        c = sr.compose(at(15), (self.coffee.id, self.other.id))
+        self.assertEqual(c["params"][1:3], ["no booking offers today", "12 slots left, 0 booked, 2 outlets open"])
+        for part in ("Walk-in offers at 2 outlets", "Civil Lines: walk-in FLAT 10% OFF ·", "walk-in FLAT 10% OFF (38 left, 2 booked)", "Mall: dinner open"):
+            self.assertIn(part, c["params"][3])
+        self.assertTrue(sr.build_pdf(c).startswith(b"%PDF"))
 
     def test_all_brands_leaves_out_the_demo_client(self):
         for rid in "1234":
