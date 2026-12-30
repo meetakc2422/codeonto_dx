@@ -104,7 +104,7 @@ def _filtered(request, brand_id, live=None):
     require_module(request.user, get_brand(request.user, brand_id), "stock_outs")
     qp = request.query_params
     if live is None:
-        live = qp.get("status") in ("out", "active", "long", "best")
+        live = qp.get("status") in ("out", "active", "long")
     end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
     start = date.fromisoformat(qp["start"]) if qp.get("start") else end - timedelta(days=29)
     # A stock-out is dated by the day it started; show every one that overlaps the range:
@@ -142,9 +142,8 @@ def _status(qs, qp):
         return qs.filter(is_active=True)
     if st == "active":
         return qs.filter(is_active=True).exclude(long_q)
-    if st == "best":  # out now, best sellers only
-        out_now = qs.filter(is_active=True).exclude(long_q)
-        return out_now.filter(id__in=_best_seller_ids(list(out_now)))
+    if st == "best":  # every best seller that was out in the period: still out, back again, or off for days
+        return qs.filter(id__in=_best_seller_ids(list(qs)))
     if st == "restored":
         return qs.filter(is_active=False)
     if st == "long":
@@ -188,7 +187,8 @@ def brand_stock_outs(request, brand_id):
     end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
     lo, hi, now = _range_bounds(start, end)
     best = _best_seller_ids(rows)
-    return Response([{**_json(s, losses[s.id][1], start, losses[s.id][0]), "best_seller": s.id in best, "range_meals": sorted(_meal_hits(s, lo, hi, now))} for s in rows])
+    # in_period: the lists of what is out now ignore the dates, so say which of them the dates cover
+    return Response([{**_json(s, losses[s.id][1], start, losses[s.id][0]), "best_seller": s.id in best, "in_period": s.log_date <= end, "range_meals": sorted(_meal_hits(s, lo, hi, now))} for s in rows])
 
 
 ORDER_LOSS_CACHE_SEC = 120  # the loss figures move slowly; a short cache keeps repeat views fast and the database calm
@@ -336,7 +336,12 @@ def stock_outs_export(request, brand_id):
     end = date.fromisoformat(qp["end"]) if qp.get("end") else date.today()
     lo, hi, _ = _range_bounds(start, end)
 
-    def hours(r):  # how long it has been out (still counting when it is not back yet)
+    best_only = qp.get("status") == "best"
+    inside = {k: v[0] for k, v in _losses(rows, {k: qp[k] for k in ("start", "end") if qp.get(k)}).items()} if best_only else {}
+
+    def hours(r):  # how long it has been out (still counting when it is not back yet); for best sellers only the part inside the dates, as on the page
+        if best_only:
+            return inside[r.id]
         return max(((r.restored_at or now) - r.first_detected_at).total_seconds() / 3600, 0)
 
     def hm(h):
@@ -385,6 +390,20 @@ def stock_outs_export(request, brand_id):
     ws.append(["Platform", "Stock-outs", "Hours out"])
     for plat, d in sorted(group(lambda r: r.platform_id).items()):
         ws.append([str(plat).title(), d["events"], round(d["hours"], 1)])
+
+    best = None
+    if best_only:  # the answer to "which best sellers went out of stock this month, how often and for how long"
+        best = wb.create_sheet("Best sellers", 0)
+        best.append(["Dish", "Category", "Outlet", "Platform", "Times out", "Total hours out", "Avg time out", "Longest out", "Last went out", "Now"])
+        first = {}
+        for r in rows:  # newest first, so the first one seen is the last time it went out
+            first.setdefault((r.item_name, r.outlet_id, r.platform_id), r)
+        for key, d in sorted(group(lambda r: (r.item_name, r.outlet_id, r.platform_id)).items(), key=lambda kv: (-kv[1]["events"], -kv[1]["hours"], kv[0][0])):
+            r = first[key]
+            best.append([r.item_name, r.category, r.outlet.display_name.split(" · ", 1)[-1], str(r.platform_id).title(), d["events"], round(d["hours"], 1),
+                         hm(d["hours"] / d["events"]), hm(d["longest"]), _local(r.first_detected_at), "Out of stock" if d["now"] else "Back in stock"])
+        for row in best.iter_rows(min_row=2, min_col=9, max_col=9):
+            row[0].number_format = "dd mmm yyyy, h:mm AM/PM"
 
     dish = wb.create_sheet("By dish")
     dish.append(["Item", "Category", "Times out", "Out now (outlets)", "Outlets affected", "Total hours out", "Avg time out", "Longest out"])
@@ -472,9 +491,9 @@ def stock_outs_export(request, brand_id):
     for row in dayws.iter_rows(min_row=2, max_col=1):
         row[0].number_format = "dd mmm yyyy"
 
-    for sheet in (ws, dish, outlet, cityws, dayws):
+    for sheet in (*([best] if best else []), ws, dish, outlet, cityws, dayws):
         for row in sheet.iter_rows():
-            if row[0].value in ("Measure", "Meal", "Platform", "Item", "Outlet", "City", "Date"):
+            if row[0].value in ("Measure", "Meal", "Platform", "Item", "Dish", "Outlet", "City", "Date"):
                 for cell in row:
                     if cell.value is not None:
                         cell.font = Font(bold=True, color="FFFFFF")

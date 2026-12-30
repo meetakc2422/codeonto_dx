@@ -6122,7 +6122,7 @@ async function renderStockOuts(page) {
       <div class="toolbar">
         <input id="sq" type="search" placeholder="Search item…" value="${esc(stockFilters.q)}">
         <div class="segmented" id="sStatus">${[["active", `Out now (${inr.format(summary.active - summary.long_off)})`],
-          ["best", `Best selling (${inr.format(rows.filter((r) => r.best_seller && r.is_active && !r.long_off).length)})`, "Out of stock right now, best sellers only: the dishes that make up most of an outlet's sales over the last 30 days"],
+          ["best", `Best selling (${inr.format(new Set(rows.filter(bestInPeriod).map((r) => r.item_name)).size)})`, "Best sellers that were out of stock in the dates picked, back now or not. Best sellers: the dishes that make up most of an outlet's sales over the last 30 days"],
           ["new", isToday ? `New ${periodWord}` : "New in period"], ["restored", "Back"], ["long", `Off ${summary.long_off_days}+ days${summary.long_off ? ` (${inr.format(summary.long_off)})` : ""}`]]
           .map(([v, l, tip]) => `<button data-v="${v}"${tip ? ` title="${tip}"` : ""} class="${stockFilters.status === v ? "active" : ""}">${l}</button>`).join("")}</div>
         <button class="btn light" id="sClear" ${stockFilters.meal || stockFilters.outlet || stockFilters.city ? "" : "hidden"}>Clear filters</button>
@@ -6133,7 +6133,7 @@ async function renderStockOuts(page) {
 
   page.querySelectorAll("[data-meal]").forEach((b) => b.addEventListener("click", () => {
     stockFilters.meal = stockFilters.meal === b.dataset.meal ? "" : b.dataset.meal;
-    if (stockFilters.meal && !(hasToday && stockFilters.status === "best")) stockFilters.status = hasToday ? "active" : "new";
+    if (stockFilters.meal && stockFilters.status !== "best") stockFilters.status = hasToday ? "active" : "new";
     renderStockOuts(page);
   }));
   page.querySelectorAll("[data-outlet]").forEach((b) => b.addEventListener("click", () => {
@@ -6180,12 +6180,13 @@ async function exportStockOuts(btn) {
 }
 
 // Status tabs. Items off for days have their own tab so they don't drown out today's stock-outs.
+const bestInPeriod = (r) => r.best_seller && (!r.is_active || r.in_period);  // what is out now is listed whatever the dates: keep to the dates here
 function statusMatch(r) {
   switch (stockFilters.status) {
     case "restored": return !r.is_active;
     case "long": return r.long_off;
     case "active": return r.is_active && !r.long_off;
-    case "best": return r.is_active && !r.long_off && r.best_seller;
+    case "best": return bestInPeriod(r);
     case "new": return !r.earlier && !r.long_off;
     default: return true;
   }
@@ -6208,7 +6209,8 @@ function drawStockItems() {
     lost: SHOW_STOCK_LOSS ? list.reduce((t, r) => t + (r.lost || 0), 0) : 0, priced: SHOW_STOCK_LOSS && list.some((r) => r.lost != null),
   })).sort((a, b) => b.out - a.out || b.lost - a.lost || b.list.length - a.list.length || a.name.localeCompare(b.name));
   const minor = (it) => !it.out && it.longest < MINOR_MINUTES && it.lost < MINOR_RUPEES;
-  const hidden = stockFilters.q || stockShowMinor ? 0 : all.filter(minor).length;
+  const best = stockFilters.status === "best";  // asked "which best sellers went out, and how often": every one counts, short ones too
+  const hidden = best || stockFilters.q || stockShowMinor ? 0 : all.filter(minor).length;
   const items = hidden ? all.filter((it) => !minor(it)) : all;
   const short = (n) => esc(n.split(" · ").pop());
   const clock = (ts) => (ts ? new Date(ts).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) : "—");
@@ -6227,14 +6229,14 @@ function drawStockItems() {
   const more = hidden ? `<button class="btn light so-minor" id="sMinor">Show ${hidden} minor stock-out${hidden === 1 ? "" : "s"} (back within ${MINOR_MINUTES} min, under ₹${MINOR_RUPEES})</button>` : "";
   $("#stockList").innerHTML = (items.length ? `<div class="so-count muted">${items.length} dish${items.length === 1 ? "" : "es"} · click a dish for exact times</div>` + items.map((it, i) => `
     <div class="so-item" data-i="${i}">
-      <div class="so-item-main"><b>${esc(it.name)}</b>${it.list.some((r) => r.best_seller) ? '<span class="so-best" title="A best seller at one or more of these outlets">Best seller</span>' : ""}${it.category ? `<span class="so-cat">${esc(it.category)}</span>` : ""}</div>
+      <div class="so-item-main"><b>${esc(it.name)}</b>${it.list.some((r) => r.best_seller) ? '<span class="so-best" title="A best seller at one or more of these outlets">Best seller</span>' : ""}${it.category ? `<span class="so-cat">${esc(it.category)}</span>` : ""}${best ? `<span class="so-times">out ${plural(it.list.length, "time")} · ${downtimeText(it.list.reduce((t, r) => t + (r.period_minutes || 0), 0)) || "0m"} in total</span>` : ""}</div>
       <div class="so-item-outlets">${it.list.slice(0, 4).map((r) => `<span class="so-chip ${r.is_active ? "out" : "back"}" title="${esc(r.mealtime)} · went out ${clock(r.first_detected_at)}${r.is_active ? "" : ` · back ${clock(r.restored_at)}`}${r.back_at ? ` · ${r.platform === "swiggy" ? "Swiggy" : "Zomato"} says back ${comesBack(r.back_at)}` : ""}">${short(r.outlet_name)}<small>${esc(r.mealtime)} · ${r.platform === "swiggy" ? "Swiggy" : "Zomato"}</small></span>`).join("")}
         ${it.list.length > 4 ? `<span class="so-chip more">+${it.list.length - 4} more</span>` : ""}</div>
       <div class="so-item-lost num">${!SHOW_STOCK_LOSS ? "" : it.priced ? `<b>${rupees(it.lost)}</b><small class="muted">missed</small>` : '<span class="muted" title="No sales history for this item">—</span>'}</div>
       <div class="so-item-state">${it.out ? `<span class="status pending">${it.out} out</span>` : `<span class="status replied">back</span>`}
         <small class="muted">${it.out ? `longest out ${timeAgo(it.list.filter((r) => r.is_active).reduce((a, r) => (new Date(r.first_detected_at) < new Date(a.first_detected_at) ? r : a)).first_detected_at).replace(" ago", "")}` : `down ${downtimeText(it.longest)}`}</small></div>
       <div class="so-item-more" hidden>${detail(it)}</div>
-    </div>`).join("") : `<div class="empty-state"><h3>${stockFilters.q ? "No stock-outs match these filters" : stockFilters.status === "new" ? "No new stock-outs in this period" : stockFilters.status === "active" ? "Nothing is out of stock right now" : stockFilters.status === "best" ? "No best-selling dish is out of stock right now" : "No stock-outs match these filters"}</h3></div>`) + more;
+    </div>`).join("") : `<div class="empty-state"><h3>${stockFilters.q ? "No stock-outs match these filters" : stockFilters.status === "new" ? "No new stock-outs in this period" : stockFilters.status === "active" ? "Nothing is out of stock right now" : stockFilters.status === "best" ? "No best-selling dish went out of stock in these dates" : "No stock-outs match these filters"}</h3></div>`) + more;
   $("#sMinor")?.addEventListener("click", () => { stockShowMinor = true; drawStockItems(); });
   $("#stockList").querySelectorAll(".so-item").forEach((row) => row.addEventListener("click", (e) => {
     if (e.target.closest(".so-item-more")) return;  // clicks inside the detail table do not collapse it

@@ -75,22 +75,35 @@ class TopSellers(OutletsBase):
         self.assertEqual(item["day_high"], 1200)  # a whole normal day: 3 burgers at dinner x ₹400
         self.assertEqual(item["day_low"], 480)    # the low end keeps 40% of it
 
-    def test_best_selling_tab_lists_only_best_sellers_out_now(self):
+    def test_best_selling_follows_the_dates(self):
         from io import BytesIO
 
         from openpyxl import load_workbook
 
-        api, url = self.as_user(self.owner), f"/api/brands/{self.brand_a.pk}/stock-outs"
-        names = lambda **q: {r["item_name"]: r["best_seller"] for r in api.get(url, q).json()}
-        self.assertEqual(names(status="best"), {"Hit Burger": True})
-        out = names(status="out")
-        self.assertEqual((out["Hit Burger"], out["Rare Dish"]), (True, False))
-        dishes = [r[0] for r in load_workbook(BytesIO(api.get(f"{url}/export", {"status": "best"}).content))["By dish"].iter_rows(min_row=2, values_only=True)]
-        self.assertEqual(dishes, ["Hit Burger"])
-        StockOut.objects.filter(pk=self.out.pk).update(first_detected_at=timezone.now() - timedelta(days=5))  # off for days: its own tab
-        self.assertEqual(names(status="best"), {})
-        StockOut.objects.filter(pk=self.out.pk).update(first_detected_at=timezone.now() - timedelta(hours=2), platform_id="swiggy" if self.out.platform_id == "zomato" else "zomato")
-        self.assertEqual(names(status="best"), {})  # it sells on the other app, not on this one
+        api, url, now = self.as_user(self.owner), f"/api/brands/{self.brand_a.pk}/stock-outs", timezone.now()
+        today = now.astimezone(IST).date()
+
+        def episode(item, days_ago, hours, platform=None):
+            at = datetime.combine(today - timedelta(days=days_ago), datetime.min.time(), tzinfo=IST) + timedelta(hours=10)
+            return StockOut.objects.create(category="Burgers", outlet=self.mine, platform_id=platform or self.platform.pk, item_name=item, log_date=at.date(), first_detected_at=at,
+                                           last_detected_at=at, restored_at=at + timedelta(hours=hours), is_active=False, downtime_minutes=hours * 60)
+        episode("Hit Burger", 10, 3)
+        episode("Hit Burger", 40, 5)  # before the month
+        episode("Rare Dish", 10, 3)
+        episode("Hit Burger", 10, 3, "swiggy" if self.platform.pk == "zomato" else "zomato")  # it sells on this app, not on the other
+        month = {"status": "best", "start": (today - timedelta(days=29)).isoformat(), "end": today.isoformat()}
+        got = api.get(url, month).json()
+        self.assertEqual(sorted((r["item_name"], r["is_active"], r["in_period"]) for r in got), [("Hit Burger", False, True), ("Hit Burger", True, True)])
+        old = {"start": (today - timedelta(days=41)).isoformat(), "end": (today - timedelta(days=39)).isoformat()}
+        self.assertEqual([r["period_minutes"] for r in api.get(url, {**month, **old}).json()], [300])
+        self.assertFalse(any(r["in_period"] for r in api.get(url, {**old, "status": "out"}).json()))  # out now, but not in those dates
+        book = load_workbook(BytesIO(api.get(f"{url}/export", month).content))
+        self.assertEqual(book.sheetnames[:2], ["Best sellers", "Summary"])
+        rows = list(book["Best sellers"].iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0][0], rows[0][1], rows[0][4], rows[0][9]), ("Hit Burger", "Burgers", 2, "Out of stock"))
+        self.assertAlmostEqual(rows[0][5], sum(r["period_minutes"] for r in got) / 60, delta=0.1)
+        self.assertNotIn("Best sellers", load_workbook(BytesIO(api.get(f"{url}/export", {**month, "status": "new"}).content)).sheetnames)
 
     def test_excel_has_a_city_outlet_sheet_with_best_sellers_and_a_day_wise_sheet(self):
         from io import BytesIO
