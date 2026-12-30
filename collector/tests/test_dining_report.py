@@ -76,13 +76,25 @@ class Answers(unittest.TestCase):
         self.assertEqual(job._answer(Answer(502)), {})
 
 
+class Mailbox(unittest.TestCase):
+    LOGIN = {"ZOMATO_MAIN_EMAIL": "login@x", "ZOMATO_MAIN_IMAP_PASSWORD": "p", "ZOMATO_IMAP_HOST": "mail.x", "ZOMATO_IMAP_PORT": "994"}
+
+    def test_the_login_mailbox_unless_another_is_set(self):
+        with mock.patch.dict(os.environ, self.LOGIN, clear=True):
+            self.assertEqual(job._mailbox("main"), ("login@x", "p", "mail.x", 994))
+        with mock.patch.dict(os.environ, {**self.LOGIN, "DINING_REPORT_EMAIL": "other@x", "DINING_REPORT_PASSWORD": "q"}, clear=True):
+            self.assertEqual(job._mailbox("main"), ("other@x", "q", "imap.secureserver.net", 993))
+        with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(job.ConfigError):
+            job._mailbox("main")
+
+
 class Daily(unittest.TestCase):
     def run_job(self, stores, files=(), has=("11", "22"), already=(), late=(), asks=True, accounts=("main",)):
         saved, reads = [], []
         outlets = mock.Mock(side_effect=has) if isinstance(has, Exception) else mock.Mock(return_value=set(has))
         trigger = mock.Mock(side_effect=asks) if isinstance(asks, Exception) else mock.Mock(return_value=asks)
         mails = mock.Mock(side_effect=lambda since, expected, **kw: list(late) if kw.get("tries") == 1 else list(files))
-        with mock.patch.multiple(job, _pause=lambda: None, require_env=mock.DEFAULT, trigger=trigger, login_outlets=outlets, _mailbox=lambda: ("a", "b", "c"),
+        with mock.patch.multiple(job, _pause=lambda: None, require_env=mock.DEFAULT, trigger=trigger, login_outlets=outlets, _mailbox=lambda a: ("a", "b", "c", 993),
                                  _stores=lambda a: stores, _cookies=lambda c: {}, _already_read=lambda d: set(already), db=mock.MagicMock(), alerts=mock.DEFAULT,
                                  fetch_reports=mails, save=lambda rows, only: saved.extend(rows) or len(rows), save_ads=lambda *a: 0,
                                  save_reads=lambda *a: reads.append(a)) as m, mock.patch.dict(os.environ, {"ONLY_RES_IDS": "", "BACKFILL_FROM": "", "BACKFILL_TO": ""}):

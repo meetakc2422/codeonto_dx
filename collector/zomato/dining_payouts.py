@@ -16,9 +16,8 @@ Load a report you already have, without asking Zomato again:
       python -m zomato.dining_payouts fetch --minutes 60 --res-id 111,222     (reports already emailed, not asked again)
 
 .env (collector):
-    DINING_REPORT_EMAIL      the address the report is sent to (must be a mailbox this job can read)
-    DINING_REPORT_PASSWORD   that mailbox's password (an app password if the provider offers one)
-    DINING_REPORT_IMAP_HOST  default imap.secureserver.net
+    Nothing new: the report goes to the login's own mailbox, ZOMATO_MAIN_EMAIL / ZOMATO_MAIN_IMAP_PASSWORD (as zomato.session uses it).
+    Only to send it somewhere else: DINING_REPORT_EMAIL and DINING_REPORT_PASSWORD (both), and DINING_REPORT_IMAP_HOST.
 """
 
 import email
@@ -251,11 +250,18 @@ def save_reads(res_ids: set[str], start: date, end: date) -> None:
 
 # ---- asking Zomato for the report, and fetching it from the mailbox ---------------------------------------------
 
-def _mailbox():
-    user, pw = os.getenv("DINING_REPORT_EMAIL", "").strip(), os.getenv("DINING_REPORT_PASSWORD", "").strip()
+def _mailbox(account: str = "main") -> tuple[str, str, str, int]:
+    """(address, password, mail server, port) the report is sent to: DINING_REPORT_* when set, else the login's own mailbox."""
+    env = lambda *names, default="": next((v for v in (os.getenv(n, "").strip() for n in names) if v), default)  # noqa: E731
+    k = account.upper()
+    host, port = env(f"ZOMATO_{k}_IMAP_HOST", "ZOMATO_IMAP_HOST", default="imap.secureserver.net"), env(f"ZOMATO_{k}_IMAP_PORT", "ZOMATO_IMAP_PORT", default="993")
+    user, pw = env("DINING_REPORT_EMAIL"), env("DINING_REPORT_PASSWORD")
+    if user and pw:
+        return user, pw, env("DINING_REPORT_IMAP_HOST", default="imap.secureserver.net"), 993
+    user, pw = env(f"ZOMATO_{k}_EMAIL"), env(f"ZOMATO_{k}_IMAP_PASSWORD")
     if not user or not pw:
-        raise ConfigError("Set DINING_REPORT_EMAIL and DINING_REPORT_PASSWORD in the collector .env: the mailbox Zomato emails the report to")
-    return user, pw, os.getenv("DINING_REPORT_IMAP_HOST", "imap.secureserver.net")
+        raise ConfigError(f"Set ZOMATO_{k}_EMAIL and ZOMATO_{k}_IMAP_PASSWORD in the collector .env: the mailbox Zomato emails the report to")
+    return user, pw, host, int(port)
 
 
 class SessionOver(PermissionError):
@@ -312,13 +318,13 @@ def trigger(cookies: dict, res_ids: list[str], start: str, end: str, recipient: 
     return ok
 
 
-def fetch_reports(since: datetime, expected: int, wait_sec: int = 30, tries: int = 20) -> list[str]:
+def fetch_reports(since: datetime, expected: int, wait_sec: int = 30, tries: int = 20, account: str = "main") -> list[str]:
     """Download the report attachments that arrived after `since`. Returns file paths."""
-    user, pw, host = _mailbox()
+    user, pw, host, port = _mailbox(account)
     saved, seen = [], set()
     for attempt in range(1, tries + 1):
         try:
-            imap = imaplib.IMAP4_SSL(host, 993)
+            imap = imaplib.IMAP4_SSL(host, port)
             imap.login(user, pw)
             imap.select("INBOX")
             _, found = imap.search(None, f'(SINCE "{(since - timedelta(days=1)).strftime("%d-%b-%Y")}" SUBJECT "{SUBJECT}")')
@@ -419,7 +425,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     named = bool(cfg.only_res_ids())
     start, end = cfg.date_range(today - timedelta(days=150 if named else LOOKBACK_DAYS), today - timedelta(days=1))
     daily = not force and not named and not cfg.text("BACKFILL_FROM") and not cfg.text("BACKFILL_TO")
-    user, _, _ = _mailbox()
+    user = _mailbox(accounts[0])[0]
     stores = _stores(accounts)
     if not stores:
         log.warning("zomato dining_payouts: no active Zomato ids marked as dining are mapped to stores")
@@ -429,7 +435,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if daily:
         read = _already_read(end) & wanted
         if wanted - read:
-            late = fetch_reports(datetime.combine(today, datetime.min.time(), IST), expected=1, tries=1)
+            late = fetch_reports(datetime.combine(today, datetime.min.time(), IST), expected=1, tries=1, account=accounts[0])
             got, saved = _take(late, wanted, end, today)
             read |= got
         if not wanted - read:
@@ -474,7 +480,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if not_ours:
         log.warning("zomato dining_payouts: the login does not have these outlets: %s", ", ".join(sorted(not_ours)))
     if expected:
-        got, n = _take(fetch_reports(started, expected), wanted, end, today)
+        got, n = _take(fetch_reports(started, expected, account=accounts[0]), wanted, end, today)
         read |= got
         saved += n
         missing = wanted - not_ours - read
@@ -482,7 +488,7 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
             ok = False
             log.error("zomato dining_payouts: no report came for %s", ", ".join(sorted(missing)))
             alerts.incident("Zomato dining report not received", f"{len(missing)} of {len(wanted)} dining outlets have no bills up to {end}",
-                            "Check that the report mails reach the DINING_REPORT_EMAIL mailbox; the next run looks for them before asking again.")
+                            "Check that the report mails reach the mailbox (the login's own one); the next run looks for them before asking again.")
     elif wanted - not_ours - read:
         ok = False
     log.info("zomato dining_payouts: %d bills saved; %d of %d outlets have their bills up to %s", saved, len(read), len(wanted), end)
