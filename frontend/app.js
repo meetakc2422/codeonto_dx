@@ -5808,6 +5808,8 @@ const PICK_PLATFORMS = [
   { code: "swiggy", label: "Swiggy" },
   { code: "google", label: "Google" },
 ];
+// Dine-in ids are typed by staff: [field, name, placeholder]
+const DINE_IN = [["district", "District ID", "Number from District"], ["dineout", "Dineout ID", "Number from Swiggy Dineout"], ["eazydiner", "EazyDiner link", "Paste the eazydiner.com page link"]];
 const setup = { rows: [], deleted: [], filter: "", dirty: false, bulkPlatform: "zomato", bulkSelected: new Map(), pairs: [] };
 
 // Staff: load a brand's past reviews, business reports, payouts and orders. The site queues it; the Windows collector runs it in the background.
@@ -5861,7 +5863,7 @@ async function renderSetup(page, { creating = false } = {}) {
   const brand = creating ? null : state.config.brand;
   const staff = state.me.is_staff;
   const first = creating && !state.brands.length;
-  setup.rows = creating ? [] : data.outlets.map((o) => ({ ...o, labels: { ...o.labels } }))
+  setup.rows = creating ? [] : data.outlets.map((o) => ({ ...o, labels: { ...o.labels }, dineWas: Object.fromEntries(DINE_IN.map(([k]) => [k, o[k] || ""])) }))
     .sort((a, b) => (a.area || "").toLowerCase().localeCompare((b.area || "").toLowerCase()) || (a.city || "").localeCompare(b.city || ""));  // same-area rows sit together
   setup.pairs = [];
   setup.deleted = []; setup.filter = ""; setup.dirty = false; setup.bulkSelected.clear();
@@ -5919,14 +5921,15 @@ async function renderSetup(page, { creating = false } = {}) {
           <button class="btn light" id="csvOwnership">Download COCO / FOCO list</button>
           <button class="btn blue" id="csvSave" disabled>Save</button>
         </div>
-        <p class="muted" style="margin:0">Columns: <b>store_name, area, city, ownership, zomato_res_id, swiggy_id, google_location_id</b>.
+        <p class="muted" style="margin:0">Columns: <b>store_name, area, city, ownership, zomato_res_id, swiggy_id, google_location_id, district_id, dineout_id, eazydiner_link</b>.
+          The last three are the dine-in IDs; a blank there leaves the store as it is.
           A store_name that already exists updates that store. Every row is checked first; nothing is saved unless all rows are valid.
           To only mark COCO / FOCO, upload <b>zomato_res_id, swiggy_id, ownership</b> (coco or foco; blank leaves a store as it is). It covers all of this client's brands.
           To link Swiggy IDs to Zomato stores, upload only <b>zomato_res_id, swiggy_id</b> (or z_rid, s_rid) without store_name or ownership. Rows with problems are skipped.</p>
         <div id="csvResult"></div>
       </div>
       <div class="table-wrap"><table class="setup-table">
-        <thead><tr><th>Outlet name</th><th>Area</th><th>City</th><th>Ownership</th>${PICK_PLATFORMS.map((p) => `<th>${platformPill(p.code)}</th>`).join("")}<th></th></tr></thead>
+        <thead><tr><th>Outlet name</th><th>Area</th><th>City</th><th>Ownership</th>${PICK_PLATFORMS.map((p) => `<th>${platformPill(p.code)}</th>`).join("")}${staff ? "<th>Dine-in</th>" : ""}<th></th></tr></thead>
         <tbody id="outletRows"></tbody>
       </table></div>
     </div>`}`;
@@ -5976,9 +5979,14 @@ async function renderSetup(page, { creating = false } = {}) {
     const clear = e.target.closest("[data-clear]");
     if (clear) {
       const row = setup.rows[Number(clear.dataset.idx)];
+      if (clear.dataset.clear === "zomato") forgetDistrict(row);
       row[clear.dataset.clear] = ""; delete row.labels[clear.dataset.clear];
       setup.dirty = true; return renderOutletRows();
     }
+    const dine = e.target.closest("[data-dine]");
+    if (dine) { const row = setup.rows[Number(dine.dataset.dine)]; row.dineOpen = !row.dineOpen; return renderOutletRows(); }
+    const same = e.target.closest("[data-same]");
+    if (same) { const row = setup.rows[Number(same.dataset.same)]; row.district = row.zomato; setup.dirty = true; return renderOutletRows(); }
     const link = e.target.closest("[data-link]");
     if (link) return linkPair(Number(link.dataset.link));
     const pick = e.target.closest("[data-pick]");
@@ -6160,12 +6168,18 @@ function catalogLabel(item) {
 
 const pickerBoost = () => ($("#brandName")?.value || state.config?.brand?.name || "").trim();
 
+// A merged row's dine-in ids come along with it
+function carryDineIn(keep, drop) { DINE_IN.forEach(([k]) => { keep[k] ||= drop[k]; }); }
+// The District id is the outlet's Zomato id marked as dining, so it goes when that id leaves the row
+function forgetDistrict(row) { if (row.district && row.district === row.zomato) { row.district = ""; if (row.dineWas) row.dineWas.district = ""; } }
+
 // Move an id out of whichever other row holds it; a row left with no ids is removed.
 function takeId(row, platform, id) {
   const other = setup.rows.find((r) => r !== row && r[platform] === id);
   if (!other) return;
+  if (platform === "zomato") forgetDistrict(other);
   other[platform] = ""; delete other.labels[platform];
-  if (!PICK_PLATFORMS.some((p) => other[p.code])) {
+  if (!PICK_PLATFORMS.some((p) => other[p.code]) && !DINE_IN.some(([k]) => other[k])) {
     setup.rows.splice(setup.rows.indexOf(other), 1);
     if (other.id) setup.deleted.push(other.id);
   }
@@ -6204,7 +6218,7 @@ async function showLinkSuggestions() {
       const p = d.pairs[Number(c.dataset.pair)];
       const keep = setup.rows.find((r) => r.id === p.zomato.id), drop = setup.rows.find((r) => r.id === p.swiggy.id);
       if (!keep || !drop || keep.swiggy) return;
-      keep.swiggy = drop.swiggy; keep.labels.swiggy = drop.labels.swiggy; keep.ownership ||= drop.ownership;
+      keep.swiggy = drop.swiggy; keep.labels.swiggy = drop.labels.swiggy; keep.ownership ||= drop.ownership; carryDineIn(keep, drop);
       setup.rows.splice(setup.rows.indexOf(drop), 1);
       setup.deleted.push(drop.id);
       linked++;
@@ -6225,7 +6239,7 @@ function mergeSameArea() {
       const clash = PICK_PLATFORMS.some((p) => base[p.code] && r[p.code]);
       if (clash) { unsure++; continue; }
       PICK_PLATFORMS.forEach((p) => { if (r[p.code]) { base[p.code] = r[p.code]; base.labels[p.code] = r.labels[p.code]; } });
-      base.ownership ||= r.ownership;
+      base.ownership ||= r.ownership; carryDineIn(base, r);
       setup.rows.splice(setup.rows.indexOf(r), 1);
       if (r.id) setup.deleted.push(r.id);
       merged++;
@@ -6305,7 +6319,7 @@ function linkPair(idx) {
   const p = setup.pairs[idx];
   const keep = setup.rows.find((r) => r.id === p.zomato.id), drop = setup.rows.find((r) => r.id === p.swiggy.id);
   if (!keep || !drop || keep.swiggy) return;
-  keep.swiggy = drop.swiggy; keep.labels.swiggy = drop.labels.swiggy; keep.ownership ||= drop.ownership;
+  keep.swiggy = drop.swiggy; keep.labels.swiggy = drop.labels.swiggy; keep.ownership ||= drop.ownership; carryDineIn(keep, drop);
   setup.rows.splice(setup.rows.indexOf(drop), 1);
   setup.deleted.push(drop.id);
   setup.pairs.splice(idx, 1);
@@ -6315,22 +6329,28 @@ function linkPair(idx) {
 }
 
 function renderOutletRows() {
-  const match = (r) => !setup.filter || [r.outlet_name, r.area, r.city, r.zomato, r.swiggy, r.google]
+  const match = (r) => !setup.filter || [r.outlet_name, r.area, r.city, r.zomato, r.swiggy, r.google, r.district, r.dineout, r.eazydiner]
     .some((v) => (v || "").toLowerCase().includes(setup.filter));
   const visible = setup.rows.map((r, i) => [r, i]).filter(([r]) => match(r));
   $("#outletCount").textContent = `· ${setup.rows.length}${setup.deleted.length ? ` (${setup.deleted.length} to delete)` : ""}`;
   const cell = (r, i, p) => r[p]
     ? `<div class="id-chip" title="${esc(r.labels[p] || r[p])}"><button class="chip-pick" data-pick="${p}" data-idx="${i}">${esc(r[p])}</button><button class="chip-x" data-clear="${p}" data-idx="${i}" title="Unmap">×</button></div>`
     : `${suggestionFor(r, p)}<button class="pick-btn" data-pick="${p}" data-idx="${i}">+ Pick</button>`;
+  const staff = state.me.is_staff, wide = staff ? 9 : 8;
+  const dineCell = (r, i) => { const n = DINE_IN.filter(([k]) => r[k]).length;
+    return `<td><button class="pick-btn ${n ? "has" : ""}" data-dine="${i}" aria-expanded="${Boolean(r.dineOpen)}">${n ? `${n} of 3` : "+ Add"} ${r.dineOpen ? "▴" : "▾"}</button></td>`; };
+  const dineRow = (r, i) => `<tr class="dine-row"><td colspan="${wide}"><div class="dine-ids">${DINE_IN.map(([k, name, hint]) => `<label>${name}<input data-idx="${i}" data-field="${k}" value="${esc(r[k] || "")}" placeholder="${hint}">${
+      k === "district" && r.zomato && !r.district ? `<button type="button" class="linkish" data-same="${i}">Same as Zomato ID (${esc(r.zomato)})</button>` : ""}</label>`).join("")}</div></td></tr>`;
   $("#outletRows").innerHTML = visible.length ? visible.map(([r, i]) => `<tr>
       <td><input data-idx="${i}" data-field="outlet_name" value="${esc(r.outlet_name)}" placeholder="e.g. Sector 29"></td>
       <td><input data-idx="${i}" data-field="area" value="${esc(r.area)}" placeholder="Area"></td>
       <td><input data-idx="${i}" data-field="city" value="${esc(r.city)}" placeholder="City"></td>
       <td><select data-idx="${i}" data-field="ownership" aria-label="Ownership"><option value="">Not set</option>${OWNERSHIP.map(([code, short]) => `<option value="${code}" ${r.ownership === code ? "selected" : ""}>${short}</option>`).join("")}</select></td>
       ${PICK_PLATFORMS.map((p) => `<td>${cell(r, i, p.code)}</td>`).join("")}
+      ${staff ? dineCell(r, i) : ""}
       <td><button class="icon-del" data-remove="${i}" title="Remove outlet">${icon("trash")}</button></td>
-    </tr>`).join("")
-    : `<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">${setup.rows.length ? "No outlets match your search" : "No outlets yet. Use Add from catalog."}</td></tr>`;
+    </tr>${staff && r.dineOpen ? dineRow(r, i) : ""}`).join("")
+    : `<tr><td colspan="${wide}" class="muted" style="text-align:center;padding:24px">${setup.rows.length ? "No outlets match your search" : "No outlets yet. Use Add from catalog."}</td></tr>`;
 }
 
 // One floating picker for all platform cells
@@ -6367,6 +6387,7 @@ function openPicker(anchor, idx, platform) {
     const b = e.target.closest(".picker-item"); if (!b) return;
     const it = JSON.parse(b.dataset.item);
     takeId(row, platform, it.id);
+    if (platform === "zomato") forgetDistrict(row);
     row[platform] = it.id; row.labels[platform] = catalogLabel(it);
     if (!row.outlet_name) row.outlet_name = it.name;
     if (!row.area && it.area) row.area = it.area;
@@ -6421,6 +6442,7 @@ async function saveOutlets(moveConflicts) {
     outlets: setup.rows.map((r) => ({
       id: r.id, outlet_name: r.outlet_name, area: r.area, city: r.city, ownership: r.ownership || "",
       ...Object.fromEntries(PICK_PLATFORMS.map((p) => [p.code, r[p.code] || ""])),
+      ...Object.fromEntries(DINE_IN.map(([k]) => [k, (r[k] || "").trim()]).filter(([k, v]) => v !== (r.dineWas?.[k] || ""))),  // only what changed
     })),
     delete_ids: setup.deleted,
     move_conflicts: moveConflicts,
@@ -8141,7 +8163,7 @@ async function renderOwnership(page) {
 const csvState = { text: "", result: null };
 
 function downloadTemplate() {
-  saveFile("store_name,area,city,ownership,zomato_res_id,swiggy_id,google_location_id\nSector 29,Sector 29,Gurugram,coco,,,\n", "stores");
+  saveFile("store_name,area,city,ownership,zomato_res_id,swiggy_id,google_location_id,district_id,dineout_id,eazydiner_link\nSector 29,Sector 29,Gurugram,coco,,,,,,\n", "stores");
 }
 
 // the brand's saved stores with their current mark, ready to fill in and upload back
@@ -8199,10 +8221,11 @@ function renderCsvResult(res) {
     ${res.file_errors.map((e) => `<p class="${e.startsWith("Ignored") ? "muted" : "login-error"}">${esc(e)}</p>`).join("")}
     ${res.rows.length ? `<p><b>${s.rows}</b> rows · ${s.create} new · ${s.update} updates · <b class="${s.errors ? "warn" : ""}">${s.errors} with errors</b></p>
     <div class="table-wrap" style="max-height:340px"><table class="setup-table">
-      <thead><tr><th>Line</th><th>Store</th><th>City</th><th>Ownership</th><th>Zomato</th><th>Swiggy</th><th>Google</th><th>Action</th><th>Problems</th></tr></thead>
+      <thead><tr><th>Line</th><th>Store</th><th>City</th><th>Ownership</th><th>Zomato</th><th>Swiggy</th><th>Google</th><th>Dine-in</th><th>Action</th><th>Problems</th></tr></thead>
       <tbody>${res.rows.map((r) => `<tr class="${r.errors.length ? "row-error" : ""}">
         <td>${r.line}</td><td>${esc(r.outlet_name)}</td><td>${esc(r.city || "")}</td><td>${esc(r.ownership === "" ? "Not set" : (r.ownership || "—").toUpperCase())}</td>
         <td>${cell(r.zomato)}</td><td>${cell(r.swiggy)}</td><td>${cell(r.google)}</td>
+        <td>${DINE_IN.filter(([k]) => r[k]).map(([k, name]) => `${name.split(" ")[0]} <code>${esc(k === "eazydiner" ? r[k].match(/\d+(?=\D*$)/)?.[0] || r[k] : r[k])}</code>`).join("<br>") || cell("")}</td>
         <td>${r.action}</td><td>${r.errors.length ? r.errors.map(esc).join("<br>") : "✓"}</td></tr>`).join("")}</tbody>
     </table></div>` : ""}`;
 }

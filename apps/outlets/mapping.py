@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from django.db import transaction
 
 
+from . import dine_in
 from .catalog import CATALOGS
 from .models import Brand, BrandOutlet
 
@@ -26,7 +27,7 @@ def _clean(v) -> str:
 def save_brand_outlets(brand: Brand, outlets: list[dict], delete_ids: list[int], move_conflicts: bool,
                        assign_unowned: bool = False) -> dict:
     """outlets: [{id?, outlet_name, area, city, address, ownership, zomato, swiggy, google}] where the platform
-    values are catalog ids ('' = unmapped; key absent = leave as is).
+    values are catalog ids ('' = unmapped; key absent = leave as is). Also district, dineout and eazydiner (dine_in.py), the same way.
 
     Raises MappingError for invalid input and MappingConflict (nothing saved) when an id
     belongs to another store, unless move_conflicts is set.
@@ -59,6 +60,7 @@ def save_brand_outlets(brand: Brand, outlets: list[dict], delete_ids: list[int],
                 setattr(bo, f, _clean(o[f]))
         bo.save()
         saved += 1
+        clashes = len(conflicts)
 
         for code, fname in platforms.items():
             if code not in o:
@@ -93,6 +95,11 @@ def save_brand_outlets(brand: Brand, outlets: list[dict], delete_ids: list[int],
             if not item.is_active and not owner:
                 raise MappingError(f"{code} id {ext} is inactive (no longer in our accounts)")
             setattr(bo, fname, item)
+        extra = {f: _clean(o[f]) for f in dine_in.FIELDS if f in o}
+        if extra and len(conflicts) == clashes:
+            wrong = dine_in.save(bo, extra, delete_ids or ())
+            if wrong:
+                raise MappingError(f"{bo.outlet_name}: {wrong}")
         bo.save()
 
     if conflicts:

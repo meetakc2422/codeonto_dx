@@ -142,9 +142,7 @@ def brand_dining_eazydiner(request, brand_id):
     code = eazydiner.code_of(link)
     if not code or len(code) > 250:
         return Response({"detail": "Paste the restaurant's page link from eazydiner.com"}, status=400)
-    row, _ = EazyDinerOutlet.objects.get_or_create(outlet=bo, defaults={"code": code})
-    if row.code != code:
-        row.code, row.name, row.offers, row.read_at = code, "", [], None  # another restaurant: its old offers are not this one's
+    row = eazydiner.link(bo, code)
     eazydiner.read(row)
     return Response({"eazydiner": eazydiner.shown(row)})
 

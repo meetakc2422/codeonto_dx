@@ -1,7 +1,8 @@
 """Bulk CSV upload of a brand's stores and their Zomato / Swiggy / Google ids.
 
 Columns (header row required, any order, case-insensitive):
-    store_name, area, city, ownership, zomato_res_id, swiggy_id, google_location_id
+    store_name, area, city, ownership, zomato_res_id, swiggy_id, google_location_id,
+    district_id, dineout_id, eazydiner_link (dine-in; blank, N/A or CLOSED leaves the store as it is)
 
 A row whose store_name matches an existing store of the brand updates it; otherwise a new
 store is created. Every row is checked first (preview); saving is all-or-nothing and only
@@ -22,16 +23,21 @@ import io
 from django.db import transaction
 from django.utils import timezone
 
+from . import dine_in
 from .catalog import CATALOGS
 from .mapping import MappingConflict, MappingError, save_brand_outlets
 from .res_links import import_links
 from .models import Brand, BrandOutlet
 
 COLUMNS = {"store_name": "outlet_name", "area": "area", "city": "city",
-           "ownership": "ownership", "zomato_res_id": "zomato", "swiggy_id": "swiggy", "google_location_id": "google"}
+           "ownership": "ownership", "zomato_res_id": "zomato", "swiggy_id": "swiggy", "google_location_id": "google",
+           "district_id": "district", "dineout_id": "dineout", "eazydiner_link": "eazydiner"}
 ALIASES = {"outlet_name": "store_name", "store": "store_name", "outlet": "store_name", "zomato": "zomato_res_id",
            "zomato_id": "zomato_res_id", "res_id": "zomato_res_id", "swiggy": "swiggy_id", "google": "google_location_id",
-           "google_id": "google_location_id", "location_id": "google_location_id", "z_rid": "zomato_res_id", "s_rid": "swiggy_id"}
+           "google_id": "google_location_id", "location_id": "google_location_id", "z_rid": "zomato_res_id", "s_rid": "swiggy_id",
+           "district_res_id": "district_id", "district": "district_id", "dineout_res_id": "dineout_id", "dineout": "dineout_id",
+           "eazydiner": "eazydiner_link", "eazy_diner_link": "eazydiner_link", "eazydiner_url": "eazydiner_link", "eazy_diner_res_id": "eazydiner_link"}
+NOTHING = {"", "n/a", "na", "closed", "-"}
 MAX_ROWS = 2000
 REFERENCE = "reference_name"  # only there so a person can tell the rows apart
 OWNERSHIP = {"coco": "coco", "company_owned": "coco", "company": "coco", "foco": "foco", "franchise_owned": "foco",
@@ -71,6 +77,8 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
     if "store_name" not in header and not ("ownership" in header and ids) and len(ids) < 2:
         return [], ["Header row must include store_name, or zomato_res_id and swiggy_id, or ownership with either id (columns: "
                     + ", ".join(COLUMNS) + ")"]
+    if "store_name" not in header and {"district_id", "dineout_id", "eazydiner_link"} & set(header):
+        return [], ["The dine-in columns need store_name in the header row, to know which store each line is for"]
     unknown = [h for h in header if h and h not in COLUMNS and h != REFERENCE]
     if len(rows) - 1 > MAX_ROWS:
         return [], [f"At most {MAX_ROWS} rows per upload"]
@@ -119,6 +127,19 @@ def check(brand: Brand, rows: list[dict], assign_unowned: bool = False) -> list[
                 bo = getattr(item, "brand_outlet", None)
                 if bo and bo.id != row["id"]:
                     errors.append(f"{code} {ext} is already used by {bo.brand} · {bo.outlet_name}")
+        zomato = row["zomato"] if "zomato" in row else (store.zomato_id if store else None)
+        for field in dine_in.FIELDS:
+            if row.get(field, "").lower() in NOTHING:
+                row.pop(field, None)
+                continue
+            value = row[field]
+            if (field, value) in seen_ids:
+                errors.append(f"{dine_in.FIELDS[field]} {value} repeats line {seen_ids[(field, value)]}")
+                continue
+            seen_ids[(field, value)] = row["line"]
+            wrong = dine_in.problem(brand, field, value, row["id"], zomato)
+            if wrong:
+                errors.append(wrong)
         row["errors"] = errors
     return rows
 
@@ -182,7 +203,7 @@ def import_csv(brand: Brand, text: str, commit: bool, assign_unowned: bool = Fal
                     .update(ownership=value, updated_at=timezone.now())
         result["committed"] = True
         return result
-    payload = [{"id": r["id"], **{k: r[k] for k in ("outlet_name", "area", "city", "ownership", "zomato", "swiggy", "google") if k in r}}
+    payload = [{"id": r["id"], **{k: r[k] for k in ("outlet_name", "area", "city", "ownership", "zomato", "swiggy", "google", *dine_in.FIELDS) if k in r}}
                for r in rows]
     try:
         save_brand_outlets(brand, payload, [], move_conflicts=False, assign_unowned=assign_unowned)

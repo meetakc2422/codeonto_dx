@@ -271,6 +271,13 @@ small.warn { color: #b26a00; }
 .setup-table input:hover { border-color: var(--border); background: #fff; }
 .setup-table input.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; min-width: 150px; }
 .setup-table tr:hover td { background: #fbfcfe; }
+.pick-btn.has { border-style: solid; color: var(--text); }
+.setup-table .dine-row td, .setup-table .dine-row:hover td { background: #f7f9fc; padding: 10px 12px 12px; }
+.dine-ids { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 12px; align-items: start; }
+.dine-ids label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.setup-table .dine-ids input { color: var(--text); background: #fff; border-color: var(--border); font-weight: 400; }
+.dine-ids .linkish { justify-self: start; border: 0; background: none; padding: 2px 0; color: var(--blue); font-size: 12px; cursor: pointer; }
+@media (max-width: 720px) { .dine-ids { grid-template-columns: 1fr; } }
 .icon-del { border: 0; background: none; color: #94a3b8; cursor: pointer; padding: 6px; border-radius: 8px; display: grid; place-items: center; }
 .icon-del:hover { color: var(--red); background: var(--red-soft); }
 .icon-del svg { width: 16px; height: 16px; }

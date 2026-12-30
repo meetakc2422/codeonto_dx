@@ -40,6 +40,15 @@ def parse(data: dict) -> dict:
     return {"name": str((data.get("restaurant_details") or {}).get("name") or ""), "offers": offers}
 
 
+def link(outlet, code: str) -> EazyDinerOutlet:
+    """Tie an outlet to its page. A changed page starts empty: another restaurant's old offers are not this one's."""
+    row, _ = EazyDinerOutlet.objects.get_or_create(outlet=outlet, defaults={"code": code})
+    if row.code != code:
+        row.code, row.name, row.offers, row.read_at, row.tried_at, row.error = code, "", [], None, None, ""
+        row.save()
+    return row
+
+
 def read(row: EazyDinerOutlet) -> str:
     """Read one outlet now and save it. A failed reading keeps the last offers and says why. Returns the error, or ""."""
     error = ""

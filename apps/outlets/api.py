@@ -13,7 +13,7 @@ from apps.masters.models import Industry, Kpi, Platform
 from apps.billing.access import EXTRA_PAGES, page_hidden, unlocked
 from apps.metrics.report import report_open
 
-from . import access
+from . import access, dine_in
 from .catalog import CATALOGS
 from .mapping import MappingConflict, MappingError, save_brand_outlets
 from .models import Brand, BrandOutlet, Client
@@ -24,10 +24,11 @@ def _brand_json(b: Brand) -> dict:
             "industry_code": b.industry.code, "industry_name": b.industry.name, "is_active": b.is_active, "is_demo": b.client.is_demo}
 
 
-def _outlet_json(o: BrandOutlet) -> dict:
+def _outlet_json(o: BrandOutlet, staff: bool = False) -> dict:
     return {"id": o.id, "outlet_name": o.outlet_name, "area": o.area, "city": o.city, "address": o.address,
             "is_active": o.is_active, "ownership": o.ownership, **o.platform_ids(),
-            "labels": {code: str(getattr(o, f)) for code, f in BrandOutlet.PLATFORM_FIELDS.items() if getattr(o, f)}}
+            "labels": {code: str(getattr(o, f)) for code, f in BrandOutlet.PLATFORM_FIELDS.items() if getattr(o, f)},
+            **(dine_in.current(o) if staff else {})}
 
 
 @api_view(["GET"])
@@ -130,8 +131,8 @@ def brand_outlets(request, brand_id):
             return Response({"detail": "Some ids are already used in another store", "conflicts": e.conflicts},
                             status=status.HTTP_409_CONFLICT)
         return Response(result)
-    qs = access.in_scope(b.outlets.select_related("zomato", "swiggy", "google"), request.user, "id").order_by("city", "outlet_name")
-    return Response({"platforms": list(BrandOutlet.PLATFORM_FIELDS), "outlets": [_outlet_json(o) for o in qs]})
+    qs = access.in_scope(b.outlets.select_related("zomato", "swiggy", "google", "eazydiner"), request.user, "id").order_by("city", "outlet_name")
+    return Response({"platforms": list(BrandOutlet.PLATFORM_FIELDS), "outlets": [_outlet_json(o, access.is_staff(request.user)) for o in qs]})
 
 
 @api_view(["GET"])
