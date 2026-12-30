@@ -296,8 +296,18 @@ def _range(series, key, ratio, kind, lo, hi):
     return (t if n else None), n
 
 
+def span_change(now, days, before, days_before):
+    """The change between two stretches, each (value, days with figures). None when one side misses many more days than the other, as it would
+    compare unlike with like (the page's pfSpanChange is the same rule)."""
+    (a, n), (b, n_before) = now, before
+    if a is None or not b or abs((days - n) - (days_before - n_before)) > 0.1 * max(days, days_before):
+        return None
+    return (a - b) / abs(b)
+
+
 def figures(series, days, key, ratio, kind, ref_index, week_from, month_from):
-    """The same figures the page shows for one row: the day, the same day last week and last month, week and month so far, and the changes."""
+    """The same figures the page shows for one row: the day, the same day last week and last month, the week and month so far
+    against the same days last week and the same dates last month, and the changes."""
     def day(i):
         return None if i is None or i < 0 else _range(series, key, ratio, kind, i, i)[0]
     r = ref_index
@@ -311,10 +321,35 @@ def figures(series, days, key, ratio, kind, ref_index, week_from, month_from):
     d_, lw, lm = day(r), day(back), day(mb)
     wtd = _range(series, key, ratio, kind, week_from, r) if r is not None else (None, 0)
     mtd = _range(series, key, ratio, kind, month_from, r) if r is not None else (None, 0)
+    lwtd = lmtd = (None, 0)
+    wow = mom = None
+    if r is not None:
+        if week_from >= 7:
+            lwtd = _range(series, key, ratio, kind, week_from - 7, r - 7)
+            wow = span_change(wtd, r - week_from + 1, lwtd, r - week_from + 1)
+        first = (iso(r).replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
+        if mb is not None and first in days:
+            lo = days.index(first)
+            lmtd = _range(series, key, ratio, kind, lo, mb)
+            mom = span_change(mtd, r - month_from + 1, lmtd, mb - lo + 1)
     avg = lambda x: x[0] if ratio else (x[0] / x[1] if x[1] else None)
     delta = lambda a, b: None if a is None or not b else (a - b) / abs(b)
-    return [d_, lw, delta(d_, lw), lm, delta(d_, lm), wtd[0], mtd[0], None if ratio else avg(wtd), None if ratio else avg(mtd),
+    return [d_, lw, delta(d_, lw), lm, delta(d_, lm), wtd[0], lwtd[0], wow, mtd[0], lmtd[0], mom, None if ratio else avg(wtd), None if ratio else avg(mtd),
             delta(d_, avg(wtd)), delta(d_, avg(mtd))]
+
+
+def weeks_of(d, start=None, today=None) -> list[tuple[int, int]]:
+    """(first, last) day index of every week, Monday to Sunday, that touches the month (or the picked range from day index `start`);
+    the week still running ends on the last day with sales before today, which is not over (the page's pfWeeks is the same)."""
+    days = d["days"]
+    if start is not None:
+        end = d["ref_index"]
+    else:
+        upto = (today or date.today()).isoformat()
+        end = max((i for c in d["clients"] for i in range(len(days)) if days[i] < upto and c["series"]["net_sales"][i] is not None), default=-1)
+    first = date.fromisoformat(days[d["month_from"] if start is None else start])
+    lo = (first - timedelta(days=first.weekday()) - date.fromisoformat(days[0])).days
+    return [(i, min(i + 6, end)) for i in range(lo, end + 1, 7) if i >= 0] if end is not None else []
 
 
 @api_view(["GET"])
@@ -366,9 +401,13 @@ def portfolio_xlsx(request):
     who = ["Total"] if platform else ["Total", "Zomato", "Swiggy"]
     n = len(who)
     figure_labels = [f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week", f"{long(last_month)} (same date last month)",
-                     "Change vs last month", "WTD (week so far)", "MTD (month so far)", "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"]
+                     "Change vs last month", "WTD (week so far)", "Last week, same days", "Week on week",
+                     "MTD (month so far)", "Last month, same dates", "Month on month", "WTD avg per day", "MTD avg per day", "Day vs WTD avg", "Day vs MTD avg"]
+    weeks = weeks_of(d, range_from)
+    short = lambda i: f"{date.fromisoformat(days[i]).day} {date.fromisoformat(days[i]):%b}"
+    figure_labels += [x for a, b in weeks for x in (f"Week {short(a)} - {short(b)}", "Change vs week before" if b == a + 6 else "Change vs same days, week before")]
     group_labels = figure_labels + (["Range total", "Range avg per day"] if start else []) + [long(days[i]) for i in month_days_idx]
-    pct_groups = {2, 4, 9, 10}  # the figures that are a change, shown as a percentage
+    pct_groups = {2, 4, 7, 10, 13, 14} | {16 + 2 * i for i in range(len(weeks))}  # the figures that are a change, shown as a percentage
     ncols = 7 + n * len(group_labels)
     head_fills = {"Total": "0B1229", "Zomato": "C2273A", "Swiggy": "E07312"}
     empty = {m: [None] * len(days) for m in METRICS}
@@ -384,7 +423,11 @@ def portfolio_xlsx(request):
             f = figures(series, days, key, ratio, kind, r, d["week_from"], d["month_from"])
             span = _range(series, key, ratio, kind, range_from, r) if start else None
             more = [] if not start else [span[0], None if ratio else (span[0] / span[1] if span[1] else None)]
-            return f + more + [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
+            by_week = []
+            for a, b in weeks:
+                now = _range(series, key, ratio, kind, a, b)
+                by_week += [now[0], span_change(now, b - a + 1, _range(series, key, ratio, kind, a - 7, b - 7), b - a + 1) if a >= 7 else None]
+            return f + by_week + more + [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
 
         def put(identity, total, plats, look):
             """One row: who it is, then each figure as Total, Zomato and Swiggy next to each other."""

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -190,15 +190,58 @@ class PortfolioTests(TestCase):
         self.assertEqual(r.status_code, 200)
         wb = load_workbook(io.BytesIO(r.content))
         head = list(wb["Net sales"].iter_rows(max_row=1, values_only=True))[0]
-        self.assertEqual(head[40:46:3], ("Range total · Total", "Range avg per day · Total"))
-        self.assertEqual(head[46], "Mon, 30 Nov · Total")     # the first day column is the first day picked
+        # 15 figures, then a total and a change for each of the 3 weeks from Monday 30 Nov, then the range's own total and average, then its days
+        self.assertEqual([h.split(" · ")[0] for h in head[52:70:3]], ["Week 30 Nov - 6 Dec", "Change vs week before", "Week 7 Dec - 13 Dec", "Change vs week before",
+                                                                    "Week 14 Dec - 16 Dec", "Change vs same days, week before"])
+        self.assertEqual(head[70:76:3], ("Range total · Total", "Range avg per day · Total"))
+        self.assertEqual(head[76], "Mon, 30 Nov · Total")     # the first day column is the first day picked
         self.assertEqual(head[-1], "Wed, 16 Dec · Swiggy")    # and the last is the date compared on
-        self.assertEqual(len(head), 7 + 3 * (11 + 2 + 17))
+        self.assertEqual(len(head), 7 + 3 * (15 + 6 + 2 + 17))
         rows = {(x[0], x[4]): x for x in wb["Net sales"].iter_rows(min_row=2, values_only=True)}
         everything = rows[("Alpha Foods", "All outlets")]
-        self.assertEqual(everything[40], 1000 + 500 + 300)    # 15 Dec Swiggy 300, 16 Dec Zomato 1000 + Swiggy 500
-        self.assertEqual(everything[43], 1800 / 2)            # over the two days that had figures
-        self.assertEqual(rows[("Beta Cafe", "All outlets")][40], 200)  # its 30 Nov figure is inside the range, so it is listed
+        self.assertEqual(everything[70], 1000 + 500 + 300)    # 15 Dec Swiggy 300, 16 Dec Zomato 1000 + Swiggy 500
+        self.assertEqual(everything[73], 1800 / 2)            # over the two days that had figures
+        self.assertEqual((everything[52], everything[64], everything[67]), (None, 1800, None))  # its first week has no figures; nothing before to compare the third with
+        self.assertEqual(rows[("Beta Cafe", "All outlets")][70], 200)  # its 30 Nov figure is inside the range, so it is listed
+
+    def test_every_week_of_the_month_against_the_week_before(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        for i in range(24):  # Monday 23 Nov to Wednesday 16 Dec: 100 a day, 200 from 7 Dec
+            day = date(2026, 11, 23) + timedelta(days=i)
+            self.put(self.d, "swiggy", day, net_revenue=100 if day < date(2026, 12, 7) else 200)
+        Client.objects.filter(pk=self.demo.pk).update(is_demo=False)
+        c = APIClient()
+        c.force_authenticate(self.user)
+        wb = load_workbook(io.BytesIO(c.get("/api/staff/portfolio/xlsx", {"month": "2026-12", "date": "2026-12-10", "platform": "swiggy"}).content))
+        rows = list(wb["Net sales"].iter_rows(values_only=True))
+        at = rows[0].index("Week 30 Nov - 6 Dec")
+        row = next(r for r in rows if r[0] == "Demo Co" and r[4] == "All outlets")
+        self.assertEqual(row[at:at + 6], (700, 0, 1400, 1, 600, 0))  # the day picked (10 Dec) does not cut the month short
+        self.assertEqual(rows[0][at + 4:at + 6], ("Week 14 Dec - 16 Dec", "Change vs same days, week before"))
+        d = self.sheet()
+        last = lambda today: d["days"][portfolio.weeks_of(d, today=today)[-1][1]]
+        self.assertEqual((last(date(2026, 12, 17)), last(date(2026, 12, 16))), ("2026-12-16", "2026-12-15"))  # today is not over: left out
+        ws = wb["Net sales"]
+        self.assertEqual([ws.cell(row=2, column=at + 1 + i).number_format for i in range(2)], ["#,##0", "+0%;-0%;0%"])
+
+    def test_week_on_week_and_month_on_month_compare_the_same_days(self):
+        # Wed 16 Dec: Mon-Wed against Mon-Wed last week, 1-16 Dec against 1-16 Nov
+        days = portfolio.month_days(date(2026, 11, 1)) + portfolio.month_days(date(2026, 12, 1))
+        days = [d.isoformat() for d in days]
+        at = days.index
+        r, week, month = at("2026-12-16"), at("2026-12-14"), at("2026-12-01")
+        sales = [100 if d < "2026-12-01" else 150 if d < "2026-12-14" else 300 for d in days]
+        run = lambda: portfolio.figures({"orders": sales}, days, "orders", None, "count", r, week, month)
+        self.assertEqual(run()[5:8], [900, 450, 1.0])
+        self.assertEqual(run()[8:11], [13 * 150 + 900, 1600, (2850 - 1600) / 1600])
+        sales[at("2026-11-05")] = None  # one day of sixteen: still fair
+        self.assertAlmostEqual(run()[10], (2850 - 1500) / 1500)
+        # 8 Dec is missing too: one day of three is not fair for the week; the months now miss one and three days of sixteen, not fair either
+        sales[at("2026-12-08")] = sales[at("2026-11-06")] = sales[at("2026-11-07")] = None
+        self.assertEqual((run()[6], run()[7], run()[10]), (300, None, None))
 
     def test_excel_range_needs_both_dates_in_order(self):
         c = APIClient()
