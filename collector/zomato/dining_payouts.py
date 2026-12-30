@@ -116,6 +116,17 @@ def report_outlets(path: str) -> set[str]:
     return out
 
 
+def report_counts(path: str) -> str:
+    """How many outlets the report says were selected, next to how many it lists."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(path, read_only=True, data_only=True)
+    rows = wb["Summary"].iter_rows(values_only=True, max_row=10) if "Summary" in wb.sheetnames else ()
+    said = next((_id(c) for row in rows if any("outlets selected" in _str(x).lower() for x in row) for c in row if _id(c).isdigit()), "?")
+    wb.close()
+    return f"{said} outlets selected, {len(report_outlets(path))} listed"
+
+
 def report_period(path: str) -> tuple[date, date] | None:
     """The dates a report was asked for ('Report period' on its Summary sheet, 2026-10-21 - 2026-11-18)."""
     from openpyxl import load_workbook
@@ -222,20 +233,32 @@ COLS = ["res_id", "transaction_id", "occurred_at", "transaction_type", "kind", "
         "tips", "adjustment_type", "adjustment", "net_receivable", "settlement_status", "settlement_date", "utr_number", "remarks"]
 
 
+KEY = ("transaction_id", "res_id", "kind", "transaction_type", "occurred_at")  # what makes a line its own: a sale and its refund share the number
+
+
 def save(rows: list[dict], only: set[str] | None = None) -> int:
     """Upsert rows (only for the wanted res ids when given). Returns how many were written."""
     if only:
         rows = [r for r in rows if r["res_id"] in only]
-    unique = {(r["transaction_id"], r["res_id"]): r for r in rows}  # a report can repeat a line
+    dated = [r for r in rows if r["occurred_at"]]
+    unique = {tuple(r[k] for k in KEY): r for r in dated}  # a report can repeat a line
+    lost = len(rows) - len(dated) + sum(unique[tuple(r[k] for k in KEY)]["bill_amount"] != r["bill_amount"] for r in dated)
+    if lost:
+        log.error("zomato dining_payouts: %d lines could not be told apart or had no date, and are not in the sales", lost)
+        alerts.incident("Zomato dining report has unclear lines", f"{lost} lines had no date, or were the same bill, time and type with another amount",
+                        "Open the report kept in collector/reports and compare it with the sales of those days.")
     if not unique:
         return 0
     with db.transaction() as cur:
         cur.execute("SELECT zomato_res_id AS res_id, id FROM brand_outlets WHERE zomato_res_id IS NOT NULL")
         outlet = {str(x["res_id"]): x["id"] for x in cur.fetchall()}
+        # lines read before the time zone was sent along may sit 5:30 hours late: this line takes their place
+        cur.executemany("""DELETE FROM dining_payout_transactions WHERE transaction_id = %s AND res_id = %s AND kind = %s AND transaction_type = %s
+                           AND occurred_at = %s::timestamptz + interval '5 hours 30 minutes'""", list(unique))
         sql = f"""INSERT INTO dining_payout_transactions (outlet_id, {', '.join(COLS)}, updated_at)
                   VALUES (%s, {', '.join(['%s'] * len(COLS))}, now())
-                  ON CONFLICT (transaction_id, res_id) DO UPDATE SET outlet_id = EXCLUDED.outlet_id,
-                  {', '.join(f'{c} = EXCLUDED.{c}' for c in COLS if c not in ('transaction_id', 'res_id'))}, updated_at = now()"""
+                  ON CONFLICT ({', '.join(KEY)}) DO UPDATE SET outlet_id = EXCLUDED.outlet_id,
+                  {', '.join(f'{c} = EXCLUDED.{c}' for c in COLS if c not in KEY)}, updated_at = now()"""
         cur.executemany(sql, [(outlet.get(r["res_id"]), *[r[c] for c in COLS]) for r in unique.values()])
     return len(unique)
 
@@ -415,7 +438,7 @@ def _take(files: list[str], wanted: set[str], end: date, today: date) -> tuple[s
             save_reads(covered, period[0], min(period[1], today - timedelta(days=1)))
             if period[1] >= end:
                 read |= covered
-        log.info("zomato dining_payouts: %s: %d of its %d bills and %d ad lines are for these outlets", os.path.basename(f), n, len(rows), ads)
+        log.info("zomato dining_payouts: %s (%s): %d of its %d bills and %d ad lines are for these outlets", os.path.basename(f), report_counts(f), n, len(rows), ads)
     return read, saved
 
 
@@ -515,6 +538,6 @@ if __name__ == "__main__":
         if "--res-id" in sys.argv:
             only = {x.strip() for x in sys.argv[sys.argv.index("--res-id") + 1].split(",") if x.strip()}
         rows = parse_report(sys.argv[2])
-        print(f"{len(rows)} lines in the report; saved {save(rows, only or None)} bills and {save_ads(parse_ads(sys.argv[2]), only or None)} ad lines" + (f" for {len(only)} outlets" if only else ""))
+        print(f"{report_counts(sys.argv[2])}; {len(rows)} lines in the report; saved {save(rows, only or None)} bills and {save_ads(parse_ads(sys.argv[2]), only or None)} ad lines" + (f" for {len(only)} outlets" if only else ""))
     else:
         print("usage: python -m zomato.dining_payouts load <report.xlsx> [--res-id 111,222]")

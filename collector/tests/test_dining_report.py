@@ -53,6 +53,30 @@ class Reading(unittest.TestCase):
         self.assertEqual(job.parse_report(f)[0]["occurred_at"].isoformat(), "2026-11-19T16:55:30+05:30")
 
 
+class Saving(unittest.TestCase):
+    AT = datetime(2026, 11, 8, 2, 0, tzinfo=job.IST)
+
+    def line(self, amount, kind="sale", type="Walk-in & Pay", at=AT):
+        return {**{c: None for c in job.COLS}, "res_id": "1", "transaction_id": "T", "kind": kind, "transaction_type": type, "occurred_at": at, "bill_amount": amount}
+
+    def save(self, rows):
+        cur = mock.MagicMock()
+        cur.fetchall.return_value = []
+        with mock.patch.object(job, "db") as db, mock.patch.object(job, "alerts") as alerts:
+            db.transaction.return_value.__enter__.return_value = cur
+            n = job.save(rows)
+        return n, alerts.incident.called
+
+    def test_lines_that_share_a_bill_number_are_all_kept(self):
+        self.assertEqual(self.save([self.line(500), self.line(-500, kind="refund"), self.line(300, type="Table reservation & Pay"),
+                                    self.line(200, at=self.AT + timedelta(minutes=2))]), (4, False))
+
+    def test_a_repeated_line_is_saved_once_and_an_unclear_one_is_said(self):
+        self.assertEqual(self.save([self.line(500), self.line(500)]), (1, False))
+        self.assertEqual(self.save([self.line(500), self.line(700)]), (1, True))
+        self.assertEqual(self.save([self.line(500, at=None)]), (0, True))
+
+
 class Answer:
     def __init__(self, status, body=None):
         self.status_code, self.body, self.text = status, body, str(body)

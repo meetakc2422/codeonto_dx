@@ -154,7 +154,8 @@ class DiningPayoutTransaction(models.Model):
 
     class Meta:
         db_table = "dining_payout_transactions"
-        constraints = [models.UniqueConstraint(fields=["transaction_id", "res_id"], name="uniq_dining_payout_tx")]
+        # one bill number can have several lines: a sale and its refund, or a booking and a walk-in payment of the same table
+        constraints = [models.UniqueConstraint(fields=["transaction_id", "res_id", "kind", "transaction_type", "occurred_at"], name="uniq_dining_payout_line")]
         indexes = [models.Index(fields=["res_id", "occurred_at"]), models.Index(fields=["outlet", "settlement_status"])]
 
 
