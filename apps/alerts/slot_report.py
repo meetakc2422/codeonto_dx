@@ -38,7 +38,7 @@ WALK_IN = "Walk-in"  # "No booking required" on District. The collector saves it
 MEALS = ("Lunch", "Dinner", "All Day", WALK_IN)
 TEMPLATE, TEMPLATE_DEFAULT = "WHATSAPP_TEMPLATE_DINING_REPORT", "dining_slots_update"
 NOTE = ("Booked is an estimate: the most slots seen for today minus the slots left, so a cancelled booking or a change made by hand moves it too. "
-        "Open: the offer is on, but District shows no slot count for it. Gone: the offer was there earlier today and is not showing now (sold out, switched off or over). "
+        "Open: the offer is on, but District shows no slot count for it. 0: nothing can be booked, because the slots are full or the offer is no longer showing (sold out, switched off or over). "
         "Walk-in offers need no booking and are not part of the lunch and dinner numbers.")
 
 
@@ -58,7 +58,8 @@ def read_times(values) -> str | None:
 
 def outlets_now(now, brands=None) -> list[dict]:
     """Each dining outlet of these brands (None = all): when it was read, and per meal today's offers: still open or not, the slots left
-    (None: no count shown, or no longer offered) and booked."""
+    (None: no count shown; 0 when no longer offered) and booked. Today's offers are read from a week ahead, so a meal whose offers all went
+    before today, with nothing booked, is left out: nothing changed today."""
     qs = BrandOutlet.objects.filter(is_active=True, zomato__is_dining=True, zomato__is_active=True, brand__is_active=True, brand__client__is_active=True,
                                     brand__client__is_demo=False).select_related("brand").order_by("brand__name", "city", "area", "outlet_name")
     if brands is not None:
@@ -81,15 +82,17 @@ def outlets_now(now, brands=None) -> list[dict]:
         at, meals = latest.get(o.zomato_id), {}
         for meal, offer, readings in by_outlet[o.zomato_id] if at else ():
             counts = [(when, left) for when, left in readings if left is not None]
-            m = meals.setdefault(meal, {"open": False, "left": None, "booked": 0, "counted": False, "offers": []})
+            m = meals.setdefault(meal, {"today": False, "open": False, "left": None, "booked": 0, "counted": False, "offers": []})
             if counts:
                 m["counted"] = True
                 m["booked"] += max(left for _, left in counts) - counts[-1][1]
+            m["today"] |= readings[-1][0].astimezone(IST).date() == today
             if readings[-1][0] == at:
                 m["open"] = True
                 m["offers"].append(offer)
                 if counts and counts[-1][0] == at:
                     m["left"] = (m["left"] or 0) + counts[-1][1]
+        meals = {k: m if m["open"] else {**m, "left": 0} for k, m in meals.items() if m["today"] or m["booked"]}
         out.append({"brand": o.brand.name, "name": ", ".join(x for x in (o.area or o.outlet_name, o.city) if x), "read_at": at, "meals": meals, "limits": limits.get(o.id, {}), "eazy": eazy.get(o.id)})
     return out
 
@@ -98,16 +101,14 @@ def _total(rows, meal) -> dict | None:
     got = [r["meals"][meal] for r in rows if meal in r["meals"]]
     if not got:
         return None
-    still = [m["left"] for m in got if m["left"] is not None]
-    return {"left": sum(still) if still else None, "booked": sum(m["booked"] for m in got), "outlets": sum(m["open"] for m in got)}
+    still = [m["left"] for m in got if m["open"] and m["left"] is not None]
+    return {"left": sum(still) if still else None if any(m["open"] for m in got) else 0, "booked": sum(m["booked"] for m in got), "outlets": sum(m["open"] for m in got)}
 
 
 def _said(t: dict | None) -> str:
     if not t:
         return "no booking offers today"
-    if not t["outlets"]:
-        return f"offers no longer showing, {t['booked']} booked"
-    return f"{'no slot count shown' if t['left'] is None else str(t['left']) + ' slots left'}, {t['booked']} booked, {t['outlets']} outlet{'' if t['outlets'] == 1 else 's'} open"
+    return f"{'no slot count shown' if t['left'] is None else str(t['left']) + ' slots left'}, {t['booked']} booked, {t['outlets'] or 'no'} outlet{'' if t['outlets'] == 1 else 's'} open"
 
 
 def _walk_in(m: dict) -> str:
@@ -117,7 +118,7 @@ def _walk_in(m: dict) -> str:
 
 def _outlet_line(r, many) -> str:
     parts = [f"walk-in {_walk_in(m)}" if meal == WALK_IN else
-             f"{meal.lower()} {'no longer showing' if not m['open'] else 'open' if m['left'] is None else str(m['left']) + ' left'}" + (f", {m['booked']} booked" if m["counted"] else "")
+             f"{meal.lower()} {'open' if m['left'] is None else str(m['left']) + ' left'}" + (f", {m['booked']} booked" if m["counted"] else "")
              for meal in MEALS if (m := r["meals"].get(meal))]
     return f"{r['brand'] + ' ' if many else ''}{r['name']}: {'; '.join(parts) or 'no offers today'}"
 
@@ -133,7 +134,7 @@ def compose(now, brands=None, link: str | None = None) -> dict:
     lines = [_outlet_line(r, many) for r in good]
     details = " · ".join(lines)
     if len(details) > 600:  # too many to read in a message: the ones closest to full, the PDF has them all
-        low = sorted((m["left"], r["name"] if not many else f"{r['brand']} {r['name']}", meal.lower()) for r in good for meal, m in r["meals"].items() if m["left"] is not None)[:5]
+        low = sorted((m["left"], r["name"] if not many else f"{r['brand']} {r['name']}", meal.lower()) for r in good for meal, m in r["meals"].items() if m["open"] and m["left"] is not None)[:5]
         details = "Fewest slots left: " + ", ".join(f"{name} {meal} {left}" for left, name, meal in low) if low else "No slot counts are showing now"
     walk = sum(1 for r in good if WALK_IN in r["meals"] and r["meals"][WALK_IN]["open"])
     if walk:
@@ -157,10 +158,13 @@ def build_pdf(c: dict) -> bytes:
              ("FONT", (0, 1), (-1, 1), FS, 8), ("TEXTCOLOR", (0, 1), (-1, 1), SOFT), ("BACKGROUND", (0, 1), (-1, 1), PANEL),
              ("LINEBELOW", (0, 2), (-1, -1), 0.5, RULE), *(("LINEBEFORE", (x, 0), (x, -1), 0.5, RULE) for x in (3, 5, 8))]
     for i, r in enumerate(c["rows"], 2):
-        offers = [f"{meal}: {', '.join(m['offers']) or 'offer no longer showing'}" for meal in MEALS if meal != WALK_IN and (m := r["meals"].get(meal))]
+        booking = [(meal, r["meals"][meal]) for meal in MEALS if meal != WALK_IN and meal in r["meals"]]
+        offers = [f"{meal}: {', '.join(m['offers'])}" for meal, m in booking if m["open"]]
+        if over := [meal.lower() for meal, m in booking if not m["open"]]:
+            offers.append(f"Offer no longer showing: {', '.join(over)}")
         if r["read_at"] and not r["meals"]:
             offers = ["No offers today"]
-        if (whole := r["meals"].get("All Day")) and whole["left"] is not None:
+        if (whole := r["meals"].get("All Day")) and whole["open"] and whole["left"] is not None:
             offers.append(f"All day {whole['left']} left, {whole['booked']} booked")
         name = f'<font name="{FB}">{escape((r["brand"] + " · " if many else "") + r["name"])}</font>' + (f'<br/><font size="7.5" color="#6B7280">{escape(" · ".join(offers))}</font>' if offers else "")
         cells = []
@@ -168,8 +172,8 @@ def build_pdf(c: dict) -> bytes:
             m = r["meals"].get(meal)
             if meal == WALK_IN:
                 cells.append(_p(escape(", ".join(m["offers"]) or "–"), 8, lead=10, alignment=2) if m else "–")
-            cells += ["–", "–"] if not m else ["Gone" if not m["open"] else "Open" if m["left"] is None else str(m["left"]), str(m["booked"]) if m["counted"] else "–"]
-            if m and m["left"] is not None and (m["left"] == 0 or m["left"] < (r["limits"].get(meal) or 0)):
+            cells += ["–", "–"] if not m else ["Open" if m["left"] is None else str(m["left"]), str(m["booked"]) if m["counted"] else "–"]
+            if m and m["open"] and m["left"] is not None and (m["left"] == 0 or m["left"] < (r["limits"].get(meal) or 0)):
                 style += [("TEXTCOLOR", (x, i), (x, i), BAD), ("FONT", (x, i), (x, i), FB, 9)]
         data.append([_p(name, 9, lead=11.5), *cells, f"{r['read_at'].astimezone(IST):%I:%M %p}".lstrip("0") if r["read_at"] else "Not read"])
     total = []
@@ -178,7 +182,7 @@ def build_pdf(c: dict) -> bytes:
         t = _total(good, meal)
         if meal == WALK_IN:
             total.append(f"{t['outlets']} outlet{'' if t['outlets'] == 1 else 's'}" if t else "–")
-        total += ["–", "–"] if not t else ["Gone" if not t["outlets"] else "Open" if t["left"] is None else str(t["left"]), str(t["booked"])]
+        total += ["–", "–"] if not t else ["Open" if t["left"] is None else str(t["left"]), str(t["booked"])]
     data.append(["Total", *total, ""])
     style += [("FONT", (0, -1), (-1, -1), FB, 9), ("BACKGROUND", (0, -1), (-1, -1), PANEL)]
     story = [_p(f'<font name="{FB}">Codeonto</font> <font color="#6B7280">· Dining slots for today · {escape(c["when"])}</font>', 9.5), Spacer(1, 8),

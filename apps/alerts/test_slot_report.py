@@ -65,8 +65,22 @@ class SlotReportTests(TestCase):
         self.read("1", at(17), 12, 20)
         self.read("1", at(19, 50), None, 11)
         p = sr.compose(at(20), (self.coffee.id,))["params"]
-        self.assertEqual(p[1:3], ["offers no longer showing, 8 booked", "11 slots left, 9 booked, 1 outlet open"])
+        self.assertEqual(p[1:3], ["0 slots left, 8 booked, no outlets open", "11 slots left, 9 booked, 1 outlet open"])
         self.assertIn("Not read lately, so not counted: Indiranagar", p[3])
+
+    def test_an_offer_that_went_today_is_0_and_one_that_went_before_today_is_not_shown(self):
+        self.read("1", at(10) - timedelta(2), 20, 20)  # seen two days ago for today: lunch was removed since, with nothing booked
+        self.read("1", at(10), None, 20)
+        self.read("1", at(14, 55), 5, 5, day=DAY + timedelta(1))
+        self.read("2", at(10) - timedelta(2), 20)  # lunch went before today too, but 7 are booked
+        self.read("2", at(10) - timedelta(1), 13)
+        self.read("2", at(14, 55), None, 12)
+        a, b = sr.outlets_now(at(15), (self.coffee.id,))
+        self.assertEqual({k: (m["left"], m["booked"], m["open"]) for k, m in a["meals"].items()}, {"Dinner": (0, 0, False)})
+        self.assertEqual({k: (m["left"], m["booked"], m["open"]) for k, m in b["meals"].items()}, {"Lunch": (0, 7, False), "Dinner": (12, 0, True)})
+        c = sr.compose(at(15), (self.coffee.id,))
+        self.assertEqual(c["params"][1:3], ["0 slots left, 7 booked, no outlets open", "12 slots left, 0 booked, 1 outlet open"])
+        self.assertTrue(sr.build_pdf(c).startswith(b"%PDF"))
 
     def test_walk_in_offers_show_with_or_without_a_slot_count(self):
         walk = lambda rid, when, left: Offer.objects.create(res_id=rid, taken_at=when, for_date=DAY, meal_time="Lunch", offer="FLAT 10% OFF", window="No booking required", slots_left=left)
