@@ -1723,6 +1723,20 @@ function ratingsXlsxUrl() {
   return url.pathname + url.search;
 }
 
+// saves the file a link gives, under the name the server chose; the button waits meanwhile, and a failure says why instead of doing nothing
+async function downloadFile(btn, url) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    const res = await apiFetch(url);
+    if (!res.ok) throw userError(res.status === 401 ? "You've been signed out. Please sign in again, then export." : friendlyStatus(res.status, await res.json().catch(() => null)));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "payouts";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (e) { toast(userMessage(e)); }
+  btn.disabled = false; btn.textContent = label;
+}
+
 // the file for exactly what the list shows now: the same filters the list sends, no paging
 async function downloadXlsx(btn, path, params, name) {
   const label = btn.textContent; btn.disabled = true; btn.textContent = "Preparing…";
@@ -3123,7 +3137,7 @@ async function renderReconciliation(page) {
     const ticked = statements.groups.flatMap((g) => g.cycles.filter((c) => !stmtSel.get(stmtKey(g))?.has(c.id)).map((c) => c.id));
     if (!ticked.length) return toast(statements.groups.length ? "Tick at least one payout cycle first" : "There are no payouts to export for these filters");
     if (off) url.searchParams.set("cycles", ticked.join(","));
-    location.href = url;
+    downloadFile(b, url);
   }));
   page.querySelectorAll("[data-payout-issue]").forEach((b) => b.addEventListener("click", () => {
     payoutFilters.issue = payoutFilters.issue === b.dataset.payoutIssue ? "" : b.dataset.payoutIssue;
