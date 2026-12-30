@@ -3183,7 +3183,7 @@ async function renderReconciliation(page) {
   const exportUrl = new URL(`${API}/brands/${state.brandId}/payouts/export`, location.origin);
   Object.entries(listParams).forEach(([k, v]) => { if (v !== "" && v != null) exportUrl.searchParams.set(k, v); });
   const combinedXlsx = new URL(`${API}/brands/${state.brandId}/payouts/combined/xlsx`, location.origin);
-  Object.entries(listParams).forEach(([k, v]) => { if (v !== "" && v != null) combinedXlsx.searchParams.set(k, v); });
+  Object.entries({ ...listParams, basis: payoutFilters.basis }).forEach(([k, v]) => { if (v !== "" && v != null) combinedXlsx.searchParams.set(k, v); });
   // what is narrowing the list, said above it so an empty or short list is never a surprise
   const filtered = [
     payoutFilters.issue && `<b>${esc((summary.issues.find((i) => i.code === payoutFilters.issue) || {}).label || payoutFilters.issue)}</b>`,
@@ -3213,11 +3213,14 @@ async function renderReconciliation(page) {
       <summary class="rc-comb-sum"><div class="rc-comb-title"><b>Combined statement</b><span class="muted">${plural(combined.total.payouts, "payout")} · ${inr.format(combined.total.orders)} orders matching these filters</span></div>
         <div class="rc-comb-stats"><div><small>Net payout</small><b>${rupees(combined.total.net_payout)}</b></div><div class="paid"><small>Paid</small><b>${rupees(combined.total.paid)}</b></div><div class="due"><small>To be paid</small><b>${rupees(combined.total.to_be_paid)}</b></div></div>
         <span class="rc-comb-open"><span class="o1">Open details</span><span class="o2">Close details</span></span></summary>
-      <p style="margin:10px 0 6px"><a class="btn light" href="${combinedXlsx}" download>Export Excel</a></p>
+      <div class="an-bar" style="margin:12px 16px 10px"><a class="btn light" href="${combinedXlsx}" download>Export Excel</a><button type="button" class="btn light" id="combinedPdf">Export PDF</button>
+        <div class="segmented">${[["net", "% of net sales"], ["gross", "% of gross sales"]].map(([v, l]) => `<button type="button" data-abasis="${v}" class="${payoutFilters.basis === v ? "active" : ""}">${l}</button>`).join("")}</div>
+        <span class="muted">${payoutFilters.basis === "gross" ? "Gross sales is before the restaurant's discounts." : "Net sales is after the restaurant's discounts."} The exports follow this.</span></div>
       <div class="payout-combined-grid">${combined.platforms.map((p) => `<div>
         <h4><span class="rc-plat ${p.platform === "swiggy" ? "swiggy" : "zomato"}">${p.platform === "swiggy" ? "Swiggy" : "Zomato"}</span> <span class="muted">· ${plural(p.payouts, "payout")} · ${plural(p.outlets, "outlet")} · ${inr.format(p.orders)} orders</span></h4>
-        <table class="payout-statement"><tbody>${(() => { const base = stmtBase(p.sections); return p.sections.map((sec) => `${commRow(p.platform, sec.id, p.commissionable)}<tr class="section"><td>${esc(sec.label)}</td><td>${rupees(sec.value)}</td></tr>
-          ${sec.items.map((i) => `<tr><td class="muted">${esc(i.label)}</td><td class="muted">${rupees(i.value)}</td></tr>`).join("")}`).join("") + `<tr class="section total"><td>Net payout</td><td>${rupees(p.net_payout)}</td></tr>`; })()}</tbody></table></div>`).join("")}</div>
+        <table class="payout-statement"><tbody>${(() => { const pct = (v, of) => { const base = of[stmtBasis()]; return `<td class="pd-pct">${base ? `<span class="pct">${(100 * Math.abs(v) / base).toFixed(2)}%</span>` : ""}</td>`; };
+          return p.sections.map((sec) => `${commRow(p.platform, sec.id, p.commissionable).replace("</tr>", "<td></td></tr>")}<tr class="section"><td>${esc(sec.label)}</td><td class="pc-amt">${rupees(sec.value)}</td>${pct(sec.value, sec)}</tr>
+          ${sec.items.map((i) => `<tr><td class="muted">${esc(i.label)}</td><td class="muted pc-amt">${rupees(i.value)}</td>${pct(i.value, sec)}</tr>`).join("")}`).join("") + `<tr class="section total"><td>Net payout</td><td class="pc-amt">${rupees(p.net_payout)}</td>${pct(p.net_payout, p)}</tr>`; })()}</tbody></table></div>`).join("")}</div>
       <p class="muted" style="margin:8px 0 0">Adds up every payout matching the filters (dates, outlets, platform, status, search), the same ones the list and the CSV use. Zomato and Swiggy statements are laid out differently, so each is combined on its own.</p>
     </details>` : ""}
     <div class="card so-list">
@@ -3272,6 +3275,7 @@ async function renderReconciliation(page) {
   }));
   page.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => { payoutFilters.view = b.dataset.view; renderReconciliation(page); }));
   if (statements) wireStatementBlocks(page, statements.groups);
+  $("#combinedPdf")?.addEventListener("click", (e) => downloadFile(e.currentTarget, new URL(combinedXlsx.href.replace("/combined/xlsx", "/combined/pdf"))));
   $("#analyticsPdf")?.addEventListener("click", (e) => downloadFile(e.currentTarget, new URL(analyticsXlsx.href.replace("/analytics/xlsx", "/analytics/pdf"))));
   $("#payoutHyper")?.addEventListener("change", (e) => { payoutFilters.hyperpure = e.target.checked; e.target.disabled = true; renderReconciliation(page); });
   $("#combinedBox")?.addEventListener("toggle", (e) => { payoutFilters.combinedOpen = e.target.open; });
@@ -3344,10 +3348,6 @@ const pdBase = (d) => (payoutFilters.basis === "gross" ? d.gross_base : d.net_ba
 const pdShare = (v, d) => (Number(v) && pdBase(d) ? `${(100 * Math.abs(Number(v)) / pdBase(d)).toFixed(1)}%` : "");
 const pdPct = (v, d) => `<td class="pd-pct"><span class="pct" data-share="${Number(v) || 0}">${pdShare(v, d)}</span></td>`;
 const pdNote = (d) => (payoutFilters.basis === "gross" ? `Gross sales ${rupees(d.gross_base)}: before the restaurant's discounts` : `Net sales ${rupees(d.net_base)}: after the restaurant's discounts`);
-function stmtBase(sections) {
-  const s = sections.find((x) => /^net order value/i.test(x.label || "")) || sections.find((x) => /^(total_order_value|total_customer_paid|gross_order_value)$/.test(x.id || ""));
-  return s ? Math.abs(Number(s.value)) || null : null;
-}
 
 // ---------- alert settings: who gets WhatsApp / email alerts, for which outlets and alert types ----------
 async function renderAlertSettings(page, clientId) {

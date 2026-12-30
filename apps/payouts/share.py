@@ -18,7 +18,7 @@ from apps.metrics.report import keep_shared_pdf
 from apps.outlets.access import get_brand
 
 from . import payout_pdf as paper
-from .api import (HYPERPURE_NOTE, _analytics, _analytics_platform, _dec, _is_due, _is_paid,
+from .api import (HYPERPURE_NOTE, _analytics, _combine, _analytics_platform, _dec, _is_due, _is_paid,
                   _layout_key, _layouts, _listed, _pick_layout, _sales_base, _statement_groups, _without_hyperpure)
 
 
@@ -199,6 +199,43 @@ def payout_book_pdf(request, brand_id):
         return Response({"detail": "There are no payouts for these filters."}, status=400)
     brand = get_brand(request.user, brand_id)
     return _download(build_statement_pdf(f"{brand.name} - Payout statement", brand.name, _period(start, end), groups, request.query_params.get("basis")), brand, "statement", end)
+
+
+def build_combined_pdf(title: str, name: str, period: str, per: list[dict], basis: str | None, only: str = "") -> bytes:
+    """The combined statement on paper, a page for each app: every payout added up line by line, with its share of net or gross sales.
+    per: api._combine(..., exact=True, shares=True). only: what narrows the payouts ("paid payouts"), said under the table."""
+    key, sales, sheets = ("gross_base", "gross", []) if basis == "gross" else ("net_base", "net", [])
+    for p in per:
+        cell = lambda v, of: [(_rupees(v), f"{100 * abs(v) / of[key]:.2f}%" if of[key] else "")]
+        count = lambda n, word: f"{look.indian(n)} {word}{'' if n == 1 else 's'}"
+        rows = [("orders", "Total orders", [(look.indian(p["orders"]), "")])]
+        for sec in p["sections"]:
+            rows.append(("section", sec["label"], cell(sec["value"], sec)))
+            rows += [("item", it["label"], cell(it["value"], sec)) for it in sec["items"]]
+        rows += [("net", "Net payout", cell(p["net_payout"], p)), ("orders", "of which paid", [(_rupees(p["paid"]), "")]), ("orders", "of which to be paid", [(_rupees(p["to_be_paid"]), "")])]
+        note = [f"Percentages are of {sales} sales{' (before the restaurant discounts)' if key == 'gross_base' else ''}."]
+        if p["commissionable"] and p["platform"] == "zomato":
+            note.append(f"The service fee is charged on a commissionable value of {_rupees(p['commissionable'])}.")
+        if only:
+            note.append(f"Only {only} are added up here.")
+        sheets.append(paper.Sheet(p["platform"], "Combined statement", name, period, [(count(p["outlets"], "outlet"), count(p["payouts"], "payout"), "")], rows, " ".join(note)))
+    return paper.build(title, sheets, upright=True)
+
+
+@api_view(["GET"])
+def payout_combined_pdf(request, brand_id):
+    """The combined statement as a PDF to download. Same payouts as the screen; ?basis=gross takes the percentages of gross sales."""
+    try:
+        listed, (start, end) = _listed(request, brand_id), _dates(request)
+    except ValueError:
+        return Response({"detail": "Dates must look like 2026-11-20"}, status=400)
+    if not listed:
+        return Response({"detail": "There are no payouts for these filters."}, status=400)
+    brand, qp = get_brand(request.user, brand_id), request.query_params
+    kind = {"paid": "paid payouts", "to_be_paid": "payouts still to be paid", "issues": "payouts to check"}.get(qp.get("status"), "payouts to check" if qp.get("issue") else "")
+    only = f"{kind or 'payouts'} matching the search “{qp['q'].strip()}”" if (qp.get("q") or "").strip() else kind
+    pdf = build_combined_pdf(f"{brand.name} - Combined statement", brand.name, _period(start, end), _combine((c for c, _ in listed), exact=True, shares=True), qp.get("basis"), only)
+    return _download(pdf, brand, "combined-statement", end)
 
 
 def _period(start: date, end: date) -> str:

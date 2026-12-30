@@ -61,6 +61,26 @@ class PayoutTests(TestCase):
         self.assertEqual((s["with_issues"], s["discrepancy_total"], s["take_rate"]), (2, 100.0, 15.0))
         self.assertEqual({i["code"]: i["count"] for i in s["issues"]}, {"payout_mismatch": 1, "overdue": 1})
 
+    def test_combined_statement_shares_of_net_and_gross_sales(self):
+        import io
+        from openpyxl import load_workbook
+        PayoutCycle.objects.filter(outlet__brand=self.brand).update(breakdown=[
+            {"id": "total_order_value", "label": "Net order value (A)", "value": 1200.0, "items": [{"label": "Item subtotal", "value": 1500.0}, {"label": "Restaurant discount (Promos)", "value": -300.0}]},
+            {"id": "service_fee", "label": "Service fee", "value": -240.0, "items": []}])
+        one = PayoutCycle.objects.filter(outlet__brand=self.brand).first()  # a line only one payout has is a share of that payout's sales
+        one.breakdown = [*one.breakdown, {"id": "hyperpure", "label": "Hyperpure", "value": -120.0, "items": []}]
+        one.save()
+        p = self.get(self.owner, "combined").json()["platforms"][0]
+        sec = {s["id"]: s for s in p["sections"]}
+        self.assertEqual((p["net_base"], p["gross_base"], p["sections"][0]["label"], p["sections"][0]["value"]), (4800.0, 6000.0, "Gross sales", 6000.0))
+        self.assertEqual((sec["service_fee"]["value"], sec["service_fee"]["net_base"], sec["hyperpure"]["net_base"], sec["hyperpure"]["gross_base"]), (-960.0, 4800.0, 1200.0, 1500.0))
+        for basis, fee in (("net", 0.2), ("gross", 0.16)):
+            rows = {r[0]: r for r in load_workbook(io.BytesIO(self.get(self.owner, "combined/xlsx", basis=basis).content)).worksheets[0].iter_rows(min_row=4, values_only=True)}
+            self.assertEqual((rows["Service fee"][2], rows[None if None in rows else ""][2]), (fee, f"% of {basis} sales"))
+            r = self.get(self.owner, "combined/pdf", basis=basis)
+            self.assertEqual((r.status_code, r.content[:4]), (200, b"%PDF"))
+        self.assertEqual(self.get(self.owner, "combined/pdf", start="2020-01-01", end="2020-01-02").status_code, 400)
+
     def test_commissionable_value_shows_in_summary_cycle_and_combined(self):
         s = self.get(self.owner, "summary").json()
         self.assertEqual((s["commissionable_total"], s["service_fee_total"]), (4000.0, 600.0))

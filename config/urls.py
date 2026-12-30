@@ -202,6 +202,7 @@ api = [
     path("brands/<int:brand_id>/payouts/cycles", payouts.payout_cycles),
     path("brands/<int:brand_id>/payouts/combined", payouts.payout_combined),
     path("brands/<int:brand_id>/payouts/combined/xlsx", payouts.payout_combined_xlsx),
+    path("brands/<int:brand_id>/payouts/combined/pdf", payout_share.payout_combined_pdf),
     path("brands/<int:brand_id>/payouts/export", payouts.payout_export),
     path("brands/<int:brand_id>/payouts/share", payout_share.payout_share),
     path("brands/<int:brand_id>/payouts/statements", payouts.payout_statements),

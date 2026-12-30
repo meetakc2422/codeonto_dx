@@ -2240,3 +2240,6 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .bp-brand[open] > summary::before { transform: rotate(90deg); }
 .bp-brand .bp-name { font-size: 17px; font-weight: 700; }
 .bp-brand > summary .btn-row { margin-left: auto; }
+/* Reconciliation, combined statement: amounts and their share of sales in columns of their own */
+.payout-combined .payout-statement td.pc-amt, .payout-combined .payout-statement .comm-row td:nth-child(2) { text-align: right; white-space: nowrap; }
+.payout-combined .payout-statement td.pd-pct { width: 78px; padding-left: 0; } .payout-combined .pct { margin: 0; }

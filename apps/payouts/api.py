@@ -187,9 +187,12 @@ def _dec(v) -> Decimal:
         return Decimal(0)
 
 
-def _combine(cycles, exact: bool = False) -> list[dict]:
+def _combine(cycles, exact: bool = False, shares: bool = False) -> list[dict]:
     """One combined statement per platform: every section and line added up exactly (Decimal), in the order the
-    platform shows them. Zomato and Swiggy statements are laid out differently, so they're never mixed."""
+    platform shows them. Zomato and Swiggy statements are laid out differently, so they're never mixed.
+    shares=True adds what the percentages are taken of, net and gross sales (`net_base`, `gross_base`), to the platform and to each
+    section: a section's is the sales of the payouts whose statement has it, as Zomato has changed its lines over time. It also
+    puts a Gross sales row first where the statements have no such line."""
     out = {}
     for c in cycles:
         p = out.setdefault(c.platform_id, {"platform": c.platform_id, "payouts": 0, "outlets": set(), "orders": 0,
@@ -211,20 +214,31 @@ def _combine(cycles, exact: bool = False) -> list[dict]:
             for it in sec.get("items") or []:
                 pi = ps["items"].setdefault(it.get("label") or "", Decimal(0))
                 ps["items"][it.get("label") or ""] = pi + _dec(it.get("value"))
+        if shares:
+            net_sales, gross_sales = _sales_base(c) or Decimal(0), _sales_base(c, "gross") or Decimal(0)
+            has = {sec.get("id") or sec.get("label") for sec in c.breakdown or []}
+            if gross_sales and not _has_gross_line(c):
+                row = p["sections"].setdefault(GROSS_ROW, {"id": GROSS_ROW, "label": GROSS_LABEL, "value": Decimal(0), "items": {}})
+                row["value"] += gross_sales
+                has.add(GROSS_ROW)
+            for d in (p, *(p["sections"][k] for k in has)):
+                d["net_base"], d["gross_base"] = d.get("net_base", 0) + net_sales, d.get("gross_base", 0) + gross_sales
     q = (lambda d: d.quantize(Decimal("0.01"))) if exact else (lambda d: float(d.quantize(Decimal("0.01"))))
-    return [{"platform": p["platform"], "payouts": p["payouts"], "outlets": len(p["outlets"]), "orders": p["orders"],
+    bases = lambda d: {k: q(d[k]) if d.get(k) else None for k in ("net_base", "gross_base")} if shares else {}
+    first = lambda p: sorted(p["sections"].values(), key=lambda s: s["id"] != GROSS_ROW)
+    return [{**bases(p), "platform": p["platform"], "payouts": p["payouts"], "outlets": len(p["outlets"]), "orders": p["orders"],
              "net_payout": q(p["net_payout"]), "paid": q(p["paid"]), "to_be_paid": q(p["to_be_paid"]),
              "commissionable": q(p["commissionable"]) if p["commissionable"] else None,
-             "sections": [{"id": s["id"], "label": s["label"], "value": q(s["value"]),
+             "sections": [{**bases(s), "id": s["id"], "label": s["label"], "value": q(s["value"]),
                            "items": [{"label": k, "value": q(v)} for k, v in s["items"].items() if v]}
-                          for s in p["sections"].values()]}
+                          for s in first(p)]}
             for p in sorted(out.values(), key=lambda p: p["platform"])]
 
 
 @api_view(["GET"])
 def payout_combined(request, brand_id):
     """The listed payouts added up: per platform statement, plus totals across platforms."""
-    per = _combine(c for c, _ in _listed(request, brand_id))
+    per = _combine((c for c, _ in _listed(request, brand_id)), shares=True)
     total = {k: round(sum(p[k] for p in per), 2) for k in ("net_payout", "paid", "to_be_paid")}
     return Response({"platforms": per, "total": {**total, "payouts": sum(p["payouts"] for p in per), "orders": sum(p["orders"] for p in per)}})
 
@@ -239,7 +253,8 @@ def _net_order_base(sections) -> float | None:
 @api_view(["GET"])
 def payout_combined_xlsx(request, brand_id):
     """The combined statement as Excel: one sheet per platform (every section and line, exact sums), then a sheet
-    listing the payouts it adds up, with a total row that equals the statement's net payout."""
+    listing the payouts it adds up, with a total row that equals the statement's net payout. ?basis=gross takes the percentages of
+    gross sales instead of net sales."""
     import io
 
     from django.http import HttpResponse
@@ -248,7 +263,8 @@ def payout_combined_xlsx(request, brand_id):
     from openpyxl.styles import Font, PatternFill
 
     listed = _listed(request, brand_id)
-    per = _combine((c for c, _ in listed), exact=True)
+    per = _combine((c for c, _ in listed), exact=True, shares=True)
+    basis = "gross" if request.query_params.get("basis") == "gross" else "net"
     wb = Workbook()
     wb.remove(wb.active)
     bold, fill, money = Font(bold=True), PatternFill("solid", fgColor="E8EEF6"), '#,##0.00;[Red]-#,##0.00'
@@ -261,18 +277,17 @@ def payout_combined_xlsx(request, brand_id):
         ws["A1"].font = Font(bold=True, size=12)
         ws.append([f"{p['payouts']} payouts · {p['outlets']} outlets · {p['orders']} orders"])
         ws.append([])
-        base = _net_order_base(p["sections"])  # every line as a share of the net order value, like Zomato's payout analytics
-        share = lambda v: (abs(float(v)) / base) if base else None
-        ws.append(["", "Amount", "% of net order value"])
+        share = lambda v, of: float(abs(v) / of[f"{basis}_base"]) if of[f"{basis}_base"] else None
+        ws.append(["", "Amount", f"% of {basis} sales"])
         for cell in ws[ws.max_row]:
             cell.font = bold
         for sec in p["sections"]:
-            ws.append([sec["label"], sec["value"], share(sec["value"])])
+            ws.append([sec["label"], sec["value"], share(sec["value"], sec)])
             for cell in ws[ws.max_row]:
                 cell.font = bold
             for it in sec["items"]:
-                ws.append([f"    {it['label']}", it["value"], share(it["value"])])
-        ws.append(["Net payout", p["net_payout"], share(p["net_payout"])])
+                ws.append([f"    {it['label']}", it["value"], share(it["value"], sec)])
+        ws.append(["Net payout", p["net_payout"], share(p["net_payout"], p)])
         for cell in ws[ws.max_row]:
             cell.font, cell.fill = bold, fill
         ws.append(["  of which paid", p["paid"]])
