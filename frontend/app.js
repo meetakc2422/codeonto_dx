@@ -3063,7 +3063,7 @@ async function renderReconciliation(page) {
         <label class="payout-date">To <input id="payoutTo" type="date" value="${range().end}" max="${isoDate(new Date())}"></label>
         <input id="payoutSearch" type="search" placeholder="Search outlet or UTR…" value="${esc(payoutFilters.q)}">
         <div class="segmented" id="payoutView">${[["list", "List"], ["statements", "Statement view"], ["analytics", "Analytics"]].map(([v, l]) => `<button data-view="${v}" class="${payoutFilters.view === v ? "active" : ""}">${l}</button>`).join("")}</div>
-        ${payoutFilters.view === "statements" ? '<button class="btn blue" id="exportBook">Export Book</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>`}
+        ${payoutFilters.view === "statements" ? '<button type="button" class="btn blue" data-book="book" title="Excel, one sheet per outlet">Export Book</button><button type="button" class="btn light" data-book="book/pdf">Export PDF</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>`}
         <div class="segmented" id="payoutStatus">${[["", "All"], ["issues", "To check"], ["paid", "Paid"], ["to_be_paid", "To be paid"]]
           .map(([v, l]) => `<button data-v="${v}" class="${payoutFilters.status === v ? "active" : ""}">${l}</button>`).join("")}</div>
       </div>
@@ -3116,13 +3116,15 @@ async function renderReconciliation(page) {
   $("#payoutShare")?.addEventListener("click", () => sharePayouts(payoutFilters.view === "analytics"
     ? { ...listParams, view: "analytics", aplatform: analytics?.platform, alayout: analytics?.layout, basis: payoutFilters.basis }
     : listParams));
-  $("#exportBook")?.addEventListener("click", () => {
-    const url = new URL(`${API}/brands/${state.brandId}/payouts/book`, location.origin);
+  page.querySelectorAll("[data-book]").forEach((b) => b.addEventListener("click", () => {
+    const url = new URL(`${API}/brands/${state.brandId}/payouts/${b.dataset.book}`, location.origin);
     Object.entries(listParams).forEach(([k, v]) => { if (v !== "" && v != null) url.searchParams.set(k, v); });
     const off = [...stmtSel.values()].reduce((n, set) => n + set.size, 0);
-    if (off) url.searchParams.set("cycles", statements.groups.flatMap((g) => g.cycles.filter((c) => !stmtSel.get(stmtKey(g))?.has(c.id)).map((c) => c.id)).join(","));
+    const ticked = statements.groups.flatMap((g) => g.cycles.filter((c) => !stmtSel.get(stmtKey(g))?.has(c.id)).map((c) => c.id));
+    if (!ticked.length) return toast(statements.groups.length ? "Tick at least one payout cycle first" : "There are no payouts to export for these filters");
+    if (off) url.searchParams.set("cycles", ticked.join(","));
     location.href = url;
-  });
+  }));
   page.querySelectorAll("[data-payout-issue]").forEach((b) => b.addEventListener("click", () => {
     payoutFilters.issue = payoutFilters.issue === b.dataset.payoutIssue ? "" : b.dataset.payoutIssue;
     if (payoutFilters.issue) payoutFilters.status = "";

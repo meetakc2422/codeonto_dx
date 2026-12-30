@@ -59,3 +59,47 @@ class PayoutShareTests(TestCase):
         self.assertEqual(self.api.post(f"{self.url}?start=2025-01-01&end=2025-01-31").status_code, 400)
         self.api.force_authenticate(get_user_model().objects.create_user("stranger", password="x"))
         self.assertIn(self.api.post(self.url).status_code, (403, 404))
+
+
+class StatementPdfTests(TestCase):
+    def setUp(self):
+        self.brand = Brand.objects.create(client=Client.objects.create(name="T"), name="Statement & Co", industry=Industry.objects.first())
+        outlet = BrandOutlet.objects.create(brand=self.brand, outlet_name="A & B <Road>", city="Delhi")
+        self.cycles = [PayoutCycle.objects.create(
+            outlet=outlet, platform_id="swiggy", start_date=date(2026, 11, 1 + i), end_date=date(2026, 11, 1 + i), status="PAID", net_payout=Decimal("60.40"), order_count=2,
+            utr=f"UTR<{i}>", fetched_at=timezone.now(),
+            breakdown=[{"id": "total_customer_paid", "label": "(A) Total Customer Paid", "value": 100, "items": [{"label": "Item Total", "value": 100}, {"label": "Nothing", "value": 0}]}]
+            + ([{"id": "fees", "label": "(B) Total Fees", "value": -39.6, "items": []}] if i else [])) for i in range(9)]
+        self.api = APIClient()
+        self.api.force_authenticate(get_user_model().objects.create_user("ops2", password="x", is_staff=True))
+        self.url = f"/api/brands/{self.brand.id}/payouts/book/pdf?start=2026-11-01&end=2026-11-30"
+
+    def groups(self, only=None):
+        from .api import _statement_groups
+        return _statement_groups(list(PayoutCycle.objects.select_related("outlet")), only)
+
+    def test_cycles_spill_onto_a_second_page_that_adds_all_of_them_up(self):
+        first, last = share.statement_pages(self.groups()[0])
+        self.assertEqual((len(first["cycles"]), first["combined"], len(last["cycles"]), last["combined"]), (7, False, 2, True))
+        self.assertEqual(last["rows"][0][1], ["Total orders", "2", "2", "18"])
+        self.assertTrue(last["rows"][-1][1][-1].endswith("544"), last["rows"][-1])  # 9 x 60.40 added before rounding
+        labels = [r[0] for _, r in first["rows"]]
+        self.assertIn("Item Total", labels)
+        self.assertNotIn("Nothing", labels)
+        self.assertEqual(next(r for _, r in first["rows"] if r[0] == "(B) Total Fees")[1], "-")  # the first cycle has no such line
+
+    def test_only_ticked_cycles_and_no_combined_column_for_one(self):
+        page, = share.statement_pages(self.groups({self.cycles[3].id})[0])
+        self.assertEqual(([c.id for c in page["cycles"]], page["combined"]), ([self.cycles[3].id], False))
+        with mock.patch.object(share, "build_statement_pdf", return_value=b"%PDF") as build:
+            self.api.get(f"{self.url}&cycles={self.cycles[3].id},{self.cycles[4].id}")
+        self.assertEqual([c.id for c in build.call_args.args[2][0]["cycles"]], [self.cycles[3].id, self.cycles[4].id])
+
+    def test_the_download_is_a_pdf_and_needs_access(self):
+        got = self.api.get(self.url)
+        self.assertEqual((got.status_code, got["Content-Type"], got.content[:4]), (200, "application/pdf", b"%PDF"))
+        self.assertIn("statement---co-payout-statement-2026-11-30.pdf", got["Content-Disposition"])
+        self.assertEqual(self.api.get(self.url.replace("2026-11", "2025-11")).status_code, 400)
+        self.assertEqual(self.api.get(self.url.replace("start=2026-11-01", "start=x")).status_code, 400)
+        self.api.force_authenticate(get_user_model().objects.create_user("stranger2", password="x"))
+        self.assertIn(self.api.get(self.url).status_code, (403, 404))
