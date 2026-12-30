@@ -223,7 +223,7 @@ class AnalyticsLayoutTests(TestCase):
         d = self.get(alayout="net order value")
         self.assertEqual(d["total"]["orders"], 12)
         self.assertEqual(d["total"]["cycles"], 2)
-        self.assertEqual([s["label"] for s in d["sections"]], ["Net order value (A)", "Additions (B)"])
+        self.assertEqual([s["label"] for s in d["sections"]], ["Gross sales", "Net order value (A)", "Additions (B)"])
 
     def test_an_unknown_layout_falls_back_to_the_newest(self):
         self.assertEqual(self.get(alayout="nonsense")["layout"], "gross order value")

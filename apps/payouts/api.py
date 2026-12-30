@@ -396,6 +396,9 @@ def _statement_groups(cycles, only_ids: set | None = None) -> list[dict]:
     out = []
     for g in groups.values():
         g["cycles"].sort(key=lambda c: (c.start_date, c.end_date))
+        gross = {c.id: v for c in g["cycles"] if not _has_gross_line(c) and (v := _sales_base(c, "gross"))}
+        if gross:
+            g["rows"] = {GROSS_ROW: {"id": GROSS_ROW, "label": GROSS_LABEL, "values": gross, "items": {}}, **g["rows"]}
         out.append(g)
     out.sort(key=lambda g: ((g["outlet"].city or ""), g["outlet"].area or g["outlet"].outlet_name, g["platform"]))
     return out
@@ -647,6 +650,13 @@ def _is_gross_section(s) -> bool:
     return s["id"] in _GROSS_IDS or (s["label"] or "").lower().startswith("gross order value")
 
 
+GROSS_ROW, GROSS_LABEL = "gross_sales_added", "Gross sales"  # our own first row where the statement has no gross line (Swiggy, Zomato's older layout)
+
+
+def _has_gross_line(c) -> bool:
+    return any(_is_gross_section({"id": s.get("id") or "", "label": s.get("label") or ""}) for s in c.breakdown or [])
+
+
 def _sales_base(c, basis: str | None = "net") -> Decimal | None:
     """What one payout's percentages are taken of: its net sales, or its gross sales (before the restaurant's discounts). The same two
     figures as in the analytics view."""
@@ -718,8 +728,12 @@ def _analytics(cycles, platform: str) -> dict:
                 "values": {sid: {"value": float(v["value"].quantize(Decimal("0.01"))),
                                  "items": {k: float(x.quantize(Decimal("0.01"))) for k, x in v["items"].items()}} for sid, v in col["sections"].items()}}
 
-    columns = sorted((finish(c) for c in cols.values()), key=lambda c: (-c["orders"], c["name"]))
-    return {"platform": platform, "sections": sections, "columns": columns, "total": finish(total)}
+    columns, whole = sorted((finish(c) for c in cols.values()), key=lambda c: (-c["orders"], c["name"])), finish(total)
+    if whole["gross_base"] and not any(_is_gross_section(s) for s in sections):
+        sections.insert(0, {"id": GROSS_ROW, "label": GROSS_LABEL, "items": []})
+        for c in (*columns, whole):
+            c["values"][GROSS_ROW] = {"value": c["gross_base"] or 0, "items": {}}
+    return {"platform": platform, "sections": sections, "columns": columns, "total": whole}
 
 
 def _layout_key(c) -> str:

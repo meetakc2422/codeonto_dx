@@ -22,7 +22,7 @@ INK, SOFT, GRID = HexColor("#0F172A"), HexColor("#64748B"), HexColor("#DFE6EF")
 # a row's tone: the background of its name and of its figures, the colour of its name and of its amounts
 TONES = {"main": ("#F8FAFC", "#F1F5F9", "#0F172A", "#2563EB"), "in": ("#EFF6FF", "#EFF6FF", "#1D4ED8", "#2563EB"), "out": ("#FEF2F2", "#FEF2F2", "#B91C1C", "#DC2626"),
          "back": ("#F0FDF4", "#F0FDF4", "#15803D", "#16A34A"), "plain": ("#FFFFFF", "#FFFFFF", "#475569", "#334155"), "net": ("#DBEAFE", "#DBEAFE", "#0F172A", "#1D4ED8")}
-MAIN = re.compile(r"order value|customer paid|earnings|estimated", re.I)  # sales lines and the statement's own subtotals
+MAIN = re.compile(r"gross sales|order value|customer paid|earnings|estimated", re.I)  # sales lines and the statement's own subtotals
 
 
 @dataclass
