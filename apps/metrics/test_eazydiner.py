@@ -79,7 +79,7 @@ class EazyDinerTests(TestCase):
 
     @mock.patch.object(eazydiner.time, "sleep")
     @mock.patch.object(eazydiner.requests, "get")
-    def test_each_outlet_is_read_about_once_an_hour_a_few_at_a_time(self, get, sleep):
+    def test_each_outlet_is_read_every_15_minutes_a_third_at_a_time(self, get, sleep):
         get.return_value = answer()
         for i in range(10):
             EazyDinerOutlet.objects.create(outlet=self.make(f"P{i}", str(10 + i)), code=f"delhi-ncr/p-{100 + i}")
@@ -88,8 +88,24 @@ class EazyDinerTests(TestCase):
         eazydiner.run()
         eazydiner.run()
         self.assertEqual(get.call_count, 10)
-        eazydiner.run(timezone.now() + timedelta(hours=1))
+        eazydiner.run(timezone.now() + timedelta(minutes=10))
+        self.assertEqual(get.call_count, 10)
+        eazydiner.run(timezone.now() + timedelta(minutes=15))
         self.assertEqual(get.call_count, 18)
+        for i in range(35):
+            EazyDinerOutlet.objects.create(outlet=self.make(f"Q{i}", str(100 + i)), code=f"delhi-ncr/q-{200 + i}")
+        eazydiner.run()
+        self.assertEqual(get.call_count, 34)  # 45 linked: 16 a run, and the ones never read go first
+        self.assertEqual(EazyDinerOutlet.objects.filter(tried_at=None).count(), 19)
+
+    @mock.patch.object(eazydiner.time, "sleep")
+    @mock.patch.object(eazydiner.requests, "get")
+    def test_it_stops_when_eazydiner_keeps_refusing(self, get, sleep):
+        get.return_value = answer(status=403)
+        for i in range(6):
+            EazyDinerOutlet.objects.create(outlet=self.make(f"P{i}", str(10 + i)), code=f"delhi-ncr/p-{100 + i}")
+        self.assertIn("stopped for now", eazydiner.run()[-1])
+        self.assertEqual(get.call_count, 3)
 
     def test_staff_only(self):
         self.api.force_authenticate(get_user_model().objects.create_user("owner", password="x"))

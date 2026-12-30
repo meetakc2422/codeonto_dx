@@ -1,7 +1,7 @@
 """EazyDiner's offers for our dining outlets, next to District's on the Slots & offers page and in the dining slots report.
 
-Each outlet is linked to its EazyDiner page by staff. run() is called by `send_internal_reports` (cron, every 5 minutes) and reads a few
-outlets at a time, each about once an hour, from what the EazyDiner app shows anyone without a login: the offers that need a booking and
+Each outlet is linked to its EazyDiner page by staff. run() is called by `send_internal_reports` (cron, every 5 minutes) and reads each
+outlet every 15 minutes, like District's, a third of them at a time, from what the EazyDiner app shows anyone without a login: the offers that need a booking and
 the walk-in ones. Bank card offers are not kept: they are EazyDiner's own, the same everywhere."""
 
 import logging
@@ -10,6 +10,7 @@ import time
 from datetime import timedelta
 
 import requests
+from django.db.models import F
 from django.utils import timezone as djtz
 
 from .models import EazyDinerOutlet
@@ -18,9 +19,10 @@ log = logging.getLogger(__name__)
 URL = "https://force.eazydiner.com/5.4/restaurants/{}?medium=android"
 HEADERS = {"Medium": "Android", "appVersion": "6.10.11", "Build": "421", "osVersion": "14", "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 14)"}
 PAGE = re.compile(r"^(?:https?://)?(?:www\.)?eazydiner\.com/([a-z-]+/[a-z0-9-]+-\d{3,})/?(?:[?#].*)?$", re.I)
-EVERY = timedelta(minutes=55)
-FRESH = timedelta(hours=3)   # an older reading is not quoted in the report
-PER_RUN, PAUSE_SEC = 8, 1.5  # few at a time, so the reports sent by the same cron are never kept waiting
+EVERY = timedelta(minutes=13)    # with a run every 5 minutes: read again on the third one, 15 minutes later
+FRESH = timedelta(minutes=45)    # an older reading is not quoted in the report, the same as District's
+PER_RUN, MOST, PAUSE_SEC = 8, 40, 1.5
+GIVE_UP = 3                      # failures in a row: EazyDiner is down or refusing us, so leave it alone until the next run
 
 
 def code_of(link: str) -> str | None:
@@ -71,8 +73,10 @@ def read(row: EazyDinerOutlet) -> str:
 
 def run(now=None, dry_run: bool = False) -> list[str]:
     now = now or djtz.now()
-    due = EazyDinerOutlet.objects.filter(outlet__is_active=True, outlet__brand__is_active=True, outlet__brand__client__is_active=True).exclude(tried_at__gt=now - EVERY)
-    rows, said = list(due.order_by("tried_at")[:PER_RUN]), []
+    linked = EazyDinerOutlet.objects.filter(outlet__is_active=True, outlet__brand__is_active=True, outlet__brand__client__is_active=True)
+    share = min(max(PER_RUN, linked.count() // 3 + 1), MOST)  # everyone gets a turn within three runs
+    due = linked.exclude(tried_at__gt=now - EVERY).order_by(F("tried_at").asc(nulls_first=True))
+    rows, said, failed = list(due[:share]), [], 0
     for i, row in enumerate(rows):
         if dry_run:
             said.append(f"EazyDiner: would read {row.code}")
@@ -80,8 +84,12 @@ def run(now=None, dry_run: bool = False) -> list[str]:
         if i:
             time.sleep(PAUSE_SEC)
         error = read(row)
+        failed = failed + 1 if error else 0
         if error:
             said.append(f"EazyDiner {row.code}: {error}")
+        if failed == GIVE_UP:
+            said.append("EazyDiner: stopped for now after 3 failures in a row")
+            break
     return said
 
 
