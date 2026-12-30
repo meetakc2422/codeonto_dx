@@ -4659,7 +4659,7 @@ function drawActionPoints(page, d) {
 const TEAMS = [["team_a", "Team A"], ["team_b", "Team B"]];  // our own teams, as on the server (Client.TEAMS)
 const teamOptions = (now, none = "No team") => [["", none], ...TEAMS].map(([k, l]) => `<option value="${k}" ${k === (now || "") ? "selected" : ""}>${l}</option>`).join("");
 const pfInTeam = (c) => !portfolioPage.team || (portfolioPage.team === "none" ? !c.team : c.team === portfolioPage.team);
-const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), shut: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", need: "", needs: null, needOpen: null, collapsed: false, split: false, basis: "day", week: true, avgs: false, weeks: false };  // week: day columns of the compared day's week only; avgs: the four average columns
+const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), shut: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", need: "urgent", needQ: "", needs: null, needOpen: null, collapsed: false, split: false, basis: "day", week: true, avgs: false, weeks: false };  // week: day columns of the compared day's week only; avgs: the four average columns
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4794,9 +4794,8 @@ function drawPortfolioBody(page, top = false) {
   // the search finds a client, or outlets in it by brand, area, city or res ID: then only those outlets are listed, already open
   const named = (c) => !q || c.name.toLowerCase().includes(q);
   const outletHit = (o) => [o.name, o.brand, o.outlet, o.area, o.city, o.zomato_id, o.swiggy_id].some((x) => String(x || "").toLowerCase().includes(q));
-  const need = pfNeedOn() && portfolioPage.need, needs = (o) => !need || pfNeed(o.id).level === need;
-  const outletsOf = (c) => (named(c) ? c.outlets : c.outlets.filter(outletHit)).filter(needs);
-  const clients = d.clients.filter((c) => (named(c) || c.outlets?.some(outletHit)) && (!need || outletsOf(c).length));
+  const outletsOf = (c) => (named(c) ? c.outlets : c.outlets.filter(outletHit));
+  const clients = d.clients.filter((c) => named(c) || c.outlets?.some(outletHit));
   const total = { id: 0, name: `All clients (${clients.length})`, series: {} };
   for (const k of d.metrics) total.series[k] = d.days.map((_, i) => { let s = 0, any = false; for (const c of clients) { const v = c.series[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; });
   if (pfDining()) Object.assign(total.series, { _read: d.days.map((_, i) => clients.reduce((t, c) => t + c.series._read[i], 0)), _of: clients.reduce((t, c) => t + c.series._of, 0) });
@@ -4821,19 +4820,14 @@ function drawPortfolioBody(page, top = false) {
     const n = w.to - w.from + 1, now = pfSpan(s, m, w.from, w.to), c = pfSpanChange(now, n, w.from >= 7 ? pfSpan(s, m, w.from - 7, w.to - 7) : { value: null, n: 0 }, n);
     return pfCell(now.value, m, "pf-week", `<span class="pf-sub"${c.note ? ` title="${esc(c.note)}"` : ""}>${pfChangeCell(c.pct, m)}</span>`);
   }).join("");
-  const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id) || ((need || !named(c)) && !portfolioPage.shut.has(c.id));
+  const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id) || (!named(c) && !portfolioPage.shut.has(c.id));
   const outletMain = (o) => { const b = o.brand || "", n = o.outlet || ""; return n && b && !n.toLowerCase().includes(b.toLowerCase()) && !b.toLowerCase().includes(n.toLowerCase()) ? `${b} · ${n}` : n || b || o.name; };
   const sh = portfolioPage.show, pl = portfolioPage.platform;
   const outletDetail = (o) => [sh.sub && o.area, sh.city && o.city,
     sh.ids && [(!pl || pl === "zomato") && o.zomato_id ? `Zomato ${o.zomato_id}` : "", (!pl || pl === "swiggy") && o.swiggy_id ? `Swiggy ${o.swiggy_id}` : ""].filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
-  // how urgent it is, next to the name: on an outlet its own, on a client how many of its outlets
-  const flag = (client, outlet) => { if (!pfNeedOn()) return "";
-    if (outlet) { const l = pfNeed(outlet.id).level; return ["urgent", "watch"].includes(l) ? ` <button type="button" class="pf-need ${l}" data-need="${outlet.id}" title="What happened and what to do">${l === "urgent" ? "Urgent" : "Watch"}</button>` : ""; }
-    const n = (l) => (client.outlets || []).filter((o) => pfNeed(o.id).level === l).length, u = n("urgent"), w = n("watch");
-    return (u ? ` <span class="pf-need urgent">${u} urgent</span>` : "") + (w ? ` <span class="pf-need watch">${w} to watch</span>` : ""); };
-  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}${flag(client, outlet)}</span>${outletDetail(outlet) ? `<small>${esc(outletDetail(outlet))}</small>` : ""}</td>`
+  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}</span>${outletDetail(outlet) ? `<small>${esc(outletDetail(outlet))}</small>` : ""}</td>`
     : !client.outlets?.length ? `<td class="pf-name" title="${esc(client.name)}">${esc(client.name)}</td>`
-    : `<td class="pf-name pf-can" data-tog="${client.id}" title="${esc(client.name)}: ${isOpen(client) ? "hide" : "show"} outlets"><button class="pf-tog" aria-expanded="${isOpen(client)}">${isOpen(client) ? "▾" : "▸"}</button>${esc(client.name)} <small class="muted">${plural(client.outlets.length, "outlet")}</small>${flag(client)}</td>`;
+    : `<td class="pf-name pf-can" data-tog="${client.id}" title="${esc(client.name)}: ${isOpen(client) ? "hide" : "show"} outlets"><button class="pf-tog" aria-expanded="${isOpen(client)}">${isOpen(client) ? "▾" : "▸"}</button>${esc(client.name)} <small class="muted">${plural(client.outlets.length, "outlet")}</small></td>`;
   const line = (client, r, cls, outlet) => byWeek ? `<tr class="${cls}">${nameCell(client, outlet)}${weekCells((outlet || client).series)}${pfCell(r.mtd, m, "pf-sum")}${pfCell(r.lmtd, m, "pf-lm")}${pfSpanCell(r.mom, m, "pf-lm")}</tr>` : `<tr class="${cls}">${nameCell(client, outlet)}
     ${pfCell(r.day, m, "pf-sum")}${pfCell(r.lw, m, "pf-lw")}<td class="pf-lw">${pfChangeCell(r.dl, m)}</td>${pfCell(r.lm, m, "pf-lm")}<td class="pf-lm">${pfChangeCell(r.dlm, m)}</td>${pfCell(r.wtd, m, "pf-sum")}${pfCell(r.lwtd, m, "pf-lw")}${pfSpanCell(r.wow, m, "pf-lw")}${pfCell(r.mtd, m, "pf-sum")}${pfCell(r.lmtd, m, "pf-lm")}${pfSpanCell(r.mom, m, "pf-lm")}
     ${avgs ? `${pfCell(m.num ? null : r.wtdAvg, m)}${pfCell(m.num ? null : r.mtdAvg, m)}<td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>` : ""}${ranged ? `${pfCell(r.rt, m, "pf-sum")}${pfCell(m.num ? null : r.ra, m)}` : ""}${cells(outlet || client, r)}</tr>`;
@@ -4902,7 +4896,6 @@ function drawPortfolioBody(page, top = false) {
       ${avgs ? `<th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}` : ""}${ranged ? th("rt", "Range total<small>all days picked</small>") + "<th>Range avg<small>per day</small></th>" : ""}${dayHead}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>`
     : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>'; }, top);
-  page.querySelectorAll("#pfBody [data-need]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); pfOpenNeed(page, Number(b.dataset.need)); }));
   drawNeeds(page);
   page.querySelectorAll("[data-sort]").forEach((h) => h.addEventListener("click", () => {
     const k = h.dataset.sort;
@@ -4937,9 +4930,8 @@ function drawPortfolioBody(page, top = false) {
   page.querySelectorAll("[data-show]").forEach((b) => { const k = b.dataset.show, on = k === "all" ? every : s[k]; b.classList.toggle("blue", on); b.classList.toggle("light", !on); });
 }
 
-// Which outlets to pick up first, over the Delivery sheet: the action points of every outlet on it (apps/consult/action_points.py)
+// Needs attention, a button on the Delivery sheet: every outlet on the sheet with something to act on, worst first (apps/consult/action_points.py)
 const PF_NEEDS = [["urgent", "Urgent"], ["watch", "Watch"], ["ok", "No action needed"], ["none", "Not enough figures"]];
-const pfNeedOn = () => !pfDining() && Boolean(portfolioPage.needs);
 // {level, points}: with one app picked, only that app's points count
 function pfNeed(id) {
   const o = portfolioPage.needs?.get(id), p = portfolioPage.platform;
@@ -4948,49 +4940,67 @@ function pfNeed(id) {
 }
 async function loadNeeds(page) {
   try { portfolioPage.needs = new Map((await api("/staff/action-points")).outlets.map((o) => [o.id, o])); }
-  catch (e) { if (page.querySelector("#pfNeeds")) page.querySelector("#pfNeeds").innerHTML = `<p class="muted">Couldn't work out which outlets need attention: ${esc(userMessage(e))}</p>`; return; }
-  if (page.querySelector("#pfNeeds") && portfolioPage.data && !pfDining()) drawPortfolioBody(page);  // the sheet is up: put the flags on it
-}
-function pfOpenNeed(page, id) {
-  portfolioPage.needOpen = portfolioPage.needOpen === id ? null : id;
+  catch (e) { const b = page.querySelector("#pfNeedsBtn"); if (b) b.title = `Couldn't work this out: ${userMessage(e)}`; return; }
   drawNeeds(page);
-  if (portfolioPage.needOpen) page.querySelector(".pf-needopen")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 function drawNeeds(page) {
-  const box = page.querySelector("#pfNeeds"), d = portfolioPage.data;
-  if (!box) return;
-  if (!pfNeedOn() || !d) { box.innerHTML = ""; return; }
-  const all = d.clients.flatMap((c) => (c.outlets || []).map((o) => ({ o, c, ...pfNeed(o.id) })));
+  const box = page.querySelector("#pfNeeds"), btn = page.querySelector("#pfNeedsBtn"), d = portfolioPage.data;
+  if (!box || !d || !portfolioPage.needs) return;
+  const top = (x) => Math.max(0, ...x.points.map((y) => (y.level === "urgent" ? 1e9 : 0) + y.rupees));
+  const all = d.clients.flatMap((c) => (c.outlets || []).map((o) => ({ o, c, ...pfNeed(o.id) }))).sort((a, b) => top(b) - top(a) || a.o.name.localeCompare(b.o.name));
   const n = Object.fromEntries(PF_NEEDS.map(([k]) => [k, all.filter((x) => x.level === k).length]));
-  const lost = (x) => Math.max(...x.points.map((y) => (y.level === "urgent" ? 1e9 : 0) + y.rupees));
-  const picks = all.filter((x) => x.points.length).sort((a, b) => lost(b) - lost(a)), top = picks.slice(0, 6), open = all.find((x) => x.o.id === portfolioPage.needOpen && x.points.length);
+  btn.disabled = false;
+  btn.innerHTML = `Needs attention${n.urgent ? ` <span class="pf-need urgent">${n.urgent} urgent</span>` : ""}`;
+  if (!box.open) return;
   const name = (x) => { const b = x.o.brand || "", w = x.o.area || x.o.outlet || ""; return w && !b.toLowerCase().includes(w.toLowerCase()) ? `${b} · ${w}` : b || x.o.name; };
-  const pick = (x) => { const y = x.points.find((z) => z.level === x.level) || x.points[0], more = x.points.length - 1;
-    return `<button type="button" class="pf-pickcard ${x.level} ${x.o.id === portfolioPage.needOpen ? "on" : ""}" data-need="${x.o.id}"><b>${esc(name(x))}</b><span>${apApp(y.platform)}${esc(y.title)}</span>
-      <small>${esc(y.why[0] || y.what)}${more ? ` +${more} more` : ""}</small></button>`; };
-  box.innerHTML = `<div class="card pf-needs"><div class="pf-needhead"><b>Which outlets to pick up first</b>
-      <div class="pf-needchips">${[["", "All", all.length], ...PF_NEEDS.map(([k, l]) => [k, l, n[k]])].map(([k, l, v]) => `<button type="button" class="pf-needchip ${k} ${portfolioPage.need === k ? "sel" : ""}" data-only-need="${k}" ${v ? "" : "disabled"}>${l} ${v}</button>`).join("")}</div>
-      <details class="muted"><summary>What is urgent?</summary><p>Urgent: sales in the last 7 days are down 30% or more, or by ₹10,000 or more, against a usual week. Watch: a smaller drop, ads bringing too little, or a bigger discount that isn't paying back. This always looks at the latest days, whatever dates the sheet shows.</p></details></div>
-    ${top.length ? `<div class="pf-pickcards">${top.map(pick).join("")}</div>` : `<p class="muted">${n.ok ? "No outlet here needs action right now." : "There are not enough days of figures to judge these outlets yet."}</p>`}
-    ${open ? `<div class="pf-needopen"><div class="pf-needhead"><b>${esc(name(open))}</b><span class="muted">${esc(open.c.name)}${open.o.city ? ` · ${esc(open.o.city)}` : ""}</span><button type="button" class="btn light" id="pfNeedDeep">See the whole brand ›</button><button type="button" class="btn light" id="pfNeedShut">Close</button></div>
-      <div class="ap-body todo">${open.points.map(apCard).join("")}</div></div>` : ""}</div>`;
+  const row = (x) => {
+    if (!x.points.length) return `<li class="pf-needrow"><div><b>${esc(name(x))}</b><small>${esc(x.c.name)}${x.o.city ? ` · ${esc(x.o.city)}` : ""}</small></div></li>`;
+    const y = x.points.reduce((a, z) => ((z.level === "urgent") - (a.level === "urgent") || z.rupees - a.rupees) > 0 ? z : a), more = x.points.length - 1, open = portfolioPage.needOpen === x.o.id;
+    return `<li class="pf-needrow ${x.level} ${open ? "open" : ""}"><button type="button" data-need="${x.o.id}" aria-expanded="${open}"><span class="pf-needname"><b>${esc(name(x))}</b><small>${esc(x.c.name)}${x.o.city ? ` · ${esc(x.o.city)}` : ""}</small></span>
+        <span class="pf-needwhat">${apApp(y.platform)}${esc(y.title)}<small>${esc(y.why[0] || y.what)}${more ? ` · ${more} more` : ""}</small></span><span class="pf-needgo">${open ? "▾" : "▸"}</span></button>
+      ${open ? `<div class="pf-needopen">${x.points.map(apCard).join("")}<button type="button" class="btn light" data-deep="${x.brand}">See the whole brand ›</button></div>` : ""}</li>`;
+  };
+  const list = () => {
+    const q = portfolioPage.needQ.trim().toLowerCase();
+    const shown = all.filter((x) => x.level === portfolioPage.need && (!q || [x.o.name, x.o.brand, x.o.area, x.o.city, x.c.name].some((t) => String(t || "").toLowerCase().includes(q))));
+    const ul = box.querySelector(".pf-needlist"), at = ul.scrollTop;
+    ul.innerHTML = shown.map(row).join("") || `<li class="muted pf-neednone">${q ? "Nothing matches." : "No outlets here."}</li>`;
+    ul.scrollTop = at;
+    ul.querySelectorAll("[data-need]").forEach((b) => b.addEventListener("click", () => {
+      const id = Number(b.dataset.need);
+      portfolioPage.needOpen = portfolioPage.needOpen === id ? null : id;
+      list();
+      ul.querySelector(".pf-needrow.open")?.scrollIntoView({ block: "nearest" });
+    }));
+    const open = shown.find((x) => x.o.id === portfolioPage.needOpen && x.points.length);
+    if (!open) return;
+    apMarks(ul, open.points, open.brand, () => loadNeeds(page));
+    ul.querySelector("[data-deep]").addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        apView.tab = "todo";
+        if (open.brand !== state.brandId) { await loadBrand(open.brand); if ($("#brandSelect")) $("#brandSelect").value = open.brand; }
+        box.close();
+        location.hash = "#/action_points";
+      } catch (err) { toast(userMessage(err)); }
+    });
+  };
+  const said = { urgent: "Sales in the last 7 days are down 30% or more, or by ₹10,000 or more, against a usual week.", watch: "A smaller drop, ads bringing too little, or a bigger discount that isn't paying back.",
+    ok: "We checked sales here and found nothing to act on.", none: "Some days are missing, or the outlet is too new, so we can't judge sales yet." }[portfolioPage.need];
+  const was = box.querySelector(".pf-needlist")?.scrollTop || 0;
+  box.innerHTML = `<header><h3>Which outlets to pick up first</h3><button type="button" class="btn light" id="pfNeedShut">Close</button></header>
+    <div class="pf-needbar"><div class="pf-needchips">${PF_NEEDS.map(([k, l]) => `<button type="button" class="pf-needchip ${k} ${portfolioPage.need === k ? "sel" : ""}" data-only-need="${k}">${l} <b>${n[k]}</b></button>`).join("")}</div>
+      <input type="search" id="pfNeedFind" placeholder="Find an outlet, brand or client" value="${esc(portfolioPage.needQ)}"></div>
+    <p class="muted">${said}${["urgent", "watch"].includes(portfolioPage.need) ? " Click an outlet to see why and what to do." : ""}</p><ul class="pf-needlist"></ul>`;
+  list();
+  box.querySelector(".pf-needlist").scrollTop = was;
+  box.querySelector("#pfNeedShut").addEventListener("click", () => box.close());
+  box.querySelector("#pfNeedFind").addEventListener("input", (e) => { portfolioPage.needQ = e.target.value; list(); });
   box.querySelectorAll("[data-only-need]").forEach((b) => b.addEventListener("click", () => {
-    portfolioPage.need = portfolioPage.need === b.dataset.onlyNeed ? "" : b.dataset.onlyNeed;
-    portfolioPage.shut.clear();
-    drawPortfolioBody(page, true);
+    Object.assign(portfolioPage, { need: b.dataset.onlyNeed, needOpen: null });
+    box.querySelector(".pf-needlist").scrollTop = 0;
+    drawNeeds(page);
   }));
-  box.querySelectorAll("[data-need]").forEach((b) => b.addEventListener("click", () => pfOpenNeed(page, Number(b.dataset.need))));
-  if (!open) return;
-  box.querySelector("#pfNeedShut").addEventListener("click", () => pfOpenNeed(page, open.o.id));
-  box.querySelector("#pfNeedDeep").addEventListener("click", async (e) => {
-    e.currentTarget.disabled = true;
-    try {
-      apView.tab = "todo";
-      if (open.brand !== state.brandId) { await loadBrand(open.brand); if ($("#brandSelect")) $("#brandSelect").value = open.brand; }
-      location.hash = "#/action_points";
-    } catch (err) { toast(userMessage(err)); }
-  });
-  apMarks(box, open.points, open.brand, () => loadNeeds(page));
 }
 
 // Side by side: the dates its figures cover, in words
@@ -5430,9 +5440,14 @@ async function renderPortfolio(page) {
           <span class="muted">Under each outlet's name</span>
           <div class="pf-presets">${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div>
         </div></div>
-      <button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
-    <div id="pfUnread"></div>${dining ? "" : '<div id="pfNeeds"></div>'}<div id="pfBody"></div>`;
-  if (!dining) loadNeeds(page);
+      ${dining ? "" : '<button class="btn light" id="pfNeedsBtn" title="Which outlets to pick up first, and what to do at each" disabled>Needs attention</button>'}<button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
+    <div id="pfUnread"></div>${dining ? "" : '<dialog id="pfNeeds" class="pf-needs" aria-label="Outlets that need attention"></dialog>'}<div id="pfBody"></div>`;
+  if (!dining) {
+    const box = page.querySelector("#pfNeeds");
+    page.querySelector("#pfNeedsBtn").addEventListener("click", () => { Object.assign(portfolioPage, { needOpen: null, needQ: "" }); box.showModal(); drawNeeds(page); });
+    box.addEventListener("click", (e) => { if (e.target === box) box.close(); });  // a click outside it
+    loadNeeds(page);
+  }
   pfTabClicks(page);
   page.querySelector("#pfMetrics").addEventListener("change", (e) => { portfolioPage.metric = e.target.value; drawPortfolioBody(page); });
   page.querySelectorAll("[data-platform]").forEach((b) => b.addEventListener("click", () => {

@@ -2298,15 +2298,18 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .ap-tag { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; background: #eef1f6; color: #475569; white-space: nowrap; }
 .ap-tag.bad { background: var(--red-soft); color: #b3262b; } .ap-tag.good { background: var(--green-soft); color: #0b7a3c; } .ap-tag.mid { background: #fff4d6; color: #7a5200; }
 @media (max-width: 600px) { .ap-card dl { grid-template-columns: 1fr; gap: 2px; } .ap-card dd { margin-bottom: 8px; } }
-/* which outlets to pick up first, over the Client portfolio's Delivery sheet */
-.pf-needs { padding: 12px 14px; margin-bottom: 12px; display: grid; gap: 10px; }
-.pf-needhead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; } .pf-needhead details { font-size: 12px; } .pf-needhead details p { margin: 4px 0 0; max-width: 720px; }
-.pf-needchips { display: flex; flex-wrap: wrap; gap: 6px; }
-.pf-needchip { border: 1px solid var(--border); background: #fff; border-radius: 99px; padding: 4px 11px; font: inherit; font-size: 12px; font-weight: 600; color: var(--text); cursor: pointer; } .pf-needchip:disabled { opacity: .5; cursor: default; }
-.pf-needchip.urgent { background: var(--red-soft); color: #b3262b; } .pf-needchip.watch { background: #fff4d6; color: #7a5200; } .pf-needchip.ok { background: var(--green-soft); color: #0b7a3c; }
-.pf-needchip.sel { box-shadow: 0 0 0 2px var(--blue); }
-.pf-pickcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 8px; }
-.pf-pickcard { display: grid; gap: 2px; align-content: start; text-align: left; border: 1px solid var(--border); border-left: 3px solid var(--amber); border-radius: 10px; background: #fff; padding: 9px 11px; font: inherit; font-size: 12.5px; color: var(--text); cursor: pointer; }
-.pf-pickcard.urgent { border-left-color: var(--red); } .pf-pickcard:hover { background: #f7f9fc; } .pf-pickcard.on { box-shadow: 0 0 0 2px var(--blue); } .pf-pickcard small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
-.pf-needopen { border-top: 1px solid var(--border); padding-top: 10px; display: grid; gap: 10px; } .pf-needopen > .pf-needhead > .btn:first-of-type { margin-left: auto; }
-.pf-need { display: inline-block; border: 0; border-radius: 99px; padding: 1px 7px; font: inherit; font-size: 10.5px; font-weight: 700; vertical-align: 1px; background: #fff4d6; color: #7a5200; } .pf-need.urgent { background: var(--red-soft); color: #b3262b; } button.pf-need { cursor: pointer; } button.pf-need:hover { text-decoration: underline; }
+/* Needs attention: the pop-up on the Client portfolio's Delivery sheet */
+.pf-need { display: inline-block; border-radius: 99px; padding: 1px 8px; margin-left: 4px; font-size: 11px; font-weight: 700; background: var(--red-soft); color: #b3262b; }
+.pf-needs { width: min(860px, 94vw); height: min(780px, 88vh); max-width: none; max-height: none; border: 0; border-radius: 14px; padding: 0; color: var(--text); background: #fff; box-shadow: 0 24px 60px rgba(11, 18, 41, .28); }
+.pf-needs[open] { display: flex; flex-direction: column; } .pf-needs::backdrop { background: rgba(11, 18, 41, .45); }
+.pf-needs { outline: 0; } .pf-needs > header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 8px; } .pf-needs > header h3 { margin: 0; font-size: 17px; }
+.pf-needbar { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 0 18px; } .pf-needbar input { flex: 1 1 200px; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 12.5px; }
+.pf-needs > p { margin: 8px 18px 10px; font-size: 12.5px; }
+.pf-needchips { display: flex; flex-wrap: wrap; gap: 6px; } .pf-needchip { height: 32px; border: 1px solid var(--border); background: #fff; border-radius: 8px; padding: 0 11px; font: inherit; font-size: 12.5px; color: var(--text); cursor: pointer; }
+.pf-needchip.sel { background: var(--navy); border-color: var(--navy); color: #fff; }
+.pf-needlist { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; border-top: 1px solid var(--border); } .pf-neednone { padding: 24px 18px; text-align: center; }
+.pf-needrow { border-bottom: 1px solid var(--border); font-size: 13px; } .pf-needrow small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; } .pf-needrow > div:first-child:not(.pf-needopen) { padding: 9px 18px; }
+.pf-needrow > button { width: 100%; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 14px; gap: 14px; align-items: start; padding: 11px 18px; border: 0; background: none; font: inherit; text-align: left; color: inherit; cursor: pointer; }
+.pf-needrow > button:hover, .pf-needrow.open > button { background: #f7f9fc; } .pf-needwhat { font-weight: 600; } .pf-needwhat small { font-weight: 400; } .pf-needgo { color: var(--muted); font-size: 16px; line-height: 1; }
+.pf-needopen { padding: 4px 18px 14px; background: #f7f9fc; display: grid; gap: 10px; } .pf-needopen > .btn { justify-self: start; }
+@media (max-width: 600px) { .pf-needrow > button { grid-template-columns: minmax(0, 1fr) 14px; } .pf-needwhat { grid-row: 2; } .pf-needgo { grid-row: 1; grid-column: 2; } }
