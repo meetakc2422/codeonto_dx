@@ -4989,18 +4989,23 @@ const tgMonths = () => {
   if (!list.includes(targetPage.month)) list.push(targetPage.month);
   return `<select id="tgMonth" class="pf-metric" aria-label="Month">${list.map((v) => `<option value="${esc(v)}" ${v === targetPage.month ? "selected" : ""}>${new Date(`${v}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</option>`).join("")}</select>`;
 };
+// the one set Excel for targets: brands and outlets, a column per month
+const tgFormatBtn = '<button class="btn light" id="tgFormat" title="The Excel to fill in: targets by brand or by outlet, for this month and the next five">Download target format</button>';
+const tgFormatClick = (page) => page.querySelector("#tgFormat").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/targets/format", { month: targetPage.month, team: portfolioPage.team }, `target-format-${targetPage.month}`));
+const tgKinds = (r) => (r.saved_brands != null && r.saved ? ` <span class="muted">(${[r.saved_brands ? `${r.saved_brands} by brand` : "", r.saved_outlets ? `${r.saved_outlets} by outlet` : ""].filter(Boolean).join(", ")})</span>` : "") + (r.same ? `<span class="muted"> · ${r.same} already the same</span>` : "");
 const TG_STATUS = { reached: "Reached", on: "On track", near: "Slightly behind", behind: "Behind", near_miss: "Just missed", missed: "Missed" };
 // one net sales target per brand and month, Zomato and Swiggy together, in the columns of the team's own sheet
 async function renderBrandTargets(page) {
   page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Monthly net sales targets, Zomato and Swiggy together. Click a client to see its brands and outlets.</p>
-      <details class="muted"><summary>How to read this</summary><p>Upload your own target sheet: it needs a Brand column and a Target column, other columns are not read. Or download the Excel here, fill in Net sales target and upload it. An empty target leaves the saved one as it is; 0 removes it.
+      <details class="muted"><summary>How to read this</summary><p>Press Download target format, fill in the months you want, by brand or by outlet, and upload it. Only targets are read, sales always come from the dashboard. An empty cell leaves the saved target as it is; 0 removes it. Your own sheet with a Brand and a Target column works too.
       Needed per day is the target divided by the days of the month. Average per day is net sales so far divided by the days that are over; today is not counted. When an app's last days are not in yet, it is averaged up to its last day. Ahead or behind compares the two: +10% means the brand sells 10% more a day than its target needs. Now needed is what is left of the target, divided over the days left, today included.
       A client with several brands is its brands added up. If only some of them have a target, only those are added, so sales and target are of the same brands. What is still needed is also added up brand by brand: a brand past its target does not cover for another.
       On track: selling at least what a day needs. Slightly behind: up to 10% less. Behind: more than 10% less. The dark line on the bar is where the sales should be by now.
       The month before is shown at the end, only for reference: what was really sold, not a target. Planned growth is this month's target against those sales. It is a dash when that month is not over, or when many of its days have no figures.</p></details></div>${pfTabs("targets")}</div>
     <div class="act-pick act-bar">${tgBy()}${tgMonths()}${tgTeams()}
       <input type="search" id="tgFind" placeholder="Find a client, brand or outlet" value="${esc(targetPage.q)}">
-      <button class="btn light" id="tgSheet" title="This table as Excel; fill in the targets and upload it again">Download Excel</button>
+      <button class="btn light" id="tgSheet" title="This table as Excel">Download Excel</button>
+      ${tgFormatBtn}
       <button class="btn blue" id="tgUp">Upload targets</button><input type="file" id="tgFile" accept=".xlsx" hidden></div>
     <div id="tgResult"></div><div id="tgBody"></div>`;
   pfTabClicks(page);
@@ -5009,6 +5014,7 @@ async function renderBrandTargets(page) {
   page.querySelector("#tgMonth").addEventListener("change", (e) => { if (e.target.value) { targetPage.month = e.target.value; targetPage.brandResult = null; again(); } });
   page.querySelector("#tgTeam").addEventListener("change", (e) => { portfolioPage.team = e.target.value; portfolioPage.pick.clear(); again(); });
   page.querySelector("#tgSheet").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/targets/brands/xlsx", { month: targetPage.month, team: portfolioPage.team }, `brand-targets-${targetPage.month}`));
+  tgFormatClick(page);
   const file = page.querySelector("#tgFile"), up = page.querySelector("#tgUp");
   up.addEventListener("click", () => file.click());
   file.addEventListener("change", async () => {
@@ -5039,7 +5045,7 @@ function drawTargetResult(box, again) {
   if (!r) { box.innerHTML = ""; return; }
   const unknown = r.unknown || [];
   const pick = (u) => `<select data-tgname><option value="">Leave out</option>${r.brands.map((b) => `<option value="${b.id}" ${b.id === u.guess ? "selected" : ""}>${esc(b.name)}${b.client && b.client !== b.name ? ` (${esc(b.client)})` : ""}</option>`).join("")}</select>`;
-  box.innerHTML = `<div class="card tg-result"><b>${plural(r.saved, "target")} saved</b>${r.removed ? `, ${r.removed} removed` : ""}${r.blank ? ` <span class="muted">· ${plural(r.blank, "row")} had no target and ${r.blank === 1 ? "was" : "were"} left as ${r.blank === 1 ? "it is" : "they are"}</span>` : ""}
+  box.innerHTML = `<div class="card tg-result"><b>${plural(r.saved, "target")} saved</b>${tgKinds(r)}${r.removed ? `, ${r.removed} removed` : ""}${r.blank ? ` <span class="muted">· ${plural(r.blank, "row")} had no target and ${r.blank === 1 ? "was" : "were"} left as ${r.blank === 1 ? "it is" : "they are"}</span>` : ""}
     ${r.problems?.length ? `<p class="pf-down">${plural(r.problems.length, "row")} could not be used:</p><ul>${r.problems.slice(0, 50).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
     ${unknown.length ? `<p><b>${plural(unknown.length, "name")} in your sheet ${unknown.length === 1 ? "is" : "are"} not in the dashboard.</b> Pick the brand for each one. It is remembered for next time. A brand already picked is only a suggestion, please check it.</p>
       <table class="tg-match"><tbody>${unknown.map((u) => `<tr><td>${esc(u.name)}</td><td class="num">₹${inr.format(u.amount)}</td><td>${pick(u)}</td></tr>`).join("")}</tbody></table><button class="btn blue" id="tgMatch">Save these</button>` : ""}</div>`;
@@ -5119,7 +5125,7 @@ function drawBrandTargets(body, d) {
   const anyOpen = [...withT, ...without].some((c) => cOpen(c));
   const y = [...body.querySelectorAll(".pf-wrap")].map((w) => [w.scrollTop, w.scrollLeft]);
   body.innerHTML = `${cards}${chips}<button class="btn light tb-all" data-tball>${anyOpen ? "Close all" : "Open all"}</button></div>
-    ${withT.length ? table(withT) : t || q ? "" : `<p class="muted tg-note">No targets for ${esc(month)} yet. Press <b>Upload targets</b> and pick your target sheet.</p>`}
+    ${withT.length ? table(withT) : t || q ? "" : `<p class="muted tg-note">No targets for ${esc(month)} yet. Press <b>Download target format</b>, fill it in and upload it.</p>`}
     ${without.length ? (withT.length ? `<details class="tb-none" ${targetPage.none || q ? "open" : ""}><summary><b>No target yet</b> <span class="muted">${plural(without.length, "client")}, not in the totals above</span></summary>${table(without)}</details>` : table(without)) : ""}`;
   body.querySelectorAll(".pf-wrap").forEach((w, i) => { if (y[i]) [w.scrollTop, w.scrollLeft] = y[i]; });
   const redraw = () => drawBrandTargets(body, d);
@@ -5150,12 +5156,12 @@ async function renderTargets(page) {
   if (!targetPage.month) targetPage.month = ym(new Date());
   if (targetPage.by === "brand") return renderBrandTargets(page);
   page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Each outlet's monthly net sales target, divided over the days, and how much of it is reached.</p>
-      <details class="muted"><summary>How to read this</summary><p>Download the target sheet, fill in the last column and upload it. The month is divided by weekday: a Monday gets less than a Saturday, following how each outlet and all outlets together sold in the 8 weeks before the month. The days add up to the month's target.
+      <details class="muted"><summary>How to read this</summary><p>Press Download target format, fill in the months on the sheet By outlet and upload it. The month is divided by weekday: a Monday gets less than a Saturday, following how each outlet and all outlets together sold in the 8 weeks before the month. The days add up to the month's target.
       Net sales is the same figure as in Delivery. Today is not counted until it is over. A day whose sales are not in yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
     <div class="act-pick act-bar">${tgBy()}${tgMonths()}
       <div class="seg">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === targetPage.platform ? "blue" : "light"}" data-tgplat="${k}">${l}</button>`).join("")}</div>
-      <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <button class="btn light" id="tgSheet" title="Every outlet with its res IDs, ready to fill in">Download target sheet</button>
+      <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      ${tgFormatBtn}
       <button class="btn blue" id="tgUp">Upload targets</button><input type="file" id="tgFile" accept=".xlsx" hidden></div>
     <div id="tgResult"></div><div id="tgBody"></div>`;
   pfTabClicks(page);
@@ -5168,7 +5174,7 @@ async function renderTargets(page) {
     portfolioPage.options.filter((c) => !pfInTeam(c)).forEach((c) => c.brands.forEach((b) => b.outlets.forEach((o) => portfolioPage.pick.delete(o.id))));
     again();
   });
-  page.querySelector("#tgSheet").addEventListener("click", (e) => downloadXlsx(e.currentTarget, "/staff/targets/sheet", { month: targetPage.month, team: portfolioPage.team }, `sales-targets-${targetPage.month}`));
+  tgFormatClick(page);
   const file = page.querySelector("#tgFile"), up = page.querySelector("#tgUp");
   up.addEventListener("click", () => file.click());
   file.addEventListener("change", async () => {
@@ -5184,7 +5190,7 @@ async function renderTargets(page) {
     } catch (err) { toast(userMessage(err)); up.disabled = false; up.textContent = "Upload targets"; file.value = ""; }
   });
   const res = targetPage.result;
-  if (res) page.querySelector("#tgResult").innerHTML = `<div class="card tg-result"><b>${res.saved} target${res.saved === 1 ? "" : "s"} saved</b>${res.removed ? `, ${res.removed} removed` : ""}${res.blank ? ` <span class="muted">· ${res.blank} rows had no target and were left as they are</span>` : ""}
+  if (res) page.querySelector("#tgResult").innerHTML = `<div class="card tg-result"><b>${res.saved} target${res.saved === 1 ? "" : "s"} saved</b>${tgKinds(res)}${res.removed ? `, ${res.removed} removed` : ""}${res.blank ? ` <span class="muted">· ${res.blank} rows had no target and were left as they are</span>` : ""}
     ${res.problems.length ? `<p class="pf-down">${res.problems.length} row${res.problems.length === 1 ? " was" : "s were"} not saved:</p><ul>${res.problems.slice(0, 50).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${res.problems.length > 50 ? `<p class="muted">and ${res.problems.length - 50} more</p>` : ""}` : ""}</div>`;
   const body = page.querySelector("#tgBody"), ask = ++targetPage.ask;
   body.innerHTML = '<div class="card"><p class="muted">Loading…</p></div>';
@@ -5197,7 +5203,7 @@ async function renderTargets(page) {
 function drawTargets(body, d) {
   const month = new Date(`${d.month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
   if (!d.clients.length) {
-    body.innerHTML = `<div class="card empty-state"><h3>No targets for ${esc(month)} yet</h3><p>Press Download target sheet, fill in the last column, and upload it.</p></div>`;
+    body.innerHTML = `<div class="card empty-state"><h3>No targets for ${esc(month)} yet</h3><p>Press Download target format, fill in the sheet By outlet, and upload it.</p></div>`;
     return;
   }
   const money = (v) => (v == null ? '<span class="muted">–</span>' : `₹${inr.format(Math.round(v))}`);

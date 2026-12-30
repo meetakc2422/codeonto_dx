@@ -265,6 +265,10 @@ def brand_targets(request):
         raise ValidationError({"detail": "Pick the filled Excel sheet first."})
     if file.size > 5 * 1024 * 1024:
         raise ValidationError({"detail": "This file is larger than 5 MB. Please upload only the target sheet."})
+    from .target_format import take
+
+    if (done := take(file)) is not None:
+        return Response(done)
     got = read_sheet(file, month)
     return Response({**store(got["found"]), "unknown": got["unknown"], "problems": got["problems"], "blank": got["blank"],
                      "brands": [{"id": b.id, "name": b.name, "client": b.client.name} for b in _brands()] if got["unknown"] else []})
@@ -345,7 +349,7 @@ def _book(month: date, d: dict) -> bytes:
     for r in (1, 2):
         for c in range(1, n + 1):
             ws.cell(r, c).fill = navy
-    ws["A1"], ws["A2"] = f"SocialSpork  |  Delivery targets, {month:%B %Y}", (f"Net sales on Zomato and Swiggy together, till {till.day} {till:%b %Y}" if till else "The month has not started") + ". To set targets, fill in Net sales target and upload this file."
+    ws["A1"], ws["A2"] = f"SocialSpork  |  Delivery targets, {month:%B %Y}", (f"Net sales on Zomato and Swiggy together, till {till.day} {till:%b %Y}" if till else "The month has not started")
     ws["A1"].font, ws["A2"].font = Font(bold=True, size=16, color="FFFFFF"), Font(color="CBD5E1")
     ws.row_dimensions[1].height = 28
     t = d["total"]
@@ -409,7 +413,7 @@ def _book(month: date, d: dict) -> bytes:
             split = True
             if t:
                 row = ws.max_row + 1
-                ws.cell(row, 1, "No target yet: fill in the yellow cells").font = Font(bold=True, color="8A5A00")
+                ws.cell(row, 1, "No target yet").font = Font(bold=True, color="8A5A00")
                 ws.row_dimensions[row].height = 26
                 ws.cell(row, 1).alignment = Alignment(vertical="bottom")
         brands = [by_id[i] for i in c["brands"]]

@@ -252,14 +252,23 @@ def targets(request):
         raise ValidationError({"detail": "Pick the filled Excel sheet first."})
     if file.size > 5 * 1024 * 1024:
         raise ValidationError({"detail": "This file is larger than 5 MB. Please upload only the target sheet."})
+    from .target_format import take
+
+    if (done := take(file)) is not None:
+        return Response(done)
     found, problems, blank = read_sheet(file, month)
+    return Response({**store(found), "blank": blank, "problems": problems})
+
+
+def store(found: dict) -> dict:
+    """Save {(outlet id, app, month): amount}; 0 removes a target."""
     removed = 0
     for (outlet_id, app, m), amount in found.items():
         if not amount:
             removed += SalesTarget.objects.filter(outlet_id=outlet_id, platform_id=app, month=m).delete()[0]
     keep = [SalesTarget(outlet_id=o, platform_id=a, month=m, amount=v, updated_at=timezone.now()) for (o, a, m), v in found.items() if v]
     SalesTarget.objects.bulk_create(keep, update_conflicts=True, unique_fields=["outlet", "platform", "month"], update_fields=["amount", "updated_at"])
-    return Response({"saved": len(keep), "removed": removed, "blank": blank, "problems": problems, "months": sorted({t.month.isoformat()[:7] for t in keep})})
+    return {"saved": len(keep), "removed": removed, "months": sorted({t.month.isoformat()[:7] for t in keep})}
 
 
 @api_view(["GET"])
