@@ -4581,9 +4581,14 @@ const apCard = (x, i) => `<article class="card ap-card ${x.level}" data-key="${i
   <dl><dt>What happened</dt><dd>${esc(x.what)}</dd>
     ${x.kind === "drop" ? `<dt>Likely reason</dt><dd>${x.why.length ? x.why.map(esc).join("<br>") : "Our checks found no clear reason."}</dd>` : x.why.length ? `<dt>Also seen</dt><dd>${x.why.map(esc).join("<br>")}</dd>` : ""}
     ${x.note ? `<dt>Keep in mind</dt><dd>${esc(x.note)}</dd>` : ""}<dt>Do this</dt><dd class="ap-do">${esc(x.do)}</dd></dl>
-  <footer><small class="muted">Figures till ${apDay(x.till)}</small><button type="button" class="btn light" data-mark="not_needed">Not needed</button><button type="button" class="btn blue" data-mark="done">Done</button></footer></article>`;
+  ${x.message ? `<details class="ap-msg"><summary>Message for ${AP_APP[x.platform]}</summary><p>${esc(x.message)}</p></details>` : ""}
+  <footer><small class="muted">Figures till ${apDay(x.till)}</small>${x.message ? '<button type="button" class="btn light" data-say>Copy message</button>' : ""}<button type="button" class="btn light" data-mark="not_needed">Not needed</button><button type="button" class="btn blue" data-mark="done">Done</button></footer></article>`;
 // Done / Not needed on the cards in `box`; `after` gets the brand's fresh answer
 function apMarks(box, points, brandId, after) {
+  box.querySelectorAll("[data-say]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(points[Number(b.closest("[data-key]").dataset.key)].message); toast("Message copied"); }
+    catch { b.closest("[data-key]").querySelector(".ap-msg").open = true; toast("Couldn't copy it. The message is open, copy it from there."); }
+  }));
   box.querySelectorAll("[data-mark]").forEach((b) => b.addEventListener("click", async () => {
     const x = points[Number(b.closest("[data-key]").dataset.key)], done = b.dataset.mark === "done";
     b.disabled = true;
@@ -4624,9 +4629,10 @@ function drawActionPoints(page, d) {
         const s = x.steps, n = x.now, u = x.usual, cell = (k, a, b) => `<td class="num">${s ? plus(s[k]) : "–"}<small>${a} · was ${b}</small></td>`;
         return `<tr>${store_(x)}<td class="num"><b>${money(n.sales)}</b></td><td class="num">${money(u.sales)}</td><td class="num">${plus(x.change)}<small>${x.change_pct > 0 ? "+" : ""}${x.change_pct}%</small></td>
           ${cell("seen", inr.format(n.views), inr.format(u.views))}${cell("open", pc(n.open), pc(u.open))}${cell("order", pc(n.order), pc(u.order))}${cell("bill", money(n.bill), money(u.bill))}</tr>`; }), "Not enough days of figures yet."),
-    ads: () => `<p class="muted ap-note">The last 4 weeks, for outlets that spent ₹3,000 or more. The apps credit an order to an ad when the person saw or clicked it, so some would have come anyway.</p>`
-      + table(["Outlet", "Ad spend", "Sales credited", "For every ₹100", "Ad visitors who order", "Other visitors who order", "New / repeat / stopped", "Verdict"], d.ads.map((x) => `<tr>${store_(x)}
+    ads: () => `<p class="muted ap-note">The last 4 weeks, for outlets that spent ₹3,000 or more. The apps credit an order to an ad when the person saw or clicked it, so some would have come anyway. For higher-priced outlets, ad visitors are also compared with outlets that have a similar bill.</p>`
+      + table(["Outlet", "Ad spend", "Sales credited", "For every ₹100", "Ad visitors who order", "Other visitors who order", "At similar bills", "New / repeat / stopped", "Verdict"], d.ads.map((x) => `<tr>${store_(x)}
           <td class="num">${money(x.spend)}</td><td class="num">${money(x.ad_sales)}</td><td class="num"><b>${money(x.per_rupee * 100)}</b></td><td class="num">${pc(x.visitors)}</td><td class="num">${pc(x.others)}</td>
+          <td class="num">${!x.audience ? "–" : x.audience.state === "unknown" ? `<small>${x.audience.peers ? `Only ${x.audience.peers}` : "None"} to compare</small>` : `${pc(x.audience.rate)}<small>${x.audience.state === "wrong" ? "Maybe the wrong people" : "No problem seen"} · ${x.audience.peers} outlets</small>`}</td>
           <td class="num">${x.mix ? ["new", "repeat", "lapsed"].map((k) => `${Math.round(x.mix[k] * 100)}%`).join(" / ") : "–"}</td>
           <td class="num">${{ weak: tag("bad", "Bringing too little"), ok: tag("mid", "Fair"), good: tag("good", "Working") }[x.verdict]}</td></tr>`), "No outlet spent ₹3,000 or more on ads in the last 4 weeks, or some days are missing."),
     discounts: () => `<p class="muted ap-note">The last 2 weeks against the 4 weeks before. Sales are after discount. We can only judge a discount when it changes.</p>`

@@ -31,9 +31,9 @@ class ActionPoints(TestCase):
         """One value a day, `first` to `last` days ago."""
         base = {"impressions": 5000, "menu_views": 500, "delivered_orders": 50, "gross_revenue": 20000, "discount_given": 2500, "online_pct": 99}
         rows = {**base, **over}
-        for i in range(last, first + 1):
-            for k, v in rows.items():
-                MetricDaily.objects.update_or_create(outlet=outlet, platform_id=platform, kpi=self.kpi[k], metric_date=self.today - timedelta(days=i), defaults={"value": v})
+        MetricDaily.objects.bulk_create([MetricDaily(outlet=outlet, platform_id=platform, kpi=self.kpi[k], metric_date=self.today - timedelta(days=i), value=v)
+                                         for i in range(last, first + 1) for k, v in rows.items()],
+                                        update_conflicts=True, unique_fields=["outlet", "platform", "kpi", "metric_date"], update_fields=["value"])
 
     def kinds(self, d):
         return [(x["outlet_id"], x["kind"]) for x in d["points"]]
@@ -88,8 +88,7 @@ class ActionPoints(TestCase):
         self.assertIn("no orders at all", d["points"][0]["what"])
 
     def report(self, outlet, metric, value, platform="zomato"):
-        for i in range(1, 29):
-            ReportRow.objects.create(outlet=outlet, platform_id=platform, section="S", metric=metric, value=value, metric_date=self.today - timedelta(days=i))
+        ReportRow.objects.bulk_create([ReportRow(outlet=outlet, platform_id=platform, section="S", metric=metric, value=value, metric_date=self.today - timedelta(days=i)) for i in range(1, 29)])
 
     def test_ads_whose_visitors_do_not_order(self):
         a, b = self.o[:2]
@@ -107,6 +106,82 @@ class ActionPoints(TestCase):
         self.assertEqual((x["rupees"], x["money"]), (3500, "spent on ads a week"))
         self.assertIn("1.5% of them, against 15.7% of everyone else", x["why"][0])
         self.assertIn("customers who have ordered before", x["do"])
+
+    def market(self, n=20, rate=6, dear=8):
+        """`n` other outlets with ads, the first `dear` of them with a bill near 1,000, the rest at 300. Ad visitors order `rate` in 100, others 10."""
+        brand = Brand.objects.create(client=Client.objects.create(name="Others"), name="Others", industry=Industry.objects.first())
+        for i in range(n):
+            o, b = BrandOutlet.objects.create(brand=brand, outlet_name=f"P{i}", area=f"P{i}"), (1000 + 10 * i if i < dear else 300)
+            self.fill(o, first=28, ad_spend=500, ad_sales=5000, ad_impressions=1000, ad_orders=rate, menu_views=500, add_to_cart=100, delivered_orders=40 + rate, gross_revenue=b * (40 + rate))
+            self.report(o, "Ads click-through rate", 10)
+        return brand
+
+    def dear(self, o, orders=2, bill=1000, **over):
+        self.fill(o, **{"ad_spend": 700, "ad_sales": orders * bill, "ad_impressions": 1000, "ad_orders": orders, "menu_views": 500, "add_to_cart": 100, "delivered_orders": 40 + orders,
+                        "gross_revenue": bill * (40 + orders), **over})
+        self.report(o, "Ads click-through rate", 10)
+
+    def test_ads_at_a_higher_price_against_similar_outlets(self):
+        a, b, c, *_ = self.o
+        self.market()
+        self.dear(a), self.dear(b, orders=6), self.dear(c, bill=300)  # c orders as rarely, but is not higher priced
+        d = ap.build(self.brand)
+        x = {p["outlet_id"]: p for p in d["points"]}
+        view = {v["outlet_id"]: v["audience"] for v in d["ads"]}
+        self.assertEqual((x[a.id]["cause"], x[a.id]["label"]), ("ads_audience", "Ads may be reaching the wrong people"))
+        self.assertEqual((view[a.id]["state"], view[a.id]["peers"], view[a.id]["rate"], view[b.id]["state"], view[c.id]), ("wrong", 9, 0.06, "fine", None))
+        self.assertIn("2% of the people who come from ads order. At 9 outlets with a similar bill, 6% do.", x[a.id]["why"][0])
+        self.assertIn("cost ₹350 in ad spend. The average bill is ₹1,000", x[a.id]["why"][1])
+        self.assertIn("doesn't tell us what they usually spend", x[a.id]["note"])
+        for said in ("Biryani Co, Area 0", "₹19,600 was spent on Zomato ads", "2% of the people", "against 6%", "only saw the ad"):
+            self.assertIn(said, x[a.id]["message"])
+        self.assertEqual((x[c.id]["cause"], "message" in x[c.id]), ("ads", False))
+        self.assertNotIn(b.id, x)
+        every = {o["id"]: o["points"] for o in ap.build_all()["outlets"]}
+        self.assertEqual(every[a.id], [x[a.id]])  # the portfolio says the same
+
+    def test_an_outlet_that_lives_on_ads_and_one_where_nobody_orders(self):
+        a, b, *_ = self.o
+        self.market()
+        self.dear(a, bill=1100, menu_views=105, add_to_cart=4, delivered_orders=3, gross_revenue=3300)  # 100 of 105 visits a day are from ads
+        self.dear(b, bill=1100, delivered_orders=10, gross_revenue=11000)                             # 8 of 400 others order: the outlet, not the audience
+        d = ap.build(self.brand)
+        view = {v["outlet_id"]: v for v in d["ads"]}
+        self.assertEqual((view[a.id]["visitors"], view[a.id]["others"], view[a.id]["audience"]["state"]), (0.02, None, "wrong"))
+        self.assertEqual((view[b.id]["others"], view[b.id]["audience"]["state"]), (0.02, "fine"))
+        self.assertIn("95% of all menu visits come from ads.", next(x for x in d["points"] if x["outlet_id"] == a.id)["why"])
+
+    def test_a_day_without_ad_orders_is_left_blank_by_the_app(self):
+        a, b = self.o[:2]
+        for o in (a, b):
+            self.dear(o)
+            days = MetricDaily.objects.filter(outlet=o, metric_date__gte=self.today - timedelta(days=10))
+            days.filter(kpi__code="ad_orders").delete()
+            if o == a:
+                days.filter(kpi__code="ad_sales").update(value=0)
+        view = {v["outlet_id"]: v for v in ap.build(self.brand)["ads"]}
+        self.assertAlmostEqual(view[a.id]["visitors"], 36 / 2800)  # no ad sales on those 10 days: no orders, and the visits count
+        self.assertIsNone(view[b.id]["visitors"])                  # sales but no orders given: unknown
+
+    def test_similar_outlets_too_few_or_just_as_low_say_nothing(self):
+        a = self.o[0]
+        brand = self.market(dear=3)
+        self.dear(a)
+        v = ap.build(self.brand)["ads"][0]
+        self.assertEqual((v["audience"]["state"], v["audience"]["peers"]), ("unknown", 3))
+        brand.delete()
+        self.market(rate=2)
+        self.dear(self.o[1], bill=1100)
+        self.assertEqual({v["outlet_id"]: v for v in ap.build(self.brand)["ads"]}[self.o[1].id]["audience"]["state"], "fine")
+        Client.objects.filter(name="Others").update(is_demo=True)
+        self.assertEqual([v["audience"] for v in ap.build(self.brand)["ads"]], [None, None])  # the demo client is never compared with
+
+    def test_leaving_at_the_cart_is_checked_before_blaming_the_audience(self):
+        self.market()
+        self.dear(self.o[0], bill=1100, add_to_cart=200)
+        x = ap.build(self.brand)["points"][0]
+        self.assertIn("more leave at the cart than at those outlets: 21% order, usually 46%", " ".join(x["why"]))
+        self.assertTrue(x["do"].startswith("Check the delivery fee"))
 
     def test_swiggy_ads_use_its_own_visits_and_customer_counts(self):
         a = self.o[0]

@@ -4,6 +4,9 @@ Three questions, each answered outlet by outlet and app by app:
   sales      the last 7 days against the usual week (the full weeks among the 4 before). Sales = views x menu opens per view x orders per open
              x bill, so the change in rupees is split between those steps exactly, and the step that lost the most is looked into.
   ads        the last 28 days: sales credited to ads per rupee, and whether people who came from an ad order as often as everyone else.
+             At a higher-priced outlet the people who come from ads are also held against outlets with a similar bill: when clearly fewer of
+             them order, the ad may be reaching the wrong people, and the point carries a message to send to the app. We can't see what a
+             visitor usually spends, so it is never said as a fact.
   discounts  the last 14 days against the 28 before: did a bigger discount bring more sales, allowing for how the brand's other outlets moved.
 
 Nothing is guessed: an outlet with missing days is left out and counted, a reason is only given when one of our checks found it, and it is
@@ -43,6 +46,9 @@ DROP, DROP_RS, DROP_ORDERS = 0.15, 3000, 30   # a drop worth a point: this share
 AD_DAYS, AD_MIN_DAYS, AD_SPEND = 28, 24, 3000
 AD_WEAK, AD_GOOD = 3.0, 6.0   # sales credited per rupee of ads, the same lines the consultation draws
 AD_OPENS = 300          # menu opens needed on both sides to compare ad visitors with the rest
+HIGH, HIGH_OUTLETS = 2 / 3, 15   # a higher-priced outlet: its bill is in the top third on the app, known from at least this many outlets
+NEAR, PEERS = 0.25, 5    # outlets with a similar bill: within this share of it, and how many are needed to compare
+FEWER, FEWER_GAP = 0.7, 0.8   # ad visitors order this much less than at similar outlets, and the gap to other visitors is this much wider too
 MOSTLY = 0.5            # a customer group with this share of orders is "most"
 DISC_NOW, DISC_BEFORE = 14, 28
 DISC_MOVE, DISC_RS = 0.2, 10  # a discount per order that changed by this share and these rupees
@@ -123,7 +129,7 @@ def _daily(series: dict, days, need: int) -> float | None:
 # what a point is about, in a few words: the list is read and picked by this
 CAUSE = {"no_orders": "No orders at all", "offline": "Store was offline", "stock": "Best seller out of stock", "ads_cut": "Ads were cut or stopped", "offer": "Offer ended or got smaller",
          "big_offer": "Offer is shrinking the bill", "kitchen": "Slow kitchen", "rating": "Rating fell", "ad_views": "Ads are showing it less", "reach": "Seen less outside ads",
-         "new": "Losing new customers", "repeat": "Losing regular customers", "none": "No clear reason yet", "ads": "Ads bringing too little", "discount": "Discount not paying back"}
+         "new": "Losing new customers", "repeat": "Losing regular customers", "none": "No clear reason yet", "ads": "Ads bringing too little", "ads_audience": "Ads may be reaching the wrong people", "discount": "Discount not paying back"}
 
 
 def reasons(data, m, top, rows) -> list[dict]:
@@ -296,6 +302,12 @@ def customers(rows, data, o, p, days) -> dict | None:
     return {k: round(acc[k] / total, 3) for k in names.values()} if total >= 30 and len(seen) >= 14 else None
 
 
+def ad_orders(data, o, p) -> dict:
+    """{day: orders credited to ads}. The app leaves the figure out on a day with none: no ad sales that day means no orders, anything else is unknown."""
+    given, sales = _series(data, o, p, "ad_orders"), _series(data, o, p, "ad_sales")
+    return {**{d: 0 for d, v in sales.items() if v == 0}, **given}
+
+
 def ad_view(rows, data, o, p) -> dict | None:
     """One outlet's ads on one app over AD_DAYS: {spend, sales, per_rupee, visitors, others, mix, verdict}."""
     spend = _series(data, o, p, "ad_spend")
@@ -310,7 +322,7 @@ def ad_view(rows, data, o, p) -> dict | None:
     if spent < AD_SPEND or sum(1 for d in days if d in _series(data, o, p, "ad_sales")) < AD_MIN_DAYS:
         return None
     got, sales = total("ad_sales"), total(rules.SALES_KPI[p])
-    out = {"o": o, "p": p, "end": end, "spend": spent, "ad_sales": got, "sales": sales, "per_rupee": got / spent, "days": len(days), "visitors": None, "others": None,
+    out = {"o": o, "p": p, "end": end, "spend": spent, "ad_sales": got, "sales": sales, "per_rupee": got / spent, "days": len(days), "visitors": None, "others": None, "ad_orders": sum(ad_orders(data, o, p).get(d, 0) for d in days), "bill": bill(data, o, p),
            "mix": customers(rows, data, o, p, set(days))}
     # menu opens that came from an ad: Zomato gives the ad's click rate, Swiggy the visits themselves. Only days with every figure count
     r = lambda m: rows.get((o.id, p, m), {})
@@ -319,27 +331,127 @@ def ad_view(rows, data, o, p) -> dict | None:
         opens = {d: shown[d] * r("Ads click-through rate")[d] / 100 for d in days if d in shown and d in r("Ads click-through rate")}
     else:
         opens = {d: r("CPC Menu Visits")[d] + r("CBA Menu Visits").get(d, 0) for d in days if d in r("CPC Menu Visits")}
-    both = [d for d in opens if all(d in _series(data, o, p, k) for k in ("menu_views", "delivered_orders", "ad_orders"))]
+    credited = ad_orders(data, o, p)
+    both = [d for d in opens if d in credited and all(d in _series(data, o, p, k) for k in ("menu_views", "delivered_orders"))]
     if len(both) >= AD_MIN_DAYS:
-        a_open, a_ord = sum(opens[d] for d in both), total("ad_orders", both)
+        a_open, a_ord = sum(opens[d] for d in both), sum(credited[d] for d in both)
         r_open, r_ord = total("menu_views", both) - a_open, total("delivered_orders", both) - a_ord
-        if a_open >= AD_OPENS and r_open >= AD_OPENS and r_ord >= 0 and a_ord <= a_open and r_ord <= r_open:
-            out["visitors"], out["others"] = a_ord / a_open, r_ord / r_open
+        if a_open >= AD_OPENS and r_open >= 0 and r_ord >= 0 and a_ord <= a_open and r_ord <= r_open:
+            out["visitors"], out["opens"], out["from_ads"] = a_ord / a_open, a_open, a_open / (a_open + r_open)
+        if out["visitors"] is not None and r_open >= AD_OPENS:  # enough other visitors to compare with; an outlet can live on ads alone
+            out["others"] = r_ord / r_open
             sure = out["others"] - out["visitors"] > 2 * math.sqrt(out["others"] * (1 - out["others"]) / a_open)
             out["browse"] = out["visitors"] < 0.5 * out["others"] and sure
     out["verdict"] = "weak" if out["per_rupee"] < AD_WEAK or (out.get("browse") and out["per_rupee"] < AD_GOOD) else "good" if out["per_rupee"] >= AD_GOOD else "ok"
     return out
 
 
+# ---------- are the ads reaching the right people? ----------
+
+def bill(data, o, p) -> float | None:
+    """The average bill over AD_DAYS, after discount."""
+    sales, orders = (_series(data, o, p, k) for k in (rules.SALES_KPI[p], "delivered_orders"))
+    days = [d for d in _span(data.day, AD_DAYS) if d in sales and d in orders]
+    n = sum(orders[d] for d in days)
+    return sum(sales[d] for d in days) / n if len(days) >= DISC_NOW and n >= DROP_ORDERS else None
+
+
+def leave(data, o, p) -> tuple | None:
+    """(visitors who add a dish, of those the ones who order) over AD_DAYS, for all visitors: the apps don't split it for ads."""
+    s = [_series(data, o, p, k) for k in ("menu_views", "add_to_cart", "delivered_orders")]
+    days = [d for d in _span(data.day, AD_DAYS) if all(d in x for x in s)]
+    opens, carts, orders = (sum(x[d] for d in days) for x in s)
+    return (carts / opens, orders / carts) if len(days) >= DISC_NOW and 0 < orders <= carts <= opens else None
+
+
+BENCH = "action-points-bench"
+
+
+def benchmark(data, rows) -> list[dict]:
+    """Every outlet on every app: its bill, where visitors leave, and how often ad visitors and others order when that is known."""
+    out = []
+    for o, p in data.pairs():
+        b = bill(data, o, p)
+        if b:
+            a = ad_view(rows, data, o, p) or {}
+            out.append({"id": o.id, "p": p, "bill": b, "leave": leave(data, o, p), "visitors": a.get("visitors"), "others": a.get("others")})
+    if settings.RESPONSE_CACHE:
+        cache.set(BENCH, (data.day, out), 3600)
+    return out
+
+
+def everyone(day) -> list[dict]:
+    """The benchmark of all clients, for one brand's page. The demo client is never in it."""
+    kept = cache.get(BENCH) if settings.RESPONSE_CACHE else None
+    if kept and kept[0] == day:
+        return kept[1]
+    return benchmark(*read(_outlets(brand__is_active=True, brand__client__is_active=True, brand__client__is_demo=False), day))
+
+
+def audience(data, a, bench) -> dict | None:
+    """Ad visitors at a higher-priced outlet against outlets with a similar bill: {state: wrong | fine | unknown, peers, rate}. None when the outlet is
+    not higher priced, or the app doesn't say how often ad visitors order."""
+    same = [b for b in bench if b["p"] == a["p"]]
+    if a["visitors"] is None or not a["bill"] or len(same) < HIGH_OUTLETS or a["bill"] < sorted(b["bill"] for b in same)[int(HIGH * len(same))]:
+        return None
+    near = [b for b in same if b["id"] != a["o"].id and abs(b["bill"] / a["bill"] - 1) <= NEAR]
+    peers = [b for b in near if b["visitors"] is not None]
+    gaps = [b["visitors"] / b["others"] for b in peers if b["others"]]
+    out = {"state": "unknown", "peers": len(peers), "rate": None, "leave": None}
+    if len(peers) < PEERS:
+        return out
+    rate = statistics.median(b["visitors"] for b in peers)
+    # if its other visitors order as rarely, it is the outlet, not the audience. Not asked when it has hardly any other visitors
+    apart = not a["others"] or len(gaps) < PEERS or a["visitors"] / a["others"] <= FEWER_GAP * statistics.median(gaps)
+    sure = rate - a["visitors"] > 2 * math.sqrt(rate * (1 - rate) / a["opens"])
+    out |= {"rate": rate, "state": "wrong" if sure and a["visitors"] <= FEWER * rate and apart and a["per_rupee"] < AD_GOOD else "fine"}
+    mine, theirs = leave(data, a["o"], a["p"]), [b["leave"] for b in near if b["leave"]]
+    if mine and len(theirs) >= PEERS:
+        cart, buy = (statistics.median(x[i] for x in theirs) for i in (0, 1))
+        low = [mine[0] / cart, mine[1] / buy]
+        if min(low) < 0.85:
+            out["leave"] = ("menu", mine[0], cart) if low[0] <= low[1] else ("cart", mine[1], buy)
+    return out
+
+
+def message(a, aud) -> str:
+    """What to send to the app's account manager: the figures and the questions, nothing we can't show."""
+    o, p, app = a["o"], a["p"], NAME[a["p"]]
+    res = o.zomato_id if p == "zomato" else o.swiggy_id
+    start = a["end"] - timedelta(days=AD_DAYS - 1)
+    each = f"Each order credited to the ads cost {rs(a['spend'] / a['ad_orders'])} in ad spend. " if a["ad_orders"] else "No order was credited to the ads. "
+    asks = ["Can this ad be shown to customers who usually order at this price? If yes, please set it up. If not, please tell us how the audience is chosen.",
+            "How many of the paid clicks came from customers who had already ordered from this outlet?",
+            "Which search words and placements did the paid clicks come from?"]
+    if p == "zomato":
+        asks.insert(1, "How many of the paid clicks came from customers who only saw the ad and opened the restaurant later?")
+    where = f"{o.brand.name}, {o.area or o.outlet_name}" + (f" (res ID {res})" if res else "")
+    return (f"Hi, please check the ads for {where}.\n\nFrom {start.day} {start:%b} to {a['end'].day} {a['end']:%b}, {rs(a['spend'])} was spent on {app} ads. "
+            f"{_pct(a['visitors'])} of the people who came from the ads ordered, against {_pct(aud['rate'])} at other outlets we manage with a similar bill. {each}"
+            f"The outlet's average bill is {rs(a['bill'])}.\n\nThe ads are bringing visits but few orders, so we want to be sure they reach the right customers:\n"
+            + "\n".join(f"{i}. {x}" for i, x in enumerate(asks, 1)) + "\n\nThank you.")
+
+
 GROUP = {"new": "new customers", "repeat": "customers who have ordered before", "lapsed": "customers who have stopped ordering"}
 
 
 def ad_point(a, best) -> dict | None:
-    if a["verdict"] != "weak":
+    aud = a["audience"] if a["audience"] and a["audience"]["state"] == "wrong" else None
+    if a["verdict"] != "weak" and not aud:
         return None
     app, weekly = NAME[a["p"]], a["spend"] / a["days"] * 7
     what = f"{rs(a['spend'])} went on ads in 4 weeks. Sales credited to them were {rs(a['ad_sales'])}, or {rs(a['per_rupee'] * 100)} for every ₹100 spent."
     why, group = [], None
+    if aud:
+        why.append(f"{_pct(a['visitors'])} of the people who come from ads order. At {aud['peers']} outlets with a similar bill, {_pct(aud['rate'])} do.")
+        if a["from_ads"] >= MOSTLY:
+            why.append(f"{a['from_ads'] * 100:.0f}% of all menu visits come from ads.")
+        if a["ad_orders"]:
+            why.append(f"Each order credited to ads cost {rs(a['spend'] / a['ad_orders'])} in ad spend. The average bill is {rs(a['bill'])}.")
+        if aud["leave"]:
+            step, now, usual = aud["leave"]
+            why.append(f"Counting all visitors, fewer add a dish than at those outlets: {_pct(now)}, usually {_pct(usual)}. That can be the price or the wrong audience." if step == "menu"
+                       else f"Counting all visitors, more leave at the cart than at those outlets: {_pct(now)} order, usually {_pct(usual)}. That can be the delivery fee or the offer, not only the audience.")
     if a.get("browse"):
         why.append(f"People who come from ads open the menu but rarely order: {_pct(a['visitors'])} of them, against {_pct(a['others'])} of everyone else.")
     if a["mix"]:
@@ -347,14 +459,19 @@ def ad_point(a, best) -> dict | None:
         if a["mix"][g] >= MOSTLY:
             group = g
             why.append(f"{a['mix'][g] * 100:.0f}% of the outlet's orders are from {GROUP[g]}.")
-    if a.get("browse") and group:
+    if aud:
+        first = "Check the delivery fee and the offer in the cart first. Then send" if aud["leave"] and aud["leave"][0] == "cart" else "Send"
+        do = f"{first} the message below to your {app} account manager, and halve the ad budget here for 2 weeks to see whether total orders hold."
+    elif a.get("browse") and group:
         do = f"In {app}'s ads section, aim the ad at {GROUP[group]} if it lets you choose, and keep it for 2 weeks. If you can't choose, halve the budget."
     elif best is not None:
         do = f"Halve the ad budget here for 2 weeks and try the money at {best}, where ads do better."
     else:
         do = "Halve the ad budget here for 2 weeks and see whether total sales hold."
-    return _point(a["o"], a["p"], "ads", "Ads are bringing too little", what, why, do, weekly, "spent on ads a week",
-                  "", a["end"], {"spend": weekly, "per_rupee": a["per_rupee"], "sales": a["sales"] / a["days"] * 7})
+    x = _point(a["o"], a["p"], "ads", CAUSE["ads_audience"] if aud else "Ads are bringing too little", what, why, do, weekly, "spent on ads a week",
+               f"This shows that ad visitors aren't ordering, not who they are: {app} doesn't tell us what they usually spend." if aud else "",
+               a["end"], {"spend": weekly, "per_rupee": a["per_rupee"], "sales": a["sales"] / a["days"] * 7})
+    return {**x, "cause": "ads_audience", "label": CAUSE["ads_audience"], "message": message(a, aud)} if aud else x
 
 
 # ---------- discounts ----------
@@ -467,13 +584,17 @@ def of_brand(data, outlets) -> rules.Data:
     return one
 
 
-def analyse(data, rows, marks, today) -> dict:
-    """One brand's points, and the views they come from."""
+def analyse(data, rows, marks, today, bench=None) -> dict:
+    """One brand's points, and the views they come from. `bench`: the benchmark of all clients, read here when it is needed and not given."""
     outlets, day = data.outlets, data.day
     names = {o.id: rules.label(o, data) for o in outlets}
     pairs = list(data.pairs())
     moves = [m for m in (sales_move(data, o, p) for o, p in pairs) if m]
     ads = [a for a in (ad_view(rows, data, o, p) for o, p in pairs) if a]
+    if bench is None:
+        bench = everyone(day) if any(a["visitors"] is not None for a in ads) else []
+    for a in ads:
+        a["audience"] = audience(data, a, bench)
     discounts = [v for v in (discount_view(data, o, p) for o, p in pairs) if v]
     judge_discounts(discounts)
 
@@ -515,14 +636,14 @@ def build_all(today=None) -> dict:
     today = today or timezone.localdate()
     outlets = _outlets(brand__is_active=True, brand__client__is_active=True, brand__client__is_demo=False)
     data, rows = read(outlets, today - timedelta(days=1))
-    marks, brands, out = defaultdict(list), defaultdict(list), []
+    marks, brands, out, bench = defaultdict(list), defaultdict(list), [], benchmark(data, rows)
     where = {o.id: o.brand_id for o in outlets}
     for m in _marks(today, outlet__in=outlets):
         marks[where[m.outlet_id]].append(m)
     for o in outlets:
         brands[o.brand_id].append(o)
     for brand_id, mine in brands.items():
-        a = analyse(of_brand(data, mine), rows, marks[brand_id], today)
+        a = analyse(of_brand(data, mine), rows, marks[brand_id], today, bench)
         points, judged = defaultdict(list), defaultdict(set)
         for x in a["points"]:
             points[x["outlet_id"]].append(x)
@@ -546,7 +667,7 @@ def build(brand, today=None) -> dict:
         "till": max((m["end"] for m in moves), default=None),
         "sales": [{**base(m), "now": side(m, "now"), "usual": side(m, "usual"), "change": round(m["change"]), "change_pct": _change(m["now"]["sales"], m["usual"]["sales"]),
                    "steps": {k: round(v["rupees"]) for k, v in m["steps"].items()} if m["steps"] else None} for m in sorted(moves, key=lambda m: m["change"])],
-        "ads": [{**base(a), **{k: a[k] for k in ("spend", "ad_sales", "per_rupee", "visitors", "others", "mix", "verdict")}} for a in sorted(ads, key=lambda a: a["per_rupee"])],
+        "ads": [{**base(a), **{k: a[k] for k in ("spend", "ad_sales", "per_rupee", "visitors", "others", "mix", "verdict", "bill", "audience")}} for a in sorted(ads, key=lambda a: a["per_rupee"])],
         "discounts": [{**base(v), **{k: v[k] for k in ("now", "before", "others", "verdict")}, "change_pct": _change(v["now"]["sales"], v["before"]["sales"])}
                       for v in sorted(discounts, key=lambda v: ("weak", "cut_hurt", "good", "cut_ok", "same").index(v["verdict"]))],
         "marks": [{"id": m.id, "outlet": names[m.outlet_id], "platform": m.platform, "kind": m.kind, "status": m.status, "title": m.title, "do": m.do, "on": m.marked_on,
