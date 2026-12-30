@@ -13,6 +13,7 @@ const ICONS = {
   report_opens: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   reports_control: '<path d="M12 2v3M5 5l2 2M19 5l-2 2"/><path d="M6 17h12l-1.5-2.5V10a4.5 4.5 0 0 0-9 0v4.5z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   portfolio: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>',
+  action_points: '<path d="M9 6h12M9 12h12M9 18h12M3 6l1.2 1.2L6.5 5M3 12l1.2 1.2 2.3-2.2M3 18l1.2 1.2 2.3-2.2"/>',
   internal_menu: '<path d="M7 3v8a2 2 0 0 0 4 0V3M9 3v18M17 3c-2 2-3 4.5-3 8h3v10"/>',
   reply_service: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h7M8.5 14.5h4"/>',
   listings: '<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>',
@@ -288,7 +289,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${navLink("internal_menu", "Menu & Discounts")}${navLink("reports_control", "Reports control")}<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${SHOW_CONSULT ? navLink("consult", "Consultations") : ""}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${state.config ? navLink("action_points", "Action points") : ""}${navLink("internal_menu", "Menu & Discounts")}${navLink("reports_control", "Reports control")}<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${SHOW_CONSULT ? navLink("consult", "Consultations") : ""}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -597,6 +598,16 @@ async function render() {
         <a class="btn blue" href="#/clients">Manage clients</a>
         <a class="btn light" href="#/setup">Create a brand</a>
       </div>` : ""}</div>`;
+    return;
+  }
+
+  if (route === "action_points") {  // the brand picked in the header, on its own fixed dates: no filters
+    if (!state.me.is_staff) { location.hash = "#/overview"; return; }
+    $("#filters").style.display = "none";
+    $("#pageTitle").textContent = "Action points";
+    $("#pageSub").textContent = `${state.config.brand.name} · for the SocialSpork team only`;
+    try { await renderActionPoints(page); }
+    catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
   }
 
@@ -4559,6 +4570,80 @@ async function menuOutlet(outlet) {
 }
 
 // ---------- staff: which clients open the reports we send ----------
+// ---------- action points: what most needs doing for a brand, why its sales moved, and whether its ads and discounts pay (apps/consult/action_points.py) ----------
+const apView = { tab: "todo", all: false };
+async function renderActionPoints(page) {
+  const brandId = state.brandId;
+  page.innerHTML = `<div class="card empty-state"><p>Working out the action points…</p></div>`;
+  const d = await api(`/staff/brands/${brandId}/action-points`);
+  if (currentRoute() === "action_points" && state.brandId === brandId) drawActionPoints(page, d);
+}
+
+function drawActionPoints(page, d) {
+  if (d.demo) { page.innerHTML = `<div class="card empty-state"><h3>This is the sample client</h3><p>Its figures are made up, so there are no action points. Pick another brand at the top.</p></div>`; return; }
+  const APP = { zomato: "Zomato", swiggy: "Swiggy" };
+  const money = (v) => (v == null ? "–" : `${v < 0 ? "−" : ""}₹${inr.format(Math.round(Math.abs(v)))}`);
+  const plus = (v) => `<span class="${v < 0 ? "ap-down" : v > 0 ? "ap-up" : ""}">${v > 0 ? "+" : ""}${money(v)}</span>`;
+  const pc = (v) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
+  const day = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const app = (p) => `<span class="ap-app ${p}">${APP[p]}</span>`;
+  const store_ = (x) => `<td><b>${esc(x.outlet)}</b><small>${app(x.platform)}till ${day(x.till)}</small></td>`;
+  const tag = (tone, t) => `<span class="ap-tag ${tone}">${t}</span>`;
+  const table = (head, rows, none) => (rows.length ? `<div class="card table-wrap"><table class="ap-table"><thead><tr>${head.map((h, i) => `<th class="${i ? "num" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+    : `<div class="card empty-state"><p>${none}</p></div>`);
+  const tabs = [["todo", `To do (${d.points.length})`], ["sales", "Why sales moved"], ["ads", "Ads"], ["discounts", "Discounts"], ["marks", `Marked (${d.marks.length})`]];
+  const left = d.outlets - d.judged;
+  const views = {
+    todo: () => {
+      const shown = apView.all ? d.points : d.points.slice(0, d.top);
+      return (shown.map((x) => `<article class="card ap-card ${x.kind}" data-key="${d.points.indexOf(x)}">
+        <header><div><h3>${esc(x.outlet)} ${app(x.platform)}</h3><p>${esc(x.title)}</p></div><div class="ap-money"><b>${money(x.rupees)}</b><small>${esc(x.money)}</small></div></header>
+        <dl><dt>What happened</dt><dd>${esc(x.what)}</dd>
+          ${x.kind === "drop" ? `<dt>Likely reason</dt><dd>${x.why.length ? x.why.map(esc).join("<br>") : "Our checks found no clear reason."}</dd>` : x.why.length ? `<dt>Also seen</dt><dd>${x.why.map(esc).join("<br>")}</dd>` : ""}
+          ${x.note ? `<dt>Keep in mind</dt><dd>${esc(x.note)}</dd>` : ""}<dt>Do this</dt><dd class="ap-do">${esc(x.do)}</dd></dl>
+        <footer><small class="muted">Figures till ${day(x.till)}</small><button type="button" class="btn light" data-mark="not_needed">Not needed</button><button type="button" class="btn blue" data-mark="done">Done</button></footer></article>`).join("")
+        || `<div class="card empty-state"><h3>Nothing needs doing right now</h3><p>${d.judged ? "No big drop in sales, and no ads or discounts that are clearly not paying back." : "There are not enough days of figures to judge yet."}</p></div>`)
+        + (d.points.length > d.top ? `<button type="button" class="btn light" id="apAll">${apView.all ? `Show the top ${d.top}` : `Show all ${d.points.length}`}</button>` : "");
+    },
+    sales: () => `<p class="muted ap-note">The last 7 days against a usual week. The four columns on the right split the change in sales between its causes, and add up to it.</p>`
+      + table(["Outlet", "Sales, 7 days", "Usual week", "Change", "Views", "Menu opens", "Orders from opens", "Bill size"], d.sales.map((x) => {
+        const s = x.steps, n = x.now, u = x.usual, cell = (k, a, b) => `<td class="num">${s ? plus(s[k]) : "–"}<small>${a} · was ${b}</small></td>`;
+        return `<tr>${store_(x)}<td class="num"><b>${money(n.sales)}</b></td><td class="num">${money(u.sales)}</td><td class="num">${plus(x.change)}<small>${x.change_pct > 0 ? "+" : ""}${x.change_pct}%</small></td>
+          ${cell("seen", inr.format(n.views), inr.format(u.views))}${cell("open", pc(n.open), pc(u.open))}${cell("order", pc(n.order), pc(u.order))}${cell("bill", money(n.bill), money(u.bill))}</tr>`; }), "Not enough days of figures yet."),
+    ads: () => `<p class="muted ap-note">The last 4 weeks, for outlets that spent ₹3,000 or more. The apps credit an order to an ad when the person saw or clicked it, so some would have come anyway.</p>`
+      + table(["Outlet", "Ad spend", "Sales credited", "For every ₹100", "Ad visitors who order", "Other visitors who order", "New / repeat / stopped", "Verdict"], d.ads.map((x) => `<tr>${store_(x)}
+          <td class="num">${money(x.spend)}</td><td class="num">${money(x.ad_sales)}</td><td class="num"><b>${money(x.per_rupee * 100)}</b></td><td class="num">${pc(x.visitors)}</td><td class="num">${pc(x.others)}</td>
+          <td class="num">${x.mix ? ["new", "repeat", "lapsed"].map((k) => `${Math.round(x.mix[k] * 100)}%`).join(" / ") : "–"}</td>
+          <td class="num">${{ weak: tag("bad", "Bringing too little"), ok: tag("mid", "Fair"), good: tag("good", "Working") }[x.verdict]}</td></tr>`), "No outlet spent ₹3,000 or more on ads in the last 4 weeks, or some days are missing."),
+    discounts: () => `<p class="muted ap-note">The last 2 weeks against the 4 weeks before. Sales are after discount. We can only judge a discount when it changes.</p>`
+      + table(["Outlet", "Discount per order", "Share of order value", "Orders a day", "Sales a day", "Other outlets", "Verdict"], d.discounts.map((x) => `<tr>${store_(x)}
+          <td class="num"><b>${money(x.now.per_order)}</b><small>was ${money(x.before.per_order)}</small></td><td class="num">${pc(x.now.share)}<small>was ${pc(x.before.share)}</small></td>
+          <td class="num">${x.now.orders.toFixed(1)}<small>was ${x.before.orders.toFixed(1)}</small></td><td class="num">${money(x.now.sales)}<small>${x.change_pct > 0 ? "+" : ""}${x.change_pct}%</small></td>
+          <td class="num">${x.others == null ? "–" : `${x.others >= 1 ? "+" : ""}${((x.others - 1) * 100).toFixed(1)}%`}</td>
+          <td class="num">${{ weak: tag("bad", "Not paying back"), good: tag("good", "Paying back"), cut_ok: tag("good", "Cut, sales held"), cut_hurt: tag("bad", "Cut, sales fell"), same: tag("", "No change to judge") }[x.verdict]}</td></tr>`), "Not enough days of figures yet."),
+    marks: () => table(["Point", "Marked", "Result", ""], d.marks.map((m) => `<tr><td><b>${esc(m.outlet)}</b> ${app(m.platform)}<small>${esc(m.title)}</small><small>${esc(m.do)}</small></td>
+        <td class="num">${m.status === "done" ? "Done" : "Not needed"}<small>${day(m.on)}${m.by ? ` · ${esc(m.by)}` : ""}</small></td>
+        <td class="num">${m.result ? `${{ better: tag("good", "Better"), not_yet: tag("bad", "Not yet"), waiting: tag("mid", "Waiting"), unknown: tag("", "Can't tell") }[m.result.state]}<small>${esc(m.result.text)}</small>` : "–"}</td>
+        <td class="num"><button type="button" class="btn light" data-undo="${m.id}">Undo</button></td></tr>`), "Points you mark Done or Not needed are listed here. A done point is checked again after 2 weeks."),
+  };
+  page.innerHTML = `<div class="ap-bar"><div class="segmented">${tabs.map(([k, t]) => `<button type="button" data-tab="${k}" class="${apView.tab === k ? "active" : ""}">${t}</button>`).join("")}</div>
+      <span class="muted">${d.till ? `Figures till ${day(d.till)}` : ""}${left > 0 ? `${d.till ? " · " : ""}${plural(left, "outlet listing")} left out: some days are missing` : ""}</span></div>
+    <div class="ap-body ${apView.tab}">${views[apView.tab]()}</div>`;
+  const again = (next) => { if (currentRoute() === "action_points") drawActionPoints(page, next || d); };
+  page.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { apView.tab = b.dataset.tab; again(); }));
+  page.querySelector("#apAll")?.addEventListener("click", () => { apView.all = !apView.all; again(); });
+  const send = async (b, method, body, said) => {
+    b.disabled = true;
+    try { const next = await apiJSON(`/staff/brands/${state.brandId}/action-points`, method, body); toast(said); again(next); }
+    catch (e) { b.disabled = false; toast(userMessage(e)); }
+  };
+  page.querySelectorAll("[data-mark]").forEach((b) => b.addEventListener("click", () => {
+    const x = d.points[Number(b.closest("[data-key]").dataset.key)];
+    send(b, "POST", { outlet: x.outlet_id, platform: x.platform, kind: x.kind, status: b.dataset.mark }, b.dataset.mark === "done" ? "Marked done. We'll check it after 2 weeks." : "Marked not needed");
+  }));
+  page.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", () => send(b, "DELETE", { id: Number(b.dataset.undo) }, "Undone")));
+}
+
 // ---------- client portfolio: one row per client, one column per day, against week-to-date and month-to-date ----------
 const TEAMS = [["team_a", "Team A"], ["team_b", "Team B"]];  // our own teams, as on the server (Client.TEAMS)
 const teamOptions = (now, none = "No team") => [["", none], ...TEAMS].map(([k, l]) => `<option value="${k}" ${k === (now || "") ? "selected" : ""}>${l}</option>`).join("");

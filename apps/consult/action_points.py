@@ -1,0 +1,436 @@
+"""Action points: for one brand, what most needs doing on Zomato and Swiggy, worked out from the apps' own figures. Team only.
+
+Three questions, each answered outlet by outlet and app by app:
+  sales      the last 7 days against the usual week (the full weeks among the 4 before). Sales = views x menu opens per view x orders per open
+             x bill, so the change in rupees is split between those steps exactly, and the step that lost the most is looked into.
+  ads        the last 28 days: sales credited to ads per rupee, and whether people who came from an ad order as often as everyone else.
+  discounts  the last 14 days against the 28 before: did a bigger discount bring more sales, allowing for how the brand's other outlets moved.
+
+Nothing is guessed: an outlet with missing days is left out and counted, a reason is only given when one of our checks found it, and it is
+always "likely". A point marked done is checked again after CHECK_DAYS.
+
+GET  /api/staff/brands/<id>/action-points
+POST /api/staff/brands/<id>/action-points   {outlet, platform, kind, status: done | not_needed}   DELETE {id} takes a mark back
+"""
+
+import math
+import statistics
+from collections import defaultdict
+from datetime import timedelta
+
+from django.db.models import Sum
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.response import Response
+
+from apps.metrics.models import MetricDaily, ReportRow
+from apps.outlets.models import Brand, BrandOutlet
+from apps.outlets.staff_api import IsStaff
+
+from . import plans, rules
+from .models import ActionMark
+
+TOP = 5
+LATE = 4                # an app's figures older than this many days: the outlet is not judged
+FULL_WEEKS = 3          # full earlier weeks needed to know a usual week
+DROP, DROP_RS, DROP_ORDERS = 0.15, 3000, 30   # a drop worth a point: this share, these rupees a week, at an outlet with this many orders a week
+AD_DAYS, AD_MIN_DAYS, AD_SPEND = 28, 24, 3000
+AD_WEAK, AD_GOOD = 3.0, 6.0   # sales credited per rupee of ads, the same lines the consultation draws
+AD_OPENS = 300          # menu opens needed on both sides to compare ad visitors with the rest
+MOSTLY = 0.5            # a customer group with this share of orders is "most"
+DISC_NOW, DISC_BEFORE = 14, 28
+DISC_MOVE, DISC_RS = 0.2, 10  # a discount per order that changed by this share and these rupees
+CHECK_DAYS = 14
+QUIET = 28              # days a point marked "not needed" stays away
+
+NAME = rules.PLATFORM_NAME
+STEPS = ("seen", "open", "order", "bill")
+STEP = {"seen": "Views", "open": "Menu opens", "order": "Orders", "bill": "Bill size"}
+rs = rules.rs
+
+
+def _pct(x: float) -> str:
+    return f"{x * 100:.1f}".rstrip("0").rstrip(".") + "%"
+
+
+def _change(now: float, before: float) -> float | None:
+    return round((now / before - 1) * 100, 1) if before else None
+
+
+def load(outlets, day) -> rules.Data:
+    data = rules.Data(outlets, day)
+    rows = MetricDaily.objects.filter(outlet__in=outlets, platform_id__in=rules.PLATFORMS, kpi__code="online_pct",
+                                      metric_date__range=(day - timedelta(days=rules.HISTORY_DAYS), day))
+    for o, p, d, v in rows.values_list("outlet_id", "platform_id", "metric_date", "value"):
+        data.v[(o, p, "online_pct")][d] = float(v)
+    return data
+
+
+def _series(data, o, p, k) -> dict:
+    return data.v.get((o.id, p, k), {})
+
+
+def _span(end, days):
+    return [end - timedelta(days=i) for i in range(days)]
+
+
+# ---------- why sales moved ----------
+
+def sales_move(data, o, p) -> dict | None:
+    """The last 7 days against a usual week, and what each step did to it in rupees. None when the days are not all there."""
+    s = {k: _series(data, o, p, k) for k in ("impressions", "menu_views", "delivered_orders", rules.SALES_KPI[p])}
+    whole = set.intersection(*(set(x) for x in s.values()))
+    if not whole or (data.day - max(whole)).days > LATE:
+        return None
+    end = max(whole)
+    weeks = [_span(end - timedelta(days=7 * i), 7) for i in range(5)]
+    full = [w for w in weeks[1:] if whole.issuperset(w)]
+    if not whole.issuperset(weeks[0]) or len(full) < FULL_WEEKS:
+        return None
+    tot = lambda k, w: sum(s[k][d] for d in w)
+    names = dict(zip(("views", "opens", "orders", "sales"), s))
+    now = {n: tot(k, weeks[0]) for n, k in names.items()}
+    usual = {n: statistics.mean(tot(k, w) for w in full) for n, k in names.items()}
+    if not usual["sales"]:
+        return None
+    out = {"o": o, "p": p, "end": end, "week": weeks[0], "weeks": full, "now": now, "usual": usual, "change": now["sales"] - usual["sales"],
+           "lowest": min(tot(names["sales"], w) for w in full), "steps": None, "worst": None}
+    if all(v > 0 for v in (*now.values(), *usual.values())):
+        rate = lambda t: {"seen": t["views"], "open": t["opens"] / t["views"], "order": t["orders"] / t["opens"], "bill": t["sales"] / t["orders"]}
+        a, b = rate(usual), rate(now)
+        ratio = now["sales"] / usual["sales"]
+        scale = out["change"] / math.log(ratio) if abs(ratio - 1) > 1e-9 else usual["sales"]  # so the steps add up to the change
+        out["steps"] = {k: {"before": a[k], "now": b[k], "rupees": scale * math.log(b[k] / a[k])} for k in STEPS}
+        out["worst"] = min(STEPS, key=lambda k: out["steps"][k]["rupees"])
+    return out
+
+
+def _daily(series: dict, days, need: int) -> float | None:
+    got = [series[d] for d in days if d in series]
+    return statistics.mean(got) if len(got) >= need else None
+
+
+def reasons(data, m, top) -> list[dict]:
+    """What our own checks found that changed in the same week and can explain the step that fell: [{text, do}]."""
+    o, p, step, out = m["o"], m["p"], m["worst"], []
+    week, before = m["week"], [d for w in m["weeks"] for d in w]
+    both = lambda k: (_daily(_series(data, o, p, k), week, 5), _daily(_series(data, o, p, k), before, 15))
+    if step != "bill":
+        now, usual = both("online_pct")
+        if now is not None and usual is not None and usual - now >= 3:
+            out.append({"text": f"The outlet was online {now:.0f}% of the time, usually {usual:.0f}%.",
+                        "do": "Keep the outlet online through lunch and dinner. Name one person on each shift to check the order tablet."})
+    if step in ("order", "bill", None):
+        ranked = top.get((o.id, p), [])
+        out_now = plans._out_days([o.id], p, min(week), max(week))
+        was = plans._out_days([o.id], p, min(before), max(before))
+        span = (max(before) - min(before)).days + 1
+        found = [(len(days), -ranked.index(item), item) for (_, item), days in out_now.items()
+                 if item in ranked and len(days) >= 2 and len(days) > 1.5 * len(was.get((o.id, item), ())) * 7 / span]
+        for n, _, item in sorted(found, reverse=True)[:2]:
+            out.append({"text": f"{item.title()}, a best seller, was out of stock for an hour or more on {n} of the 7 days.",
+                        "do": f"Keep {item.title()} in stock, above all at lunch and dinner."})
+    if step in ("seen", "open"):
+        now, usual = both("ad_spend")
+        if now is not None and usual and usual >= 100 and now <= 0.75 * usual:
+            out.append({"text": f"Ad spend went down to {rs(now)} a day, usually {rs(usual)}.",
+                        "do": "Check whether the ad stopped or its budget was cut by mistake. If not, put the earlier budget back for a week and compare."})
+    if step in ("open", "order", "bill"):
+        b1, g1, n1 = data.before_discount(o, p, min(week), max(week))
+        b0, g0, n0 = data.before_discount(o, p, min(before), max(before))
+        days = lambda a: sum(1 for d in a if d in _series(data, o, p, "discount_given"))
+        if b1 and b0 and n1 and n0 and days(week) >= 5 and days(before) >= 15:
+            if step != "bill" and g0 / b0 - g1 / b1 >= 0.03:
+                out.append({"text": f"Customers got less off: {_pct(g1 / b1)} of the order value, usually {_pct(g0 / b0)}.",
+                            "do": "Check whether an offer ended or was switched off. Bring it back for a week and see if orders return."})
+            if step == "bill" and g1 / n1 - g0 / n0 >= DISC_RS and g1 / n1 >= (1 + DISC_MOVE) * g0 / n0:
+                out.append({"text": f"The discount per order went up to {rs(g1 / n1)}, usually {rs(g0 / n0)}, so each bill is smaller.",
+                            "do": "Raise the offer's minimum order a little above the average bill, or go back to the smaller offer."})
+    if step in ("open", "order"):
+        now, usual = both("listing_rating")
+        if now is not None and usual is not None and usual - now >= 0.1:
+            out.append({"text": f"The rating went down to {now:.1f}, usually {usual:.1f}.", "do": "Read this week's low reviews, fix what comes up most, and reply to them."})
+    if step == "order":
+        now, usual = both("avg_prep_time")
+        if now is not None and usual and now >= rules.O4_SLOWER * usual and now - usual >= rules.O4_MIN_SECONDS:
+            out.append({"text": f"The kitchen took {now / 60:.0f} minutes an order, usually {usual / 60:.0f}, which makes delivery time longer.",
+                        "do": "Find what is slowing the kitchen, starting with the busiest hour."})
+    return out
+
+
+CHECK = {"seen": "Check the outlet was open all day, its delivery area, its rating and whether an ad stopped.",
+         "open": "Look at the listing as a customer: the cover photo, the offer shown, the rating and the delivery time, next to places nearby.",
+         "order": "Open the menu as a customer: are the best sellers in stock, have prices changed, is the offer still there, how long is delivery?",
+         "bill": "See which bigger dishes or combos sold less, and whether the offer's minimum order was lowered."}
+
+
+def _said(m) -> str:
+    x = m["steps"][m["worst"]]
+    return {"seen": f"Fewer people saw the outlet: {rules.n(x['now'])} views, usually {rules.n(x['before'])}.",
+            "open": f"Fewer of the people who saw it opened the menu: {_pct(x['now'])}, usually {_pct(x['before'])}.",
+            "order": f"Fewer of the people who opened the menu ordered: {_pct(x['now'])}, usually {_pct(x['before'])}.",
+            "bill": f"Each order was smaller: {rs(x['now'])}, usually {rs(x['before'])}."}[m["worst"]]
+
+
+def drop_point(data, m, top, all_fell) -> dict | None:
+    lost = -m["change"]
+    if m["usual"]["orders"] < DROP_ORDERS or lost < DROP_RS or lost < DROP * m["usual"]["sales"] or m["now"]["sales"] >= m["lowest"]:
+        return None
+    if m["steps"] is None:
+        what, step_do = "There were no orders at all in the 7 days." if not m["now"]["orders"] else "The app shows no views or menu opens.", "Check the outlet is open and listed on the app."
+        why = []
+    else:
+        what, step_do, why = _said(m), CHECK[m["worst"]], reasons(data, m, top)
+    return _point(m["o"], m["p"], "drop", f"Sales down {rs(lost)} this week ({_change(m['now']['sales'], m['usual']['sales']):.0f}%)", what, [w["text"] for w in why],
+                  why[0]["do"] if why else step_do, lost, "lost this week", all_fell, m["end"],
+                  {"sales": m["now"]["sales"], "usual": m["usual"]["sales"]})
+
+
+def _point(o, p, kind, title, what, why, do, rupees, money, note, end, facts) -> dict:
+    return {"outlet_id": o.id, "platform": p, "kind": kind, "title": title, "what": what, "why": why, "do": do, "rupees": round(rupees),
+            "money": money, "note": note, "till": end, "facts": {k: round(v, 4) for k, v in facts.items()}}
+
+
+# ---------- ads ----------
+
+def customers(rows, data, o, p, days) -> dict | None:
+    """Orders by kind of customer: {new, repeat, lapsed} as shares, from the app's report. Zomato gives shares of each day's orders, Swiggy gives counts."""
+    names = ({"New users": "new", "Repeat users": "repeat", "Lapsed users": "lapsed"} if p == "zomato"
+             else {"New Customers": "new", "Repeat Customers": "repeat", "Dormant Customers": "lapsed"})
+    orders, acc, seen = _series(data, o, p, "delivered_orders"), defaultdict(float), set()
+    for metric, name in names.items():
+        for d, v in rows.get((o.id, p, metric), {}).items():
+            if d in days:
+                acc[name] += v * orders.get(d, 0) / 100 if p == "zomato" else v
+                seen.add(d)
+    total = sum(acc.values())
+    return {k: round(acc[k] / total, 3) for k in names.values()} if total >= 30 and len(seen) >= 14 else None
+
+
+def ad_view(rows, data, o, p) -> dict | None:
+    """One outlet's ads on one app over AD_DAYS: {spend, sales, per_rupee, visitors, others, mix, verdict}."""
+    spend = _series(data, o, p, "ad_spend")
+    if not spend or (data.day - max(spend)).days > LATE + 2:
+        return None
+    end = max(spend)
+    days = [d for d in _span(end, AD_DAYS) if d in spend]
+    if len(days) < AD_MIN_DAYS:
+        return None
+    total = lambda k, over=days: sum(_series(data, o, p, k).get(d, 0) for d in over)
+    spent = total("ad_spend")
+    if spent < AD_SPEND or sum(1 for d in days if d in _series(data, o, p, "ad_sales")) < AD_MIN_DAYS:
+        return None
+    got, sales = total("ad_sales"), total(rules.SALES_KPI[p])
+    out = {"o": o, "p": p, "end": end, "spend": spent, "ad_sales": got, "sales": sales, "per_rupee": got / spent, "days": len(days), "visitors": None, "others": None,
+           "mix": customers(rows, data, o, p, set(days))}
+    # menu opens that came from an ad: Zomato gives the ad's click rate, Swiggy the visits themselves. Only days with every figure count
+    r = lambda m: rows.get((o.id, p, m), {})
+    shown = _series(data, o, p, "ad_impressions")
+    if p == "zomato":
+        opens = {d: shown[d] * r("Ads click-through rate")[d] / 100 for d in days if d in shown and d in r("Ads click-through rate")}
+    else:
+        opens = {d: r("CPC Menu Visits")[d] + r("CBA Menu Visits").get(d, 0) for d in days if d in r("CPC Menu Visits")}
+    both = [d for d in opens if all(d in _series(data, o, p, k) for k in ("menu_views", "delivered_orders", "ad_orders"))]
+    if len(both) >= AD_MIN_DAYS:
+        a_open, a_ord = sum(opens[d] for d in both), total("ad_orders", both)
+        r_open, r_ord = total("menu_views", both) - a_open, total("delivered_orders", both) - a_ord
+        if a_open >= AD_OPENS and r_open >= AD_OPENS and r_ord >= 0 and a_ord <= a_open and r_ord <= r_open:
+            out["visitors"], out["others"] = a_ord / a_open, r_ord / r_open
+            sure = out["others"] - out["visitors"] > 2 * math.sqrt(out["others"] * (1 - out["others"]) / a_open)
+            out["browse"] = out["visitors"] < 0.5 * out["others"] and sure
+    out["verdict"] = "weak" if out["per_rupee"] < AD_WEAK or (out.get("browse") and out["per_rupee"] < AD_GOOD) else "good" if out["per_rupee"] >= AD_GOOD else "ok"
+    return out
+
+
+GROUP = {"new": "new customers", "repeat": "customers who have ordered before", "lapsed": "customers who have stopped ordering"}
+
+
+def ad_point(a, best) -> dict | None:
+    if a["verdict"] != "weak":
+        return None
+    app, weekly = NAME[a["p"]], a["spend"] / a["days"] * 7
+    what = f"{rs(a['spend'])} went on ads in 4 weeks. Sales credited to them were {rs(a['ad_sales'])}, or {rs(a['per_rupee'] * 100)} for every ₹100 spent."
+    why, group = [], None
+    if a.get("browse"):
+        why.append(f"People who come from ads open the menu but rarely order: {_pct(a['visitors'])} of them, against {_pct(a['others'])} of everyone else.")
+    if a["mix"]:
+        g = max(a["mix"], key=a["mix"].get)
+        if a["mix"][g] >= MOSTLY:
+            group = g
+            why.append(f"{a['mix'][g] * 100:.0f}% of the outlet's orders are from {GROUP[g]}.")
+    if a.get("browse") and group:
+        do = f"In {app}'s ads section, aim the ad at {GROUP[group]} if it lets you choose, and keep it for 2 weeks. If you can't choose, halve the budget."
+    elif best is not None:
+        do = f"Halve the ad budget here for 2 weeks and try the money at {best}, where ads do better."
+    else:
+        do = "Halve the ad budget here for 2 weeks and see whether total sales hold."
+    return _point(a["o"], a["p"], "ads", "Ads are bringing too little", what, why, do, weekly, "spent on ads a week",
+                  "", a["end"], {"spend": weekly, "per_rupee": a["per_rupee"], "sales": a["sales"] / a["days"] * 7})
+
+
+# ---------- discounts ----------
+
+def discount_view(data, o, p) -> dict | None:
+    """The discount per order and sales after discount, the last DISC_NOW days against the DISC_BEFORE before them."""
+    given, sales, orders = (_series(data, o, p, k) for k in ("discount_given", rules.SALES_KPI[p], "delivered_orders"))
+    whole = set(given) & set(sales) & set(orders)
+    if not whole or (data.day - max(whole)).days > LATE + 2:
+        return None
+    end = max(whole)
+    a = [d for d in _span(end, DISC_NOW) if d in whole]
+    b = [d for d in _span(end - timedelta(days=DISC_NOW), DISC_BEFORE) if d in whole]
+    if len(a) < 12 or len(b) < 24:
+        return None
+
+    def side(days):
+        n, g, s = (sum(x[d] for d in days) for x in (orders, given, sales))
+        return {"orders": n / len(days), "sales": s / len(days), "per_order": g / n if n else 0, "share": g / (s + g) if s + g else 0}
+    now, before = side(a), side(b)
+    if before["orders"] < 5 or not now["orders"] or not before["sales"]:
+        return None
+    return {"o": o, "p": p, "end": end, "now": now, "before": before, "moved": now["sales"] / before["sales"], "others": None, "verdict": "same"}
+
+
+def judge_discounts(views) -> None:
+    changed = {}
+    for i, v in enumerate(views):
+        diff, was = v["now"]["per_order"] - v["before"]["per_order"], v["before"]["per_order"]
+        changed[i] = 1 if diff >= DISC_RS and diff >= DISC_MOVE * was else -1 if -diff >= DISC_RS and -diff >= DISC_MOVE * was else 0
+    for i, v in enumerate(views):
+        peers = [x["moved"] for j, x in enumerate(views) if j != i and x["p"] == v["p"] and not changed[j]]
+        v["others"] = statistics.median(peers) if len(peers) >= 3 else None
+        moved = v["moved"] / (v["others"] or 1)
+        if changed[i] > 0:
+            v["verdict"] = "weak" if moved <= 1.02 else "good"
+        elif changed[i] < 0:
+            v["verdict"] = "cut_ok" if moved >= 0.98 else "cut_hurt"
+
+
+def discount_point(v) -> dict | None:
+    if v["verdict"] != "weak":
+        return None
+    now, was = v["now"], v["before"]
+    what = (f"The discount went up to {rs(now['per_order'])} an order, from {rs(was['per_order'])}, but sales after discount "
+            f"{'fell' if v['moved'] < 0.98 else 'stayed about the same' if v['moved'] <= 1.02 else 'rose no more than elsewhere'}: {rs(now['sales'])} a day, before {rs(was['sales'])}.")
+    why = [f"Orders are {now['orders']:.0f} a day, before {was['orders']:.0f}."]
+    if v["others"]:
+        why.append(f"The brand's other outlets on {NAME[v['p']]} moved {(v['others'] - 1) * 100:+.0f}% in the same time.")
+    return _point(v["o"], v["p"], "discount", "A bigger discount isn't paying back", what, why, "Go back to the smaller offer for 2 weeks and see whether orders hold.",
+                  (now["per_order"] - was["per_order"]) * now["orders"] * 7, "extra discount a week", "", v["end"],
+                  {"per_order": now["per_order"], "sales": now["sales"] * 7})
+
+
+# ---------- marks ----------
+
+def result(mark, today) -> dict:
+    """What happened after a point was marked done: {state: waiting | better | not_yet | unknown, text}."""
+    start = mark.marked_on + timedelta(days=1)
+    end, f = start + timedelta(days=CHECK_DAYS - 1), mark.facts
+    if today <= end + timedelta(days=2):
+        return {"state": "waiting", "text": f"Result after {end.day} {end:%b}"}
+    kpis = {"sales": rules.SALES_KPI[mark.platform], "orders": "delivered_orders", "spend": "ad_spend", "ad_sales": "ad_sales", "given": "discount_given"}
+    need = {"drop": ("sales",), "ads": ("sales", "spend", "ad_sales"), "discount": ("sales", "given", "orders")}[mark.kind]
+    got = {}
+    for k in need:
+        q = MetricDaily.objects.filter(outlet_id=mark.outlet_id, platform_id=mark.platform, kpi__code=kpis[k], metric_date__range=(start, end))
+        if q.count() < CHECK_DAYS - 1:
+            late = (today - end).days <= 14
+            return {"state": "waiting" if late else "unknown", "text": "Waiting for the app's figures" if late else "Some days are missing, so this can't be checked"}
+        got[k] = float(q.aggregate(t=Sum("value"))["t"]) / q.count() * 7
+    sales = f"Sales {rs(got['sales'])} a week"
+    if mark.kind == "drop":
+        ok = got["sales"] >= f["sales"] + 0.5 * (f["usual"] - f["sales"])
+        text = f"{sales}: {rs(f['sales'])} in the low week, usually {rs(f['usual'])}."
+    elif mark.kind == "ads":
+        per = got["ad_sales"] / got["spend"] if got["spend"] else None
+        ok = (got["spend"] <= 0.8 * f["spend"] and got["sales"] >= 0.9 * f["sales"]) or (per is not None and per >= max(1.2 * f["per_rupee"], AD_WEAK))
+        text = f"{sales}, before {rs(f['sales'])}. Ads {rs(got['spend'])} a week, before {rs(f['spend'])}."
+    else:
+        per = got["given"] / got["orders"] if got["orders"] else 0
+        ok = (per <= 0.9 * f["per_order"] and got["sales"] >= 0.95 * f["sales"])
+        text = f"{sales}, before {rs(f['sales'])}. Discount {rs(per)} an order, before {rs(f['per_order'])}."
+    return {"state": "better" if ok else "not_yet", "text": text}
+
+
+def _hidden(marks, today) -> set:
+    """(outlet, app, kind) not to raise again yet: done and still being checked, or marked not needed lately."""
+    keep = {"done": CHECK_DAYS + 2, "not_needed": QUIET}
+    return {(m.outlet_id, m.platform, m.kind) for m in marks if (today - m.marked_on).days <= keep[m.status]}
+
+
+# ---------- the page ----------
+
+def build(brand, today=None) -> dict:
+    today = today or timezone.localdate()
+    outlets = list(BrandOutlet.objects.filter(brand=brand, is_active=True).select_related("brand").order_by("outlet_name"))
+    day = today - timedelta(days=1)
+    data = load(outlets, day)
+    rows = defaultdict(dict)
+    wanted = ["Ads click-through rate", "New users", "Repeat users", "Lapsed users", "CPC Menu Visits", "CBA Menu Visits", "New Customers", "Repeat Customers", "Dormant Customers"]
+    for o, p, m, d, v in ReportRow.objects.filter(outlet__in=outlets, metric__in=wanted, value__isnull=False, metric_date__range=(day - timedelta(days=AD_DAYS + 7), day)
+                                                  ).values_list("outlet_id", "platform_id", "metric", "metric_date", "value"):
+        rows[(o, p, m)][d] = float(v)
+    names = {o.id: rules.label(o, data) for o in outlets}
+    pairs = list(data.pairs())
+    moves = [m for m in (sales_move(data, o, p) for o, p in pairs) if m]
+    ads = [a for a in (ad_view(rows, data, o, p) for o, p in pairs) if a]
+    discounts = [v for v in (discount_view(data, o, p) for o, p in pairs) if v]
+    judge_discounts(discounts)
+
+    note = {}
+    for p in rules.PLATFORMS:
+        mine = [m for m in moves if m["p"] == p]
+        fell = sum(1 for m in mine if m["change"] <= -0.1 * m["usual"]["sales"])
+        if len(mine) >= 4 and fell >= 0.6 * len(mine):
+            note[p] = f"Sales fell at {fell} of {len(mine)} outlets on {NAME[p]} this week, so part of this may be the week itself, not the outlet."
+    top = rules.top_dishes(outlets, day) if moves else {}
+    points = [drop_point(data, m, top, note.get(m["p"], "")) for m in moves]
+    for a in ads:
+        best = max((x for x in ads if x["p"] == a["p"] and x["o"].id != a["o"].id and x["verdict"] == "good"), key=lambda x: x["per_rupee"], default=None)
+        points.append(ad_point(a, names[best["o"].id] if best else None))
+    points += [discount_point(v) for v in discounts]
+    points = sorted((x for x in points if x), key=lambda x: -x["rupees"])
+    for x in points:
+        x["outlet"] = names[x["outlet_id"]]
+
+    marks = list(ActionMark.objects.filter(outlet__in=outlets, marked_on__gte=today - timedelta(days=60)).select_related("marked_by"))
+    hidden = _hidden(marks, today)
+    points = [x for x in points if (x["outlet_id"], x["platform"], x["kind"]) not in hidden]
+    side = lambda m, t: {**{k: round(v) for k, v in m[t].items()}, "open": m[t]["opens"] / m[t]["views"] if m[t]["views"] else None,
+                         "order": m[t]["orders"] / m[t]["opens"] if m[t]["opens"] else None, "bill": m[t]["sales"] / m[t]["orders"] if m[t]["orders"] else None}
+    base = lambda x: {"outlet_id": x["o"].id, "outlet": names[x["o"].id], "platform": x["p"], "till": x["end"]}
+    return {
+        "brand": brand.name, "top": TOP, "points": points, "outlets": len(pairs), "judged": len(moves),
+        "till": max((m["end"] for m in moves), default=None),
+        "sales": [{**base(m), "now": side(m, "now"), "usual": side(m, "usual"), "change": round(m["change"]), "change_pct": _change(m["now"]["sales"], m["usual"]["sales"]),
+                   "steps": {k: round(v["rupees"]) for k, v in m["steps"].items()} if m["steps"] else None} for m in sorted(moves, key=lambda m: m["change"])],
+        "ads": [{**base(a), **{k: a[k] for k in ("spend", "ad_sales", "per_rupee", "visitors", "others", "mix", "verdict")}} for a in sorted(ads, key=lambda a: a["per_rupee"])],
+        "discounts": [{**base(v), **{k: v[k] for k in ("now", "before", "others", "verdict")}, "change_pct": _change(v["now"]["sales"], v["before"]["sales"])}
+                      for v in sorted(discounts, key=lambda v: ("weak", "cut_hurt", "good", "cut_ok", "same").index(v["verdict"]))],
+        "marks": [{"id": m.id, "outlet": names[m.outlet_id], "platform": m.platform, "kind": m.kind, "status": m.status, "title": m.title, "do": m.do, "on": m.marked_on,
+                   "by": (m.marked_by.get_full_name() or m.marked_by.username) if m.marked_by else "", "result": result(m, today) if m.status == "done" else None} for m in marks],
+    }
+
+
+@api_view(["GET", "POST", "DELETE"])
+@permission_classes([IsStaff])
+def action_points(request, brand_id):
+    brand = get_object_or_404(Brand.objects.select_related("client"), id=brand_id)
+    if brand.client.is_demo:
+        return Response({"demo": True, "brand": brand.name, "points": [], "sales": [], "ads": [], "discounts": [], "marks": []})
+    if request.method == "DELETE":
+        get_object_or_404(ActionMark, id=request.data.get("id"), outlet__brand=brand).delete()
+        return Response(build(brand))
+    d = build(brand)
+    if request.method == "GET":
+        return Response(d)
+    if request.data.get("status") not in ("done", "not_needed"):
+        return Response({"detail": "Choose Done or Not needed."}, status=400)
+    key = (request.data.get("outlet"), request.data.get("platform"), request.data.get("kind"))
+    x = next((x for x in d["points"] if (x["outlet_id"], x["platform"], x["kind"]) == key), None)
+    if x is None:
+        return Response({"detail": "This point is no longer there. Refresh the page."}, status=404)
+    ActionMark.objects.create(outlet_id=x["outlet_id"], platform=x["platform"], kind=x["kind"], status=request.data["status"], title=x["title"], do=x["do"], facts=x["facts"],
+                              marked_on=timezone.localdate(), marked_by=request.user)
+    return Response(build(brand))

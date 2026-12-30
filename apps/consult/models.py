@@ -116,3 +116,25 @@ class ZomatoMenuScore(models.Model):
     class Meta:
         db_table = "zomato_menu_scores"
         unique_together = [("outlet", "day")]
+
+
+class ActionMark(models.Model):
+    """A point on the Action points page that the team marked done or not needed, with the figures at that time (see action_points.py)."""
+
+    STATUS = [("done", "Done"), ("not_needed", "Not needed")]
+    KIND = [("drop", "Sales dropped"), ("ads", "Ads bring too little"), ("discount", "Discount not paying back")]
+
+    outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="+")
+    platform = models.CharField(max_length=20)
+    kind = models.CharField(max_length=10, choices=KIND)
+    status = models.CharField(max_length=10, choices=STATUS)
+    title = models.CharField(max_length=200)
+    do = models.TextField()
+    facts = models.JSONField(default=dict, help_text="The figures when it was marked, to compare with two weeks later")
+    marked_on = models.DateField()
+    marked_by = models.ForeignKey("auth.User", on_delete=models.SET_NULL, null=True, related_name="+")
+
+    class Meta:
+        db_table = "action_marks"
+        ordering = ["-marked_on", "-id"]
+        indexes = [models.Index(fields=["outlet", "marked_on"])]
