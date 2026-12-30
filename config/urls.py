@@ -85,6 +85,7 @@ api = [
     path("staff/consultations/pitch", consult_leads.pitch_report),
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
+    path("staff/action-points", action_points.all_action_points),
     path("staff/brands/<int:brand_id>/action-points", action_points.action_points),
     path("staff/report-opens", report_opens.report_opens),
     path("staff/portfolio", portfolio.portfolio),

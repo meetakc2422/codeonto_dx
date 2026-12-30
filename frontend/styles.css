@@ -2286,7 +2286,7 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .ap-bar { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 12px; } .ap-bar .muted { font-size: 12px; }
 .ap-note { margin: 0 0 10px; max-width: 860px; }
 .ap-body.todo { display: grid; gap: 12px; max-width: 860px; justify-items: stretch; } .ap-body #apAll { justify-self: start; }
-.ap-card { padding: 14px 16px; border-left: 3px solid var(--red); } .ap-card.ads, .ap-card.discount { border-left-color: var(--amber); }
+.ap-card { padding: 14px 16px; border-left: 3px solid var(--amber); } .ap-card.urgent { border-left-color: var(--red); }
 .ap-card header { display: flex; justify-content: space-between; gap: 16px; } .ap-card h3 { margin: 0; font-size: 15px; } .ap-card header p { margin: 2px 0 0; font-weight: 600; font-size: 13px; }
 .ap-money { text-align: right; flex: none; } .ap-money b { font-size: 18px; display: block; } .ap-money small { color: var(--muted); font-size: 11px; }
 .ap-card dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 12px; margin: 12px 0; font-size: 13px; line-height: 1.45; } .ap-card dt { color: var(--muted); } .ap-card dd { margin: 0; } .ap-card .ap-do { font-weight: 600; }
@@ -2298,3 +2298,15 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 .ap-tag { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; background: #eef1f6; color: #475569; white-space: nowrap; }
 .ap-tag.bad { background: var(--red-soft); color: #b3262b; } .ap-tag.good { background: var(--green-soft); color: #0b7a3c; } .ap-tag.mid { background: #fff4d6; color: #7a5200; }
 @media (max-width: 600px) { .ap-card dl { grid-template-columns: 1fr; gap: 2px; } .ap-card dd { margin-bottom: 8px; } }
+/* which outlets to pick up first, over the Client portfolio's Delivery sheet */
+.pf-needs { padding: 12px 14px; margin-bottom: 12px; display: grid; gap: 10px; }
+.pf-needhead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; } .pf-needhead details { font-size: 12px; } .pf-needhead details p { margin: 4px 0 0; max-width: 720px; }
+.pf-needchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-needchip { border: 1px solid var(--border); background: #fff; border-radius: 99px; padding: 4px 11px; font: inherit; font-size: 12px; font-weight: 600; color: var(--text); cursor: pointer; } .pf-needchip:disabled { opacity: .5; cursor: default; }
+.pf-needchip.urgent { background: var(--red-soft); color: #b3262b; } .pf-needchip.watch { background: #fff4d6; color: #7a5200; } .pf-needchip.ok { background: var(--green-soft); color: #0b7a3c; }
+.pf-needchip.sel { box-shadow: 0 0 0 2px var(--blue); }
+.pf-pickcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 8px; }
+.pf-pickcard { display: grid; gap: 2px; align-content: start; text-align: left; border: 1px solid var(--border); border-left: 3px solid var(--amber); border-radius: 10px; background: #fff; padding: 9px 11px; font: inherit; font-size: 12.5px; color: var(--text); cursor: pointer; }
+.pf-pickcard.urgent { border-left-color: var(--red); } .pf-pickcard:hover { background: #f7f9fc; } .pf-pickcard.on { box-shadow: 0 0 0 2px var(--blue); } .pf-pickcard small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.pf-needopen { border-top: 1px solid var(--border); padding-top: 10px; display: grid; gap: 10px; } .pf-needopen > .pf-needhead > .btn:first-of-type { margin-left: auto; }
+.pf-need { display: inline-block; border: 0; border-radius: 99px; padding: 1px 7px; font: inherit; font-size: 10.5px; font-weight: 700; vertical-align: 1px; background: #fff4d6; color: #7a5200; } .pf-need.urgent { background: var(--red-soft); color: #b3262b; } button.pf-need { cursor: pointer; } button.pf-need:hover { text-decoration: underline; }

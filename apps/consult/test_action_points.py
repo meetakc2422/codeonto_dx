@@ -153,6 +153,28 @@ class ActionPoints(TestCase):
         d = self.api.delete(self.url, {"id": m.id}, format="json").json()
         self.assertEqual(d["marks"], [])
 
+    def test_every_client_at_once_says_the_same_and_what_is_urgent(self):
+        a, b, c, *_ = self.o
+        for o in (a, b, c):
+            self.fill(o)
+        self.fill(a, first=7, delivered_orders=30, gross_revenue=12000, discount_given=1500)
+        self.fill(b, first=7, delivered_orders=47, gross_revenue=18000)  # 10% down: nothing
+        other = Client.objects.create(name="D")
+        small = BrandOutlet.objects.create(brand=Brand.objects.create(client=other, name="Tea Co", industry=Industry.objects.first()), outlet_name="T", area="Area 0")
+        self.fill(small, gross_revenue=5000, delivered_orders=20, discount_given=500)
+        self.fill(small, first=7, gross_revenue=4000, delivered_orders=16, discount_given=400)  # ₹7,000 and 20% down
+        demo = Client.objects.create(name="Demo", is_demo=True)
+        hidden = BrandOutlet.objects.create(brand=Brand.objects.create(client=demo, name="Demo", industry=Industry.objects.first()), outlet_name="X", area="X")
+        self.fill(hidden), self.fill(hidden, first=7, gross_revenue=2000)
+        got = {x["id"]: x for x in self.api.get("/api/staff/action-points").json()["outlets"]}
+        self.assertNotIn(hidden.id, got)
+        self.assertEqual([[y["level"] for y in got[o.id]["points"]] for o in (a, b, small)], [["urgent"], [], ["watch"]])
+        self.assertEqual((got[b.id]["judged"], got[self.o[4].id]["judged"]), (["zomato"], []))
+        self.assertEqual(got[a.id]["points"], self.api.get(self.url).json()["points"])
+        c = APIClient()
+        c.force_authenticate(get_user_model().objects.create_user("cl2", password="x"))
+        self.assertEqual(c.get("/api/staff/action-points").status_code, 403)
+
     def test_only_the_team_and_never_the_sample_client(self):
         c = APIClient()
         c.force_authenticate(get_user_model().objects.create_user("cl", password="x"))

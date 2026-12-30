@@ -10,14 +10,18 @@ Nothing is guessed: an outlet with missing days is left out and counted, a reaso
 always "likely". A point marked done is checked again after CHECK_DAYS.
 
 GET  /api/staff/brands/<id>/action-points
+GET  /api/staff/action-points           every client's outlets at once, for the Client portfolio: which are urgent, which to watch
 POST /api/staff/brands/<id>/action-points   {outlet, platform, kind, status: done | not_needed}   DELETE {id} takes a mark back
 """
 
+import copy
 import math
 import statistics
 from collections import defaultdict
 from datetime import timedelta
 
+from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -34,6 +38,7 @@ from .models import ActionMark
 TOP = 5
 LATE = 4                # an app's figures older than this many days: the outlet is not judged
 FULL_WEEKS = 3          # full earlier weeks needed to know a usual week
+URGENT, URGENT_RS = 0.30, 10000  # a drop this deep, or this many rupees a week, is urgent; every other point is one to watch
 DROP, DROP_RS, DROP_ORDERS = 0.15, 3000, 30   # a drop worth a point: this share, these rupees a week, at an outlet with this many orders a week
 AD_DAYS, AD_MIN_DAYS, AD_SPEND = 28, 24, 3000
 AD_WEAK, AD_GOOD = 3.0, 6.0   # sales credited per rupee of ads, the same lines the consultation draws
@@ -182,14 +187,15 @@ def drop_point(data, m, top, all_fell) -> dict | None:
         why = []
     else:
         what, step_do, why = _said(m), CHECK[m["worst"]], reasons(data, m, top)
-    return _point(m["o"], m["p"], "drop", f"Sales down {rs(lost)} this week ({_change(m['now']['sales'], m['usual']['sales']):.0f}%)", what, [w["text"] for w in why],
+    urgent = lost >= URGENT_RS or lost >= URGENT * m["usual"]["sales"]
+    return {**_point(m["o"], m["p"], "drop", f"Sales down {rs(lost)} this week ({_change(m['now']['sales'], m['usual']['sales']):.0f}%)", what, [w["text"] for w in why],
                   why[0]["do"] if why else step_do, lost, "lost this week", all_fell, m["end"],
-                  {"sales": m["now"]["sales"], "usual": m["usual"]["sales"]})
+                  {"sales": m["now"]["sales"], "usual": m["usual"]["sales"]}), "level": "urgent" if urgent else "watch"}
 
 
 def _point(o, p, kind, title, what, why, do, rupees, money, note, end, facts) -> dict:
     return {"outlet_id": o.id, "platform": p, "kind": kind, "title": title, "what": what, "why": why, "do": do, "rupees": round(rupees),
-            "money": money, "note": note, "till": end, "facts": {k: round(v, 4) for k, v in facts.items()}}
+            "level": "watch", "money": money, "note": note, "till": end, "facts": {k: round(v, 4) for k, v in facts.items()}}
 
 
 # ---------- ads ----------
@@ -361,16 +367,27 @@ def _hidden(marks, today) -> set:
 
 # ---------- the page ----------
 
-def build(brand, today=None) -> dict:
-    today = today or timezone.localdate()
-    outlets = list(BrandOutlet.objects.filter(brand=brand, is_active=True).select_related("brand").order_by("outlet_name"))
-    day = today - timedelta(days=1)
-    data = load(outlets, day)
+def read(outlets, day) -> tuple:
+    """(every daily figure, the report rows the ads part needs) for these outlets."""
     rows = defaultdict(dict)
     wanted = ["Ads click-through rate", "New users", "Repeat users", "Lapsed users", "CPC Menu Visits", "CBA Menu Visits", "New Customers", "Repeat Customers", "Dormant Customers"]
     for o, p, m, d, v in ReportRow.objects.filter(outlet__in=outlets, metric__in=wanted, value__isnull=False, metric_date__range=(day - timedelta(days=AD_DAYS + 7), day)
                                                   ).values_list("outlet_id", "platform_id", "metric", "metric_date", "value"):
         rows[(o, p, m)][d] = float(v)
+    return load(outlets, day), rows
+
+
+def of_brand(data, outlets) -> rules.Data:
+    """The same figures, seen as one brand's: only its outlets, named as they are inside the brand."""
+    one = copy.copy(data)
+    areas = [(o.area or o.outlet_name or "").strip().lower() for o in outlets]
+    one.outlets, one.multi_brand, one.shared_areas = outlets, False, {a for a in areas if a and areas.count(a) > 1}
+    return one
+
+
+def analyse(data, rows, marks, today) -> dict:
+    """One brand's points, and the views they come from."""
+    outlets, day = data.outlets, data.day
     names = {o.id: rules.label(o, data) for o in outlets}
     pairs = list(data.pairs())
     moves = [m for m in (sales_move(data, o, p) for o, p in pairs) if m]
@@ -384,7 +401,8 @@ def build(brand, today=None) -> dict:
         fell = sum(1 for m in mine if m["change"] <= -0.1 * m["usual"]["sales"])
         if len(mine) >= 4 and fell >= 0.6 * len(mine):
             note[p] = f"Sales fell at {fell} of {len(mine)} outlets on {NAME[p]} this week, so part of this may be the week itself, not the outlet."
-    top = rules.top_dishes(outlets, day) if moves else {}
+    fell = [m["o"] for m in moves if m["change"] <= -DROP * m["usual"]["sales"]]
+    top = rules.top_dishes(fell, day) if fell else {}
     points = [drop_point(data, m, top, note.get(m["p"], "")) for m in moves]
     for a in ads:
         best = max((x for x in ads if x["p"] == a["p"] and x["o"].id != a["o"].id and x["verdict"] == "good"), key=lambda x: x["per_rupee"], default=None)
@@ -394,9 +412,50 @@ def build(brand, today=None) -> dict:
     for x in points:
         x["outlet"] = names[x["outlet_id"]]
 
-    marks = list(ActionMark.objects.filter(outlet__in=outlets, marked_on__gte=today - timedelta(days=60)).select_related("marked_by"))
     hidden = _hidden(marks, today)
     points = [x for x in points if (x["outlet_id"], x["platform"], x["kind"]) not in hidden]
+    return {"names": names, "pairs": pairs, "moves": moves, "ads": ads, "discounts": discounts, "points": points}
+
+
+def _outlets(**where):
+    return list(BrandOutlet.objects.filter(is_active=True, **where).select_related("brand").order_by("outlet_name"))
+
+
+def _marks(today, **where):
+    return list(ActionMark.objects.filter(marked_on__gte=today - timedelta(days=60), **where).select_related("marked_by"))
+
+
+ALL = "action-points-all"  # the portfolio's answer, kept for a few minutes; a mark clears it
+
+
+def build_all(today=None) -> dict:
+    """Every outlet of every client: {outlets: [{id, brand_id, judged: the apps we could judge, points}]}. The figures are read once for all."""
+    today = today or timezone.localdate()
+    outlets = _outlets(brand__is_active=True, brand__client__is_active=True, brand__client__is_demo=False)
+    data, rows = read(outlets, today - timedelta(days=1))
+    marks, brands, out = defaultdict(list), defaultdict(list), []
+    where = {o.id: o.brand_id for o in outlets}
+    for m in _marks(today, outlet__in=outlets):
+        marks[where[m.outlet_id]].append(m)
+    for o in outlets:
+        brands[o.brand_id].append(o)
+    for brand_id, mine in brands.items():
+        a = analyse(of_brand(data, mine), rows, marks[brand_id], today)
+        points, judged = defaultdict(list), defaultdict(set)
+        for x in a["points"]:
+            points[x["outlet_id"]].append(x)
+        for m in a["moves"]:
+            judged[m["o"].id].add(m["p"])
+        out += [{"id": o.id, "brand_id": brand_id, "judged": sorted(judged[o.id]), "points": points[o.id]} for o in mine]
+    return {"outlets": out}
+
+
+def build(brand, today=None) -> dict:
+    today = today or timezone.localdate()
+    outlets = _outlets(brand=brand)
+    data, rows = read(outlets, today - timedelta(days=1))
+    marks = _marks(today, outlet__in=outlets)
+    names, pairs, moves, ads, discounts, points = analyse(of_brand(data, outlets), rows, marks, today).values()
     side = lambda m, t: {**{k: round(v) for k, v in m[t].items()}, "open": m[t]["opens"] / m[t]["views"] if m[t]["views"] else None,
                          "order": m[t]["orders"] / m[t]["opens"] if m[t]["opens"] else None, "bill": m[t]["sales"] / m[t]["orders"] if m[t]["orders"] else None}
     base = lambda x: {"outlet_id": x["o"].id, "outlet": names[x["o"].id], "platform": x["p"], "till": x["end"]}
@@ -413,6 +472,17 @@ def build(brand, today=None) -> dict:
     }
 
 
+@api_view(["GET"])
+@permission_classes([IsStaff])
+def all_action_points(request):
+    d = cache.get(ALL) if settings.RESPONSE_CACHE else None
+    if d is None:
+        d = build_all()
+        if settings.RESPONSE_CACHE:
+            cache.set(ALL, d, 600)
+    return Response(d)
+
+
 @api_view(["GET", "POST", "DELETE"])
 @permission_classes([IsStaff])
 def action_points(request, brand_id):
@@ -421,6 +491,7 @@ def action_points(request, brand_id):
         return Response({"demo": True, "brand": brand.name, "points": [], "sales": [], "ads": [], "discounts": [], "marks": []})
     if request.method == "DELETE":
         get_object_or_404(ActionMark, id=request.data.get("id"), outlet__brand=brand).delete()
+        cache.delete(ALL)
         return Response(build(brand))
     d = build(brand)
     if request.method == "GET":
@@ -433,4 +504,5 @@ def action_points(request, brand_id):
         return Response({"detail": "This point is no longer there. Refresh the page."}, status=404)
     ActionMark.objects.create(outlet_id=x["outlet_id"], platform=x["platform"], kind=x["kind"], status=request.data["status"], title=x["title"], do=x["do"], facts=x["facts"],
                               marked_on=timezone.localdate(), marked_by=request.user)
+    cache.delete(ALL)
     return Response(build(brand))

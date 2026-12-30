@@ -13,7 +13,6 @@ const ICONS = {
   report_opens: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   reports_control: '<path d="M12 2v3M5 5l2 2M19 5l-2 2"/><path d="M6 17h12l-1.5-2.5V10a4.5 4.5 0 0 0-9 0v4.5z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   portfolio: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>',
-  action_points: '<path d="M9 6h12M9 12h12M9 18h12M3 6l1.2 1.2L6.5 5M3 12l1.2 1.2 2.3-2.2M3 18l1.2 1.2 2.3-2.2"/>',
   internal_menu: '<path d="M7 3v8a2 2 0 0 0 4 0V3M9 3v18M17 3c-2 2-3 4.5-3 8h3v10"/>',
   reply_service: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11.5h7M8.5 14.5h4"/>',
   listings: '<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>',
@@ -257,7 +256,7 @@ const pageOff = (code) => (state.config?.hidden_pages || []).includes(code);
 let snapRoute = "";
 function renderSidebar() {
   const route = currentRoute();
-  const navLink = (code, name, extra = "") => `<a class="nav-item ${route === code ? "active" : ""}" href="#/${code}" title="${esc(name)}">
+  const navLink = (code, name, extra = "") => `<a class="nav-item ${route === code || (code === "portfolio" && route === "action_points") ? "active" : ""}" href="#/${code}" title="${esc(name)}">
       ${icon(code)}<span>${esc(name)}</span>${extra}</a>`;
   let html = "";
   if (state.config) {
@@ -289,7 +288,7 @@ function renderSidebar() {
   html += `<div class="nav-group">Setup</div>${state.me?.is_staff ? navLink("setup", "Brands & Outlets") : ""}` +
     (state.me?.can_manage && state.me?.client ? navLink("team", "Team") : "") +
     (state.me?.is_staff && state.me?.client ? navLink("alert-settings", "Alerts settings") + navLink("billing", "Billing") : "") + navLink("profile", "Profile");
-  if (state.me?.is_staff) html += `<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${state.config ? navLink("action_points", "Action points") : ""}${navLink("internal_menu", "Menu & Discounts")}${navLink("reports_control", "Reports control")}<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${SHOW_CONSULT ? navLink("consult", "Consultations") : ""}`;
+  if (state.me?.is_staff) html += `<div class="nav-group">Internal</div>${navLink("portfolio", "Client portfolio")}${navLink("internal_menu", "Menu & Discounts")}${navLink("reports_control", "Reports control")}<div class="nav-group">Client management</div>${navLink("clients", "Clients")}${navLink("sessions", "Sessions")}${navLink("report_opens", "Report opens")}${navLink("reply_service", "Reply service")}${navLink("activity", "User activity")}${SHOW_CONSULT ? navLink("consult", "Consultations") : ""}`;
   $("#sidebar").innerHTML = html;
 }
 
@@ -410,7 +409,7 @@ async function loadBrand(id) {
   renderFilters();
   const route = currentRoute();
   const offForClient = !state.me?.is_staff && (pageOff(route) || config.modules.some((m) => m.code === route && (m.hidden || m.locked)));
-  if (offForClient || (!["setup", "clients", "profile", "team", "billing", "dining", "report", "ownership"].includes(route) && !config.modules.some((m) => m.code === route))) location.hash = "#/overview";
+  if (offForClient || (!["setup", "clients", "profile", "team", "billing", "dining", "report", "ownership", "action_points"].includes(route) && !config.modules.some((m) => m.code === route))) location.hash = "#/overview";
   else render();
 }
 
@@ -4572,6 +4571,29 @@ async function menuOutlet(outlet) {
 // ---------- staff: which clients open the reports we send ----------
 // ---------- action points: what most needs doing for a brand, why its sales moved, and whether its ads and discounts pay (apps/consult/action_points.py) ----------
 const apView = { tab: "todo", all: false };
+const AP_APP = { zomato: "Zomato", swiggy: "Swiggy" };
+const apMoney = (v) => (v == null ? "–" : `${v < 0 ? "−" : ""}₹${inr.format(Math.round(Math.abs(v)))}`);
+const apDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+const apApp = (p) => `<span class="ap-app ${p}">${AP_APP[p]}</span>`;
+const apLevel = (l) => `<span class="ap-tag ${l === "urgent" ? "bad" : "mid"}">${l === "urgent" ? "Urgent" : "Watch"}</span>`;
+const apCard = (x, i) => `<article class="card ap-card ${x.level}" data-key="${i}">
+  <header><div><h3>${esc(x.outlet)} ${apApp(x.platform)}${apLevel(x.level)}</h3><p>${esc(x.title)}</p></div><div class="ap-money"><b>${apMoney(x.rupees)}</b><small>${esc(x.money)}</small></div></header>
+  <dl><dt>What happened</dt><dd>${esc(x.what)}</dd>
+    ${x.kind === "drop" ? `<dt>Likely reason</dt><dd>${x.why.length ? x.why.map(esc).join("<br>") : "Our checks found no clear reason."}</dd>` : x.why.length ? `<dt>Also seen</dt><dd>${x.why.map(esc).join("<br>")}</dd>` : ""}
+    ${x.note ? `<dt>Keep in mind</dt><dd>${esc(x.note)}</dd>` : ""}<dt>Do this</dt><dd class="ap-do">${esc(x.do)}</dd></dl>
+  <footer><small class="muted">Figures till ${apDay(x.till)}</small><button type="button" class="btn light" data-mark="not_needed">Not needed</button><button type="button" class="btn blue" data-mark="done">Done</button></footer></article>`;
+// Done / Not needed on the cards in `box`; `after` gets the brand's fresh answer
+function apMarks(box, points, brandId, after) {
+  box.querySelectorAll("[data-mark]").forEach((b) => b.addEventListener("click", async () => {
+    const x = points[Number(b.closest("[data-key]").dataset.key)], done = b.dataset.mark === "done";
+    b.disabled = true;
+    try {
+      const next = await apiJSON(`/staff/brands/${brandId}/action-points`, "POST", { outlet: x.outlet_id, platform: x.platform, kind: x.kind, status: b.dataset.mark });
+      toast(done ? "Marked done. We'll check it after 2 weeks." : "Marked not needed");
+      after(next);
+    } catch (e) { b.disabled = false; toast(userMessage(e)); }
+  }));
+}
 async function renderActionPoints(page) {
   const brandId = state.brandId;
   page.innerHTML = `<div class="card empty-state"><p>Working out the action points…</p></div>`;
@@ -4581,12 +4603,9 @@ async function renderActionPoints(page) {
 
 function drawActionPoints(page, d) {
   if (d.demo) { page.innerHTML = `<div class="card empty-state"><h3>This is the sample client</h3><p>Its figures are made up, so there are no action points. Pick another brand at the top.</p></div>`; return; }
-  const APP = { zomato: "Zomato", swiggy: "Swiggy" };
-  const money = (v) => (v == null ? "–" : `${v < 0 ? "−" : ""}₹${inr.format(Math.round(Math.abs(v)))}`);
+  const money = apMoney, day = apDay, app = apApp;
   const plus = (v) => `<span class="${v < 0 ? "ap-down" : v > 0 ? "ap-up" : ""}">${v > 0 ? "+" : ""}${money(v)}</span>`;
   const pc = (v) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
-  const day = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  const app = (p) => `<span class="ap-app ${p}">${APP[p]}</span>`;
   const store_ = (x) => `<td><b>${esc(x.outlet)}</b><small>${app(x.platform)}till ${day(x.till)}</small></td>`;
   const tag = (tone, t) => `<span class="ap-tag ${tone}">${t}</span>`;
   const table = (head, rows, none) => (rows.length ? `<div class="card table-wrap"><table class="ap-table"><thead><tr>${head.map((h, i) => `<th class="${i ? "num" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
@@ -4596,12 +4615,7 @@ function drawActionPoints(page, d) {
   const views = {
     todo: () => {
       const shown = apView.all ? d.points : d.points.slice(0, d.top);
-      return (shown.map((x) => `<article class="card ap-card ${x.kind}" data-key="${d.points.indexOf(x)}">
-        <header><div><h3>${esc(x.outlet)} ${app(x.platform)}</h3><p>${esc(x.title)}</p></div><div class="ap-money"><b>${money(x.rupees)}</b><small>${esc(x.money)}</small></div></header>
-        <dl><dt>What happened</dt><dd>${esc(x.what)}</dd>
-          ${x.kind === "drop" ? `<dt>Likely reason</dt><dd>${x.why.length ? x.why.map(esc).join("<br>") : "Our checks found no clear reason."}</dd>` : x.why.length ? `<dt>Also seen</dt><dd>${x.why.map(esc).join("<br>")}</dd>` : ""}
-          ${x.note ? `<dt>Keep in mind</dt><dd>${esc(x.note)}</dd>` : ""}<dt>Do this</dt><dd class="ap-do">${esc(x.do)}</dd></dl>
-        <footer><small class="muted">Figures till ${day(x.till)}</small><button type="button" class="btn light" data-mark="not_needed">Not needed</button><button type="button" class="btn blue" data-mark="done">Done</button></footer></article>`).join("")
+      return (shown.map((x) => apCard(x, d.points.indexOf(x))).join("")
         || `<div class="card empty-state"><h3>Nothing needs doing right now</h3><p>${d.judged ? "No big drop in sales, and no ads or discounts that are clearly not paying back." : "There are not enough days of figures to judge yet."}</p></div>`)
         + (d.points.length > d.top ? `<button type="button" class="btn light" id="apAll">${apView.all ? `Show the top ${d.top}` : `Show all ${d.points.length}`}</button>` : "");
     },
@@ -4626,7 +4640,7 @@ function drawActionPoints(page, d) {
         <td class="num">${m.result ? `${{ better: tag("good", "Better"), not_yet: tag("bad", "Not yet"), waiting: tag("mid", "Waiting"), unknown: tag("", "Can't tell") }[m.result.state]}<small>${esc(m.result.text)}</small>` : "–"}</td>
         <td class="num"><button type="button" class="btn light" data-undo="${m.id}">Undo</button></td></tr>`), "Points you mark Done or Not needed are listed here. A done point is checked again after 2 weeks."),
   };
-  page.innerHTML = `<div class="ap-bar"><div class="segmented">${tabs.map(([k, t]) => `<button type="button" data-tab="${k}" class="${apView.tab === k ? "active" : ""}">${t}</button>`).join("")}</div>
+  page.innerHTML = `<div class="ap-bar"><a class="btn light" href="#/portfolio">‹ Client portfolio</a><div class="segmented">${tabs.map(([k, t]) => `<button type="button" data-tab="${k}" class="${apView.tab === k ? "active" : ""}">${t}</button>`).join("")}</div>
       <span class="muted">${d.till ? `Figures till ${day(d.till)}` : ""}${left > 0 ? `${d.till ? " · " : ""}${plural(left, "outlet listing")} left out: some days are missing` : ""}</span></div>
     <div class="ap-body ${apView.tab}">${views[apView.tab]()}</div>`;
   const again = (next) => { if (currentRoute() === "action_points") drawActionPoints(page, next || d); };
@@ -4637,10 +4651,7 @@ function drawActionPoints(page, d) {
     try { const next = await apiJSON(`/staff/brands/${state.brandId}/action-points`, method, body); toast(said); again(next); }
     catch (e) { b.disabled = false; toast(userMessage(e)); }
   };
-  page.querySelectorAll("[data-mark]").forEach((b) => b.addEventListener("click", () => {
-    const x = d.points[Number(b.closest("[data-key]").dataset.key)];
-    send(b, "POST", { outlet: x.outlet_id, platform: x.platform, kind: x.kind, status: b.dataset.mark }, b.dataset.mark === "done" ? "Marked done. We'll check it after 2 weeks." : "Marked not needed");
-  }));
+  apMarks(page, d.points, state.brandId, again);
   page.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", () => send(b, "DELETE", { id: Number(b.dataset.undo) }, "Undone")));
 }
 
@@ -4648,7 +4659,7 @@ function drawActionPoints(page, d) {
 const TEAMS = [["team_a", "Team A"], ["team_b", "Team B"]];  // our own teams, as on the server (Client.TEAMS)
 const teamOptions = (now, none = "No team") => [["", none], ...TEAMS].map(([k, l]) => `<option value="${k}" ${k === (now || "") ? "selected" : ""}>${l}</option>`).join("");
 const pfInTeam = (c) => !portfolioPage.team || (portfolioPage.team === "none" ? !c.team : c.team === portfolioPage.team);
-const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), shut: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", collapsed: false, split: false, basis: "day", week: true, avgs: false, weeks: false };  // week: day columns of the compared day's week only; avgs: the four average columns
+const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), shut: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", need: "", needs: null, needOpen: null, collapsed: false, split: false, basis: "day", week: true, avgs: false, weeks: false };  // week: day columns of the compared day's week only; avgs: the four average columns
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4783,8 +4794,9 @@ function drawPortfolioBody(page, top = false) {
   // the search finds a client, or outlets in it by brand, area, city or res ID: then only those outlets are listed, already open
   const named = (c) => !q || c.name.toLowerCase().includes(q);
   const outletHit = (o) => [o.name, o.brand, o.outlet, o.area, o.city, o.zomato_id, o.swiggy_id].some((x) => String(x || "").toLowerCase().includes(q));
-  const outletsOf = (c) => (named(c) ? c.outlets : c.outlets.filter(outletHit));
-  const clients = d.clients.filter((c) => named(c) || c.outlets?.some(outletHit));
+  const need = pfNeedOn() && portfolioPage.need, needs = (o) => !need || pfNeed(o.id).level === need;
+  const outletsOf = (c) => (named(c) ? c.outlets : c.outlets.filter(outletHit)).filter(needs);
+  const clients = d.clients.filter((c) => (named(c) || c.outlets?.some(outletHit)) && (!need || outletsOf(c).length));
   const total = { id: 0, name: `All clients (${clients.length})`, series: {} };
   for (const k of d.metrics) total.series[k] = d.days.map((_, i) => { let s = 0, any = false; for (const c of clients) { const v = c.series[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; });
   if (pfDining()) Object.assign(total.series, { _read: d.days.map((_, i) => clients.reduce((t, c) => t + c.series._read[i], 0)), _of: clients.reduce((t, c) => t + c.series._of, 0) });
@@ -4809,14 +4821,19 @@ function drawPortfolioBody(page, top = false) {
     const n = w.to - w.from + 1, now = pfSpan(s, m, w.from, w.to), c = pfSpanChange(now, n, w.from >= 7 ? pfSpan(s, m, w.from - 7, w.to - 7) : { value: null, n: 0 }, n);
     return pfCell(now.value, m, "pf-week", `<span class="pf-sub"${c.note ? ` title="${esc(c.note)}"` : ""}>${pfChangeCell(c.pct, m)}</span>`);
   }).join("");
-  const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id) || (!named(c) && !portfolioPage.shut.has(c.id));
+  const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id) || ((need || !named(c)) && !portfolioPage.shut.has(c.id));
   const outletMain = (o) => { const b = o.brand || "", n = o.outlet || ""; return n && b && !n.toLowerCase().includes(b.toLowerCase()) && !b.toLowerCase().includes(n.toLowerCase()) ? `${b} · ${n}` : n || b || o.name; };
   const sh = portfolioPage.show, pl = portfolioPage.platform;
   const outletDetail = (o) => [sh.sub && o.area, sh.city && o.city,
     sh.ids && [(!pl || pl === "zomato") && o.zomato_id ? `Zomato ${o.zomato_id}` : "", (!pl || pl === "swiggy") && o.swiggy_id ? `Swiggy ${o.swiggy_id}` : ""].filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
-  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}</span>${outletDetail(outlet) ? `<small>${esc(outletDetail(outlet))}</small>` : ""}</td>`
+  // how urgent it is, next to the name: on an outlet its own, on a client how many of its outlets
+  const flag = (client, outlet) => { if (!pfNeedOn()) return "";
+    if (outlet) { const l = pfNeed(outlet.id).level; return ["urgent", "watch"].includes(l) ? ` <button type="button" class="pf-need ${l}" data-need="${outlet.id}" title="What happened and what to do">${l === "urgent" ? "Urgent" : "Watch"}</button>` : ""; }
+    const n = (l) => (client.outlets || []).filter((o) => pfNeed(o.id).level === l).length, u = n("urgent"), w = n("watch");
+    return (u ? ` <span class="pf-need urgent">${u} urgent</span>` : "") + (w ? ` <span class="pf-need watch">${w} to watch</span>` : ""); };
+  const nameCell = (client, outlet) => outlet ? `<td class="pf-name pf-oname" title="${esc(outlet.name)}${outlet.city ? ", " + esc(outlet.city) : ""}"><span>${esc(outletMain(outlet))}${flag(client, outlet)}</span>${outletDetail(outlet) ? `<small>${esc(outletDetail(outlet))}</small>` : ""}</td>`
     : !client.outlets?.length ? `<td class="pf-name" title="${esc(client.name)}">${esc(client.name)}</td>`
-    : `<td class="pf-name pf-can" data-tog="${client.id}" title="${esc(client.name)}: ${isOpen(client) ? "hide" : "show"} outlets"><button class="pf-tog" aria-expanded="${isOpen(client)}">${isOpen(client) ? "▾" : "▸"}</button>${esc(client.name)} <small class="muted">${plural(client.outlets.length, "outlet")}</small></td>`;
+    : `<td class="pf-name pf-can" data-tog="${client.id}" title="${esc(client.name)}: ${isOpen(client) ? "hide" : "show"} outlets"><button class="pf-tog" aria-expanded="${isOpen(client)}">${isOpen(client) ? "▾" : "▸"}</button>${esc(client.name)} <small class="muted">${plural(client.outlets.length, "outlet")}</small>${flag(client)}</td>`;
   const line = (client, r, cls, outlet) => byWeek ? `<tr class="${cls}">${nameCell(client, outlet)}${weekCells((outlet || client).series)}${pfCell(r.mtd, m, "pf-sum")}${pfCell(r.lmtd, m, "pf-lm")}${pfSpanCell(r.mom, m, "pf-lm")}</tr>` : `<tr class="${cls}">${nameCell(client, outlet)}
     ${pfCell(r.day, m, "pf-sum")}${pfCell(r.lw, m, "pf-lw")}<td class="pf-lw">${pfChangeCell(r.dl, m)}</td>${pfCell(r.lm, m, "pf-lm")}<td class="pf-lm">${pfChangeCell(r.dlm, m)}</td>${pfCell(r.wtd, m, "pf-sum")}${pfCell(r.lwtd, m, "pf-lw")}${pfSpanCell(r.wow, m, "pf-lw")}${pfCell(r.mtd, m, "pf-sum")}${pfCell(r.lmtd, m, "pf-lm")}${pfSpanCell(r.mom, m, "pf-lm")}
     ${avgs ? `${pfCell(m.num ? null : r.wtdAvg, m)}${pfCell(m.num ? null : r.mtdAvg, m)}<td>${pfDeltaCell(r.dw, m)}</td><td>${pfDeltaCell(r.dm, m)}</td>` : ""}${ranged ? `${pfCell(r.rt, m, "pf-sum")}${pfCell(m.num ? null : r.ra, m)}` : ""}${cells(outlet || client, r)}</tr>`;
@@ -4885,6 +4902,8 @@ function drawPortfolioBody(page, top = false) {
       ${avgs ? `<th>WTD avg<small>per day</small></th><th>MTD avg<small>per day</small></th>${th("dw", "Day vs<small>WTD avg</small>")}${th("dm", "Day vs<small>MTD avg</small>")}` : ""}${ranged ? th("rt", "Range total<small>all days picked</small>") + "<th>Range avg<small>per day</small></th>" : ""}${dayHead}</tr></thead>
       <tbody>${line(total, pfRow(total, m, d), "pf-total")}${rows.map((r) => line(r.client, r, "") + outletRows(r.client)).join("")}</tbody></table></div>`
     : '<div class="card empty-state"><h3>No clients</h3><p>Nothing matches, or no figures have come in for this month yet.</p></div>'; }, top);
+  page.querySelectorAll("#pfBody [data-need]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); pfOpenNeed(page, Number(b.dataset.need)); }));
+  drawNeeds(page);
   page.querySelectorAll("[data-sort]").forEach((h) => h.addEventListener("click", () => {
     const k = h.dataset.sort;
     portfolioPage.sort = { key: k, dir: portfolioPage.sort.key === k ? -portfolioPage.sort.dir : k === "name" ? 1 : -1 };
@@ -4916,6 +4935,62 @@ function drawPortfolioBody(page, top = false) {
   if (allBtn) allBtn.textContent = portfolioPage.all ? "Hide all outlets" : "Show all outlets";
   const s = portfolioPage.show, every = s.ids && s.sub && s.city;
   page.querySelectorAll("[data-show]").forEach((b) => { const k = b.dataset.show, on = k === "all" ? every : s[k]; b.classList.toggle("blue", on); b.classList.toggle("light", !on); });
+}
+
+// Which outlets to pick up first, over the Delivery sheet: the action points of every outlet on it (apps/consult/action_points.py)
+const PF_NEEDS = [["urgent", "Urgent"], ["watch", "Watch"], ["ok", "No action needed"], ["none", "Not enough figures"]];
+const pfNeedOn = () => !pfDining() && Boolean(portfolioPage.needs);
+// {level, points}: with one app picked, only that app's points count
+function pfNeed(id) {
+  const o = portfolioPage.needs?.get(id), p = portfolioPage.platform;
+  const points = (o?.points || []).filter((x) => !p || x.platform === p), judged = (o?.judged || []).some((x) => !p || x === p);
+  return { points, brand: o?.brand_id, level: points.some((x) => x.level === "urgent") ? "urgent" : points.length ? "watch" : judged ? "ok" : "none" };
+}
+async function loadNeeds(page) {
+  try { portfolioPage.needs = new Map((await api("/staff/action-points")).outlets.map((o) => [o.id, o])); }
+  catch (e) { if (page.querySelector("#pfNeeds")) page.querySelector("#pfNeeds").innerHTML = `<p class="muted">Couldn't work out which outlets need attention: ${esc(userMessage(e))}</p>`; return; }
+  if (page.querySelector("#pfNeeds") && portfolioPage.data && !pfDining()) drawPortfolioBody(page);  // the sheet is up: put the flags on it
+}
+function pfOpenNeed(page, id) {
+  portfolioPage.needOpen = portfolioPage.needOpen === id ? null : id;
+  drawNeeds(page);
+  if (portfolioPage.needOpen) page.querySelector(".pf-needopen")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+function drawNeeds(page) {
+  const box = page.querySelector("#pfNeeds"), d = portfolioPage.data;
+  if (!box) return;
+  if (!pfNeedOn() || !d) { box.innerHTML = ""; return; }
+  const all = d.clients.flatMap((c) => (c.outlets || []).map((o) => ({ o, c, ...pfNeed(o.id) })));
+  const n = Object.fromEntries(PF_NEEDS.map(([k]) => [k, all.filter((x) => x.level === k).length]));
+  const lost = (x) => Math.max(...x.points.map((y) => (y.level === "urgent" ? 1e9 : 0) + y.rupees));
+  const picks = all.filter((x) => x.points.length).sort((a, b) => lost(b) - lost(a)), top = picks.slice(0, 6), open = all.find((x) => x.o.id === portfolioPage.needOpen && x.points.length);
+  const name = (x) => { const b = x.o.brand || "", w = x.o.area || x.o.outlet || ""; return w && !b.toLowerCase().includes(w.toLowerCase()) ? `${b} · ${w}` : b || x.o.name; };
+  const pick = (x) => { const y = x.points.find((z) => z.level === x.level) || x.points[0], more = x.points.length - 1;
+    return `<button type="button" class="pf-pickcard ${x.level} ${x.o.id === portfolioPage.needOpen ? "on" : ""}" data-need="${x.o.id}"><b>${esc(name(x))}</b><span>${apApp(y.platform)}${esc(y.title)}</span>
+      <small>${esc(y.why[0] || y.what)}${more ? ` +${more} more` : ""}</small></button>`; };
+  box.innerHTML = `<div class="card pf-needs"><div class="pf-needhead"><b>Which outlets to pick up first</b>
+      <div class="pf-needchips">${[["", "All", all.length], ...PF_NEEDS.map(([k, l]) => [k, l, n[k]])].map(([k, l, v]) => `<button type="button" class="pf-needchip ${k} ${portfolioPage.need === k ? "sel" : ""}" data-only-need="${k}" ${v ? "" : "disabled"}>${l} ${v}</button>`).join("")}</div>
+      <details class="muted"><summary>What is urgent?</summary><p>Urgent: sales in the last 7 days are down 30% or more, or by ₹10,000 or more, against a usual week. Watch: a smaller drop, ads bringing too little, or a bigger discount that isn't paying back. This always looks at the latest days, whatever dates the sheet shows.</p></details></div>
+    ${top.length ? `<div class="pf-pickcards">${top.map(pick).join("")}</div>` : `<p class="muted">${n.ok ? "No outlet here needs action right now." : "There are not enough days of figures to judge these outlets yet."}</p>`}
+    ${open ? `<div class="pf-needopen"><div class="pf-needhead"><b>${esc(name(open))}</b><span class="muted">${esc(open.c.name)}${open.o.city ? ` · ${esc(open.o.city)}` : ""}</span><button type="button" class="btn light" id="pfNeedDeep">See the whole brand ›</button><button type="button" class="btn light" id="pfNeedShut">Close</button></div>
+      <div class="ap-body todo">${open.points.map(apCard).join("")}</div></div>` : ""}</div>`;
+  box.querySelectorAll("[data-only-need]").forEach((b) => b.addEventListener("click", () => {
+    portfolioPage.need = portfolioPage.need === b.dataset.onlyNeed ? "" : b.dataset.onlyNeed;
+    portfolioPage.shut.clear();
+    drawPortfolioBody(page, true);
+  }));
+  box.querySelectorAll("[data-need]").forEach((b) => b.addEventListener("click", () => pfOpenNeed(page, Number(b.dataset.need))));
+  if (!open) return;
+  box.querySelector("#pfNeedShut").addEventListener("click", () => pfOpenNeed(page, open.o.id));
+  box.querySelector("#pfNeedDeep").addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      apView.tab = "todo";
+      if (open.brand !== state.brandId) { await loadBrand(open.brand); if ($("#brandSelect")) $("#brandSelect").value = open.brand; }
+      location.hash = "#/action_points";
+    } catch (err) { toast(userMessage(err)); }
+  });
+  apMarks(box, open.points, open.brand, () => loadNeeds(page));
 }
 
 // Side by side: the dates its figures cover, in words
@@ -5356,7 +5431,8 @@ async function renderPortfolio(page) {
           <div class="pf-presets">${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div>
         </div></div>
       <button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
-    <div id="pfUnread"></div><div id="pfBody"></div>`;
+    <div id="pfUnread"></div>${dining ? "" : '<div id="pfNeeds"></div>'}<div id="pfBody"></div>`;
+  if (!dining) loadNeeds(page);
   pfTabClicks(page);
   page.querySelector("#pfMetrics").addEventListener("change", (e) => { portfolioPage.metric = e.target.value; drawPortfolioBody(page); });
   page.querySelectorAll("[data-platform]").forEach((b) => b.addEventListener("click", () => {
