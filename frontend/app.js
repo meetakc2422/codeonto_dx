@@ -4434,7 +4434,18 @@ const PF_METRICS = [
   { key: "roas", label: "Ad return", kind: "x", num: "ad_sales", den: "ad_spend" },
   { key: "ads_pct", label: "Ads % of net sales", kind: "pct", num: "ad_spend", den: "net_sales", lower: true },
 ];
-const pfMetric = () => PF_METRICS.find((m) => m.key === portfolioPage.metric) || PF_METRICS[0];
+// the Dining tab: the same sheet for dine-in sales on Zomato District
+const PF_DINING = [
+  { key: "net_sales", label: "Net sales", kind: "inr" },
+  { key: "gross_sales", label: "Gross sales", kind: "inr" },
+  { key: "bills", label: "Bills", kind: "count" },
+  { key: "avg_bill", label: "Average bill", kind: "inr", num: "gross_sales", den: "bills" },
+  { key: "discounts", label: "Discounts", kind: "inr", neutral: true },
+  { key: "discount_pct", label: "Discount % of gross sales", kind: "pct", num: "discounts", den: "gross_sales", lower: true },
+];
+const pfDining = () => portfolioPage.tab === "dining";
+const pfMetrics = () => (pfDining() ? PF_DINING : PF_METRICS);
+const pfMetric = () => pfMetrics().find((m) => m.key === portfolioPage.metric) || pfMetrics()[0];
 const pfShift = (iso, n) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 // the same date a month earlier (31 Mar -> 28 Feb: the last day of a shorter month)
 const pfMonthBack = (iso) => { const [y, m, d] = iso.split("-").map(Number), last = new Date(y, m - 1, 0).getDate(); return pfShift(`${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, "0")}-01`, Math.min(d, last) - 1); };
@@ -4449,6 +4460,11 @@ function pfRange(series, m, from, to) {
   }
   const t = sum(series[m.key]);
   return { value: t.n ? t.s : null, n: t.n };
+}
+// pfRange for comparing two stretches: where a row knows how many of its outlets were read each day, a day read for half of them is half a day
+function pfSpan(series, m, from, to) {
+  const x = pfRange(series, m, from, to);
+  return series._of ? { value: x.value, n: series._read.slice(from, to + 1).reduce((a, b) => a + b, 0) / series._of, part: true } : x;
 }
 const pfDay = (series, m, i) => pfRange(series, m, i, i).value;
 function pfFmt(v, m, full) {
@@ -4480,7 +4496,7 @@ function pfChangeCell(pct, m) {
 // unlike with like; a small gap keeps the percentage and the note says so.
 function pfSpanChange(now, days, before, daysBefore) {
   const gap = Math.abs((days - now.n) - (daysBefore - before.n)), pct = pfDelta(now.value, before.value);
-  const note = gap ? `Figures for ${now.n} of ${days} days, against ${before.n} of ${daysBefore}` : "";
+  const note = gap > 0.001 && now.part ? "Some outlets have days not read yet on one side" : gap ? `Figures for ${now.n} of ${days} days, against ${before.n} of ${daysBefore}` : "";
   return { pct: gap > 0.1 * Math.max(days, daysBefore) ? null : pct, note };
 }
 const pfSpanCell = (c, m, cls) => `<td class="${cls}"${c.note ? ` title="${esc(c.note)}"` : ""}>${pfChangeCell(c.pct, m)}${c.note && c.pct != null ? '<span class="muted">*</span>' : ""}</td>`;
@@ -4515,7 +4531,8 @@ function pfRow(client, m, d) {
   // week on week and month on month: the days so far against the same days of last week, and the same dates of last month
   const none = { value: null, n: 0 }, pw = r == null ? -1 : d.week_from - 7, pm = r == null ? -1 : d.days.indexOf(pfMonthBack(d.days[d.month_from]));
   const lwtd = pw < 0 ? none : pfRange(s, m, pw, r - 7), lmtd = pm < 0 || mback < pm ? none : pfRange(s, m, pm, mback);
-  const wow = pfSpanChange(wtd, r - d.week_from + 1, lwtd, r - d.week_from + 1), mom = pfSpanChange(mtd, r - d.month_from + 1, lmtd, mback - pm + 1);
+  const span = (from, to) => (r == null || from < 0 || to < from ? none : pfSpan(s, m, from, to));
+  const wow = pfSpanChange(span(d.week_from, r), r - d.week_from + 1, span(pw, r - 7), r - d.week_from + 1), mom = pfSpanChange(span(d.month_from, r), r - d.month_from + 1, span(pm, mback), mback - pm + 1);
   // a total is compared with the average day; a ratio is already an average, so it is compared as it is
   const avg = (x) => (m.num ? x.value : x.n ? x.value / x.n : null);
   const rng = r == null || d.range_from == null ? { value: null, n: 0 } : pfRange(s, m, d.range_from, r);
@@ -4534,6 +4551,7 @@ function pfKeepPlace(box, draw, top = false) {
 
 function drawPortfolioBody(page, top = false) {
   const d = portfolioPage.data, m = pfMetric(), q = portfolioPage.q.trim().toLowerCase();
+  if (!d) return;  // the tab was just changed: its figures are on their way
   // the search finds a client, or outlets in it by brand, area, city or res ID: then only those outlets are listed, already open
   const named = (c) => !q || c.name.toLowerCase().includes(q);
   const outletHit = (o) => [o.name, o.brand, o.outlet, o.area, o.city, o.zomato_id, o.swiggy_id].some((x) => String(x || "").toLowerCase().includes(q));
@@ -4541,6 +4559,7 @@ function drawPortfolioBody(page, top = false) {
   const clients = d.clients.filter((c) => named(c) || c.outlets?.some(outletHit));
   const total = { id: 0, name: `All clients (${clients.length})`, series: {} };
   for (const k of d.metrics) total.series[k] = d.days.map((_, i) => { let s = 0, any = false; for (const c of clients) { const v = c.series[k][i]; if (v != null) { s += v; any = true; } } return any ? s : null; });
+  if (pfDining()) Object.assign(total.series, { _read: d.days.map((_, i) => clients.reduce((t, c) => t + c.series._read[i], 0)), _of: clients.reduce((t, c) => t + c.series._of, 0) });
   const rows = clients.map((c) => pfRow(c, m, d));
   const { key, dir } = portfolioPage.sort;
   const pick = (r) => (key === "name" ? r.client.name.toLowerCase() : r[key]);
@@ -4552,12 +4571,13 @@ function drawPortfolioBody(page, top = false) {
   const dayHead = days.map(({ iso, i }) => `<th class="${i === d.ref_index ? "pf-ref" : ""}" ${ranged || i < d.month_from ? "" : `data-ref="${iso}" title="Compare ${esc(iso)} with the week and month so far"`}>${Number(iso.slice(8))}<small>${new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short" })}</small></th>`).join("");
   const cells = (client, r) => days.map(({ iso, i }) => {
     const v = pfDay(client.series, m, i), wk = [0, 6].includes(new Date(iso + "T00:00:00").getDay());
-    return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}">${pfFmt(v, m)}</td>`;
+    const sr = client.series, miss = v != null && sr._of ? sr._of - sr._read[i] : 0;  // some of its outlets were not read that day
+    return `<td class="${i === d.ref_index ? "pf-ref" : wk ? "pf-wknd" : ""}${v == null ? " pf-none" : ""}" title="${v == null ? "no figures" : esc(pfFmt(v, m, true))}${miss ? ` (${miss} of ${sr._of} outlets not read that day)` : ""}">${pfFmt(v, m)}${miss ? '<span class="muted">*</span>' : ""}</td>`;
   }).join("");
   const byWeek = portfolioPage.weeks, weeks = byWeek ? pfWeeks(d) : [];
   const weekHead = weeks.map((w) => `<th class="pf-week" title="${w.before ? `Compared with ${esc(w.before)}` : ""}">${esc(w.label)}<small>${w.running ? "so far, vs same days before" : "vs the week before"}</small></th>`).join("");
   const weekCells = (s) => weeks.map((w) => {
-    const n = w.to - w.from + 1, now = pfRange(s, m, w.from, w.to), c = pfSpanChange(now, n, w.from >= 7 ? pfRange(s, m, w.from - 7, w.to - 7) : { value: null, n: 0 }, n);
+    const n = w.to - w.from + 1, now = pfSpan(s, m, w.from, w.to), c = pfSpanChange(now, n, w.from >= 7 ? pfSpan(s, m, w.from - 7, w.to - 7) : { value: null, n: 0 }, n);
     return pfCell(now.value, m, "pf-week", `<span class="pf-sub"${c.note ? ` title="${esc(c.note)}"` : ""}>${pfChangeCell(c.pct, m)}</span>`);
   }).join("");
   const isOpen = (c) => portfolioPage.all || portfolioPage.open.has(c.id) || (!named(c) && !portfolioPage.shut.has(c.id));
@@ -4727,6 +4747,7 @@ async function loadPortfolio(page) {
   }
   if (portfolioPage.platform) qs.set("platform", portfolioPage.platform);
   if (portfolioPage.split) qs.set("split", "1");
+  if (pfDining()) qs.set("side", "dining");
   const picked = pfPickParams();
   if (picked.brands) qs.set("brands", picked.brands);
   if (picked.outlets) qs.set("outlets", picked.outlets);
@@ -4742,6 +4763,8 @@ async function loadPortfolio(page) {
   portfolioPage.ref = portfolioPage.data.ref;
   if (portfolioPage.data.options) portfolioPage.options = portfolioPage.data.options;
   pfPickLabel(page);
+  const un = got.unread || [];
+  page.querySelector("#pfUnread").innerHTML = un.length ? `<details class="card pf-unread"><summary><b>${plural(un.length, "dining outlet")}</b> ${un.length === 1 ? "has" : "have"} no sales read for these dates and ${un.length === 1 ? "is" : "are"} not in the totals</summary><ul>${un.map((o) => `<li>${esc(o.client)} · ${esc(o.name)}${o.res_id ? ` <span class="muted">Zomato ${esc(o.res_id)}</span>` : ""}</li>`).join("")}</ul></details>` : "";
   const { from, to } = portfolioPage;
   page.querySelector("#pfMonth").value = portfolioPage.month;
   page.querySelector("#pfFrom").value = from;
@@ -4749,12 +4772,17 @@ async function loadPortfolio(page) {
   drawPortfolioBody(page);
 }
 
-// the two views of the portfolio: the daily sheet, and the month's targets
-const pfTabs = (on) => `<div class="seg pf-tabs">${[["", "Daily figures"], ["targets", "Targets"]].map(([k, l]) => `<button class="btn ${k === on ? "blue" : "light"}" data-pftab="${k}">${l}</button>`).join("")}</div>`;
+// the views of the portfolio: the daily sheet for delivery and for dining, and the month's delivery targets
+const pfTabs = (on) => `<div class="seg pf-tabs">${[["", "Delivery"], ["dining", "Dining"], ["targets", "Delivery targets"]].map(([k, l]) => `<button class="btn ${k === on ? "blue" : "light"}" data-pftab="${k}">${l}</button>`).join("")}</div>`;
 function pfTabClicks(page) {
   page.querySelectorAll("[data-pftab]").forEach((b) => b.addEventListener("click", () => {
     if (portfolioPage.tab === b.dataset.pftab) return;
+    const was = pfDining();
     portfolioPage.tab = b.dataset.pftab;
+    if (was !== pfDining()) {  // other outlets and other figures: nothing picked or opened on one side is carried to the other
+      Object.assign(portfolioPage, { data: null, options: [], pick: new Set(), split: false, platform: "", q: "", ref: "" });
+      if (!pfMetrics().some((m) => m.key === portfolioPage.metric)) portfolioPage.metric = "net_sales";
+    }
     portfolioPage.ask = (portfolioPage.ask || 0) + 1;  // an answer still on its way for the other view is dropped
     renderPortfolio(page).catch((err) => toast(userMessage(err)));
   }));
@@ -4767,7 +4795,7 @@ async function renderTargets(page) {
   if (!targetPage.month) targetPage.month = ym(new Date());
   page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Each outlet's monthly net sales target, divided over the days, and how much of it is reached.</p>
       <details class="muted"><summary>How to read this</summary><p>Download the target sheet, fill in the last column and upload it. The month is divided by weekday: a Monday gets less than a Saturday, following how each outlet and all outlets together sold in the 8 weeks before the month. The days add up to the month's target.
-      Net sales is the same figure as in Daily figures. Today is not counted until it is over. A day whose sales are not in yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
+      Net sales is the same figure as in Delivery. Today is not counted until it is over. A day whose sales are not in yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
     <div class="act-pick act-bar"><input type="month" class="pf-month" id="tgMonth" value="${esc(targetPage.month)}">
       <div class="seg">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === targetPage.platform ? "blue" : "light"}" data-tgplat="${k}">${l}</button>`).join("")}</div>
       <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
@@ -4846,9 +4874,10 @@ function drawTargets(body, d) {
 
 async function renderPortfolio(page) {
   if (portfolioPage.tab === "targets") return renderTargets(page);
-  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Every client on one sheet. Click a day to compare it.</p>
+  const dining = pfDining();
+  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">${dining ? "Dine-in sales on Zomato District, every client on one sheet." : "Every client on one sheet."} Click a day to compare it.</p>
       <details class="muted"><summary>How to read this</summary><p>Every client on one sheet, a column for each day. Click a day to compare it with the same day last week, the same date last month, and the week and month so far (weeks run Monday to Sunday). Week on week sets the week so far against the same days last week; month on month sets the month so far against the same dates last month. A * means a day or two is missing on one side (hover to see); with more missing, a dash is shown. Press Weeks to see every week of the month, each against the week before it.
-      Zomato and Swiggy are added together unless you pick one: net sales is Zomato Sales (already after its discounts) plus Swiggy Net Sales; gross sales adds each app's discounts back. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can show too small a discount and a gross sales figure that is too low. A dash means no figures for that day yet.</p></details></div>${pfTabs("")}</div>
+      ${dining ? `These are the bills guests paid through Zomato District, on the day they paid. EazyDiner, Swiggy Dineout and bills paid directly at the restaurant are not included. Gross sales is the bill before Zomato’s instant discount; net sales is after it. A refund takes its amount off on the day it was made. Refunds and forfeited booking amounts are not counted as bills. A dash means the day has not been read yet; ₹0 means it was read and there were no bills. A * on a day means some of the client’s outlets were not read that day (hover to see how many).` : `Zomato and Swiggy are added together unless you pick one: net sales is Zomato Sales (already after its discounts) plus Swiggy Net Sales; gross sales adds each app's discounts back. Dining is not included. Zomato reports its discounts about two days after its sales, so the last two days can show too small a discount and a gross sales figure that is too low. A dash means no figures for that day yet.`}</p></details></div>${pfTabs(portfolioPage.tab)}</div>
     <div class="act-pick act-bar"><div class="pf-period"><button class="btn light" id="pfPeriod" title="Pick a month, a date range or a quick period"></button>
         <div class="pf-pop" id="pfPop" hidden>
           <div class="pf-presets">${[["tw", "This week"], ["7", "Last 7 days"], ["14", "Last 14 days"], ["30", "Last 30 days"], ["tm", "This month"], ["lm", "Last month"]].map(([k, l]) => `<button class="btn light" data-preset="${k}">${l}</button>`).join("")}</div>
@@ -4856,10 +4885,10 @@ async function renderPortfolio(page) {
           <div class="pf-fromto"><label>From <input type="date" id="pfFrom"></label><label>To <input type="date" id="pfTo"></label></div>
           <button class="btn blue" id="pfApply">Show these dates</button>
         </div></div>
-      <select id="pfMetrics" class="pf-metric" title="The figure shown">${PF_METRICS.map((x) => `<option value="${x.key}" ${x.key === portfolioPage.metric ? "selected" : ""}>${x.label}</option>`).join("")}</select>
+      <select id="pfMetrics" class="pf-metric" title="The figure shown">${pfMetrics().map((x) => `<option value="${x.key}" ${x.key === portfolioPage.metric ? "selected" : ""}>${x.label}</option>`).join("")}</select>
       <div class="seg" id="pfBy" title="Days: a column for each day. Weeks: every week of the month against the week before it">${[["days", "Days"], ["weeks", "Weeks"]].map(([k, l]) => `<button class="btn light" data-by="${k}">${l}</button>`).join("")}</div>
       <div class="seg" id="pfBasis" hidden>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Whole range"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}</div>
-      <div class="seg" id="pfPlats">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-platform="${k}">${l}</button>`).join("")}<button class="btn light" id="pfSplit" title="Zomato and Swiggy next to each other for sales, orders, ads and discounts">Side by side</button></div>
+      <div class="seg" id="pfPlats" ${dining ? "hidden" : ""}>${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-platform="${k}">${l}</button>`).join("")}<button class="btn light" id="pfSplit" title="Zomato and Swiggy next to each other for sales, orders, ads and discounts">Side by side</button></div>
       <select id="pfTeam" class="pf-metric" title="Only the clients of one team (set on the Clients page)">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       <div class="pf-period pf-pick"><button class="btn light" id="pfPickBtn" title="Pick brands or single outlets">All brands &amp; outlets ▾</button><button class="btn light" id="pfPickClear" title="Show every brand and outlet again" hidden>✕ Show all</button>
         <div class="pf-pop pf-pickpop" id="pfPickPop" hidden>
@@ -4879,7 +4908,7 @@ async function renderPortfolio(page) {
           <div class="pf-presets">${[["sub", "Subzone"], ["city", "City"], ["ids", "Res ID"], ["all", "All"]].map(([k, l]) => `<button class="btn light" data-show="${k}">${l}</button>`).join("")}</div>
         </div></div>
       <button class="btn light" id="pfXlsx" title="Every figure on its own sheet, a row per client with its outlets under it">Download Excel</button></div>
-    <div id="pfBody"></div>`;
+    <div id="pfUnread"></div><div id="pfBody"></div>`;
   pfTabClicks(page);
   page.querySelector("#pfMetrics").addEventListener("change", (e) => { portfolioPage.metric = e.target.value; drawPortfolioBody(page); });
   page.querySelectorAll("[data-platform]").forEach((b) => b.addEventListener("click", () => {
@@ -4896,7 +4925,7 @@ async function renderPortfolio(page) {
   page.querySelector("#pfXlsx").addEventListener("click", (e) => {
     const { from, to } = portfolioPage;
     downloadXlsx(e.currentTarget, "/staff/portfolio/xlsx", { ...(from && to ? { from, to, platform: portfolioPage.platform }
-      : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }), ...pfPickParams(), team: portfolioPage.team }, "client-portfolio");
+      : { month: portfolioPage.month, date: portfolioPage.ref, platform: portfolioPage.platform }), ...pfPickParams(), team: portfolioPage.team, side: dining ? "dining" : "" }, dining ? "dining-sales" : "client-portfolio");
   });
   page.querySelector("#pfSearch").addEventListener("input", (e) => { portfolioPage.q = e.target.value; portfolioPage.shut.clear(); drawPortfolioBody(page, true); });
   const reload = () => loadPortfolio(page).catch((err) => { page.querySelector("#pfBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; });

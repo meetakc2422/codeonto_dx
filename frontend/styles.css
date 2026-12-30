@@ -2217,3 +2217,4 @@ tr.an-item:has(+ tr:not(.an-item)) td { border-bottom: 2px solid #f6c9b0; }
 #pfPickClear[hidden] { display: none; }
 .pick-hint { margin: 0; font-size: 12px; }
 .outlet-filter-item input[data-location] { width: 18px; height: 18px; cursor: pointer; }
+.pf-unread { padding: 12px 14px; margin: 0 0 12px; } .pf-unread summary { cursor: pointer; } .pf-unread ul { margin: 8px 0 0; padding-left: 20px; }

@@ -10,6 +10,11 @@ How each platform's own figures become comparable:
   The discount arrives about two days after the sales, so until then a recent day shows gross = net.
 Discounts are what the restaurant gave (Zomato's and Swiggy's own discount lines).
 A day with no figures at all for a client comes back as null, not 0, so a gap in the collector is not read as a bad day.
+
+?side=dining is the same sheet for Zomato District dine-in sales, bill by bill from the report Zomato emails (collector zomato.dining_payouts):
+gross sales is the bill, discounts Zomato's instant discount, net sales the one less the other, on the day the bill was paid; a refund takes its
+amount off, and neither refunds nor forfeited booking amounts count as a bill. Only days the report was read for (dining_report_reads) have
+figures: a read day without bills is 0, any other day is null. _read / _of in a series say how many of its outlets each day was read for.
 """
 
 from datetime import date, timedelta
@@ -53,6 +58,34 @@ SELECT client_id, outlet_id, platform, metric_date,
 FROM od
 GROUP BY client_id, outlet_id, platform, metric_date
 """
+
+
+DINING_METRICS = ["net_sales", "gross_sales", "bills", "discounts"]
+
+_DINING_SQL = """
+WITH t AS (
+  SELECT res_id, (occurred_at AT TIME ZONE 'Asia/Kolkata')::date AS day, SUM(bill_amount) AS gross, SUM(COALESCE(instant_discount, 0)) AS disc,
+         COUNT(*) FILTER (WHERE lower(kind) <> 'refund' AND lower(transaction_type) <> 'forfeited amount') AS bills
+  FROM dining_payout_transactions
+  WHERE occurred_at >= (%(start)s::date - 1) AND occurred_at < (%(end)s::date + 2)
+  GROUP BY 1, 2
+)
+SELECT b.client_id, bo.id, 'district', r.day,
+       COALESCE(t.gross - t.disc, 0), COALESCE(t.gross, 0), COALESCE(t.bills, 0), COALESCE(t.disc, 0)
+FROM dining_report_reads r
+JOIN brand_outlets bo ON bo.zomato_res_id = r.res_id
+JOIN brands b ON b.id = bo.brand_id
+JOIN clients c ON c.id = b.client_id
+LEFT JOIN t ON t.res_id = r.res_id AND t.day = r.day
+WHERE r.day BETWEEN %(start)s AND %(end)s AND NOT c.is_demo
+"""
+
+
+def dining_outlets():
+    """The active outlets marked as dining, of real clients: the ones the report is asked for."""
+    from apps.outlets.models import BrandOutlet
+
+    return BrandOutlet.objects.filter(is_active=True, zomato__is_active=True, zomato__is_dining=True, brand__client__is_demo=False)
 
 
 # the online % each platform reports for an outlet and day (an average, so it is carried as a sum and a count and averaged over whatever is picked)
@@ -129,14 +162,16 @@ def read_range(request, today: date | None = None):
     return end.replace(day=1), end, start
 
 
-def _add_series(many: list[dict], n: int) -> dict:
+def _add_series(many: list[dict], n: int, metrics: list[str] = METRICS) -> dict:
     """Several outlets' series added up; a day nobody has figures for stays empty."""
-    out = {m: [None] * n for m in METRICS}
+    out = {m: [None] * n for m in metrics}
     for sr in many:
-        for m in METRICS:
+        for m in metrics:
             for i, v in enumerate(sr[m]):
                 if v is not None:
                     out[m][i] = round((out[m][i] or 0) + v, 2)
+    if many and "_read" in many[0]:
+        out["_read"], out["_of"] = [sum(sr["_read"][i] for sr in many) for i in range(n)], sum(sr["_of"] for sr in many)
     return out
 
 
@@ -182,12 +217,12 @@ def models_q(brands: set, outlets: set):
     return Q(brand_id__in=brands) | Q(id__in=outlets)
 
 
-def options() -> list[dict]:
+def options(dining: bool = False) -> list[dict]:
     """What the page's brand and outlet picker offers: every active outlet of every real client, as client > brand > outlets."""
     from apps.outlets.models import BrandOutlet
 
     tree: dict = {}
-    rows = BrandOutlet.objects.filter(is_active=True, brand__client__is_demo=False).select_related("brand__client").order_by("brand__client__name", "brand__name", "city", "area", "outlet_name")
+    rows = (dining_outlets() if dining else BrandOutlet.objects.filter(is_active=True, brand__client__is_demo=False)).select_related("brand__client").order_by("brand__client__name", "brand__name", "city", "area", "outlet_name")
     for o in rows:
         c = tree.setdefault(o.brand.client_id, {"id": o.brand.client_id, "name": o.brand.client.name, "team": o.brand.client.team, "brands": {}})
         b = c["brands"].setdefault(o.brand_id, {"id": o.brand_id, "name": o.brand.name, "outlets": []})
@@ -196,9 +231,11 @@ def options() -> list[dict]:
 
 
 def build(month: date, ref: date, today: date | None = None, platform: str | None = None, split: bool = False, start: date | None = None,
-          only: set[int] | None = None) -> dict:
-    """split=True also gives every outlet its figures per platform ("platforms"), for the Excel. only: just these outlets (None = all)."""
+          only: set[int] | None = None, dining: bool = False) -> dict:
+    """split=True also gives every outlet its figures per platform ("platforms"), for the Excel. only: just these outlets (None = all).
+    dining=True: dine-in sales instead of delivery."""
     today = today or date.today()
+    metrics = DINING_METRICS if dining else METRICS
     last = min(month_days(month)[-1], today)
     week_start = ref - timedelta(days=ref.weekday())  # weeks run Monday to Sunday
     # the month before is loaded whole too: the same weekday last week and the same date last month are compared with each day
@@ -214,13 +251,13 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     per_outlet: dict[int, dict[int, dict[str, list]]] = {}  # client -> outlet -> metric -> a value per day
     by_plat: dict[tuple, dict[str, list]] = {}  # (client, outlet, platform) -> metric -> a value per day, only with split
     with connection.cursor() as cur:
-        cur.execute(_SQL, {"start": first, "end": last, "platform": platform})
+        cur.execute(_DINING_SQL, {"start": first, "end": last}) if dining else cur.execute(_SQL, {"start": first, "end": last, "platform": platform})
         for client_id, outlet_id, plat, day, *values in cur.fetchall():
             if client_id not in names or day not in index or (only is not None and outlet_id not in only):
                 continue
-            row = per_outlet.setdefault(client_id, {}).setdefault(outlet_id, {m: [None] * len(days) for m in METRICS})
+            row = per_outlet.setdefault(client_id, {}).setdefault(outlet_id, {m: [None] * len(days) for m in metrics})
             mine = by_plat.setdefault((client_id, outlet_id, plat), {m: [None] * len(days) for m in METRICS}) if split else None
-            for metric, v in zip(METRICS, values):
+            for metric, v in zip(metrics, values):
                 if v is not None:
                     row[metric][index[day]] = round((row[metric][index[day]] or 0) + float(v), 2)
                     if mine is not None:
@@ -233,15 +270,14 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
                 if day in index and value is not None and (only is None or outlet_id in only):
                     online.setdefault((outlet_id, plat), [None] * len(days))[index[day]] = float(value)
     labels = {o.id: o for o in BrandOutlet.objects.filter(id__in={oid for c in per_outlet.values() for oid in c}).select_related("brand")}
-    shown = lambda sr: any(v is not None for vals in sr.values() for v in vals[index[shown_from]:])
+    shown = lambda sr: any(v is not None for m in metrics for v in sr[m][index[shown_from]:])
+    if dining:
+        for outlets in per_outlet.values():
+            for sr in outlets.values():
+                sr["_read"], sr["_of"] = [int(v is not None) for v in sr["net_sales"]], 1
     clients = []
     for cid, outlets in per_outlet.items():
-        total = {m: [None] * len(days) for m in METRICS}
-        for sr in outlets.values():  # a client is its outlets added up; a day nobody has figures for stays empty
-            for m in METRICS:
-                for i, v in enumerate(sr[m]):
-                    if v is not None:
-                        total[m][i] = round((total[m][i] or 0) + v, 2)
+        total = _add_series(list(outlets.values()), len(days), metrics)  # a client is its outlets added up
         if not shown(total):
             continue
         listed = sorted((_outlet(oid, labels.get(oid), sr) for oid, sr in outlets.items() if shown(sr)), key=lambda o: o["name"].lower())
@@ -258,7 +294,22 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     clients.sort(key=lambda c: c["name"].lower())
     return {"month": month.isoformat()[:7], "ref": ref.isoformat(), "days": [d.isoformat() for d in days],
             "month_from": index.get(month, 0), "range_from": index.get(start) if start else None, "week_from": index[week_start], "ref_index": index.get(ref),
-            "metrics": METRICS, "platform": platform or "", "clients": clients}
+            "metrics": metrics, "platform": platform or "", "clients": clients, **({"unread": _unread(clients, only)} if dining else {})}
+
+
+def _unread(clients: list[dict], only: set[int] | None) -> list[dict]:
+    """The dining outlets with no day read in what is shown: they are missing from the totals, so the page names them."""
+    have = {o["id"] for c in clients for o in c["outlets"]}
+    rows = dining_outlets().exclude(id__in=have).select_related("brand__client").order_by("brand__client__name", "outlet_name", "id")
+    return [{"client": o.brand.client.name, "name": o.display_name, "res_id": o.zomato_id or ""} for o in rows if only is None or o.id in only]
+
+
+def read_side(request) -> bool:
+    """True for ?side=dining."""
+    side = request.query_params.get("side") or ""
+    if side not in ("", "dining"):
+        raise ValidationError({"detail": "side must be dining, or left out"})
+    return side == "dining"
 
 
 @api_view(["GET"])
@@ -270,8 +321,8 @@ def portfolio(request):
     platform = request.query_params.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
-    only = read_filter(request)
-    return Response({**build(month, ref, platform=platform, start=start, split=request.query_params.get("split") == "1", only=only), "options": options(),
+    only, dining = read_filter(request), read_side(request)
+    return Response({**build(month, ref, platform=platform, start=start, split=not dining and request.query_params.get("split") == "1", only=only, dining=dining), "options": options(dining),
                      "filtered": only is not None})
 
 
@@ -281,6 +332,12 @@ XLSX_METRICS = [
     ("ad_spend", "Ad spend", "inr", None), ("ad_sales", "Ad sales", "inr", None), ("discounts", "Discounts", "inr", None),
     ("discount_pct", "Discount % of gross sales", "pct", ("discounts", "gross_sales")), ("roas", "Ad return", "x", ("ad_sales", "ad_spend")),
     ("ads_pct", "Ads % of net sales", "pct", ("ad_spend", "net_sales")),
+]
+
+DINING_XLSX = [
+    ("net_sales", "Net sales", "inr", None), ("gross_sales", "Gross sales", "inr", None), ("bills", "Bills", "count", None),
+    ("avg_bill", "Average bill", "inr", ("gross_sales", "bills")), ("discounts", "Discounts", "inr", None),
+    ("discount_pct", "Discount % of gross sales", "pct", ("discounts", "gross_sales")),
 ]
 
 
@@ -294,6 +351,12 @@ def _range(series, key, ratio, kind, lo, hi):
         return ((a / b) * (100 if kind == "pct" else 1) if b else None), min(an, bn)
     t, n = add(key)
     return (t if n else None), n
+
+
+def _span(series, key, ratio, kind, lo, hi):
+    """_range for comparing two stretches: where a series knows how many of its outlets were read, a day read for half of them is half a day."""
+    value, n = _range(series, key, ratio, kind, lo, hi)
+    return value, sum(series["_read"][lo:hi + 1]) / series["_of"] if series.get("_of") else n
 
 
 def span_change(now, days, before, days_before):
@@ -326,12 +389,12 @@ def figures(series, days, key, ratio, kind, ref_index, week_from, month_from):
     if r is not None:
         if week_from >= 7:
             lwtd = _range(series, key, ratio, kind, week_from - 7, r - 7)
-            wow = span_change(wtd, r - week_from + 1, lwtd, r - week_from + 1)
+            wow = span_change(_span(series, key, ratio, kind, week_from, r), r - week_from + 1, _span(series, key, ratio, kind, week_from - 7, r - 7), r - week_from + 1)
         first = (iso(r).replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
         if mb is not None and first in days:
             lo = days.index(first)
             lmtd = _range(series, key, ratio, kind, lo, mb)
-            mom = span_change(mtd, r - month_from + 1, lmtd, mb - lo + 1)
+            mom = span_change(_span(series, key, ratio, kind, month_from, r), r - month_from + 1, _span(series, key, ratio, kind, lo, mb), mb - lo + 1)
     avg = lambda x: x[0] if ratio else (x[0] / x[1] if x[1] else None)
     delta = lambda a, b: None if a is None or not b else (a - b) / abs(b)
     return [d_, lw, delta(d_, lw), lm, delta(d_, lm), wtd[0], lwtd[0], wow, mtd[0], lmtd[0], mom, None if ratio else avg(wtd), None if ratio else avg(mtd),
@@ -372,7 +435,8 @@ def portfolio_xlsx(request):
     platform = qp.get("platform") or None
     if platform not in (None, "zomato", "swiggy"):
         raise ValidationError({"detail": "platform must be zomato or swiggy"})
-    d = build(month, ref, platform=platform, split=True, start=start, only=read_filter(request))
+    dining = read_side(request)
+    d = build(month, ref, platform=platform, split=not dining, start=start, only=read_filter(request), dining=dining)
     days, r = d["days"], d["ref_index"]
     long = lambda iso: date.fromisoformat(iso).strftime("%a, %d %b")
     last_week = (date.fromisoformat(d["ref"]) - timedelta(days=7)).isoformat()
@@ -398,7 +462,7 @@ def portfolio_xlsx(request):
 
     month_days_idx = list(range(range_from, r + 1)) if start else list(range(d["month_from"], len(days)))
     # every figure comes as Total, Zomato and Swiggy side by side (just one column when a single platform was picked)
-    who = ["Total"] if platform else ["Total", "Zomato", "Swiggy"]
+    who = ["Total"] if platform or dining else ["Total", "Zomato", "Swiggy"]
     n = len(who)
     figure_labels = [f"{long(d['ref'])} (the day)", f"{long(last_week)} (same day last week)", "Change vs last week", f"{long(last_month)} (same date last month)",
                      "Change vs last month", "WTD (week so far)", "Last week, same days", "Week on week",
@@ -411,7 +475,7 @@ def portfolio_xlsx(request):
     ncols = 7 + n * len(group_labels)
     head_fills = {"Total": "0B1229", "Zomato": "C2273A", "Swiggy": "E07312"}
     empty = {m: [None] * len(days) for m in METRICS}
-    for key, label, kind, ratio in XLSX_METRICS:
+    for key, label, kind, ratio in DINING_XLSX if dining else XLSX_METRICS:
         ws = wb.create_sheet(label[:31])
         ws.append(["Client", "Brand", "City", "Subzone", "Outlet", "Zomato ID", "Swiggy ID"] + [f"{g} · {w}" if n > 1 else g for g in group_labels for w in who])
         for col, c in enumerate(ws[1], 1):
@@ -425,8 +489,8 @@ def portfolio_xlsx(request):
             more = [] if not start else [span[0], None if ratio else (span[0] / span[1] if span[1] else None)]
             by_week = []
             for a, b in weeks:
-                now = _range(series, key, ratio, kind, a, b)
-                by_week += [now[0], span_change(now, b - a + 1, _range(series, key, ratio, kind, a - 7, b - 7), b - a + 1) if a >= 7 else None]
+                now = _span(series, key, ratio, kind, a, b)
+                by_week += [now[0], span_change(now, b - a + 1, _span(series, key, ratio, kind, a - 7, b - 7), b - a + 1) if a >= 7 else None]
             return f + by_week + more + [_range(series, key, ratio, kind, i, i)[0] for i in month_days_idx]
 
         def put(identity, total, plats, look):
@@ -438,20 +502,27 @@ def portfolio_xlsx(request):
                 g = (col - 8) // n
                 ws.cell(row=row, column=col)._style = style(look, "text" if col < 8 else "pct" if g in pct_groups else "value", fmt[kind])
 
-        every = _add_series([c["series"] for c in d["clients"]], len(days))
-        every_p = {p: _add_series([c["platforms"][p] for c in d["clients"] if p in c["platforms"]], len(days)) for p in ("zomato", "swiggy")}
+        every = _add_series([c["series"] for c in d["clients"]], len(days), d["metrics"])
+        every_p = {} if dining else {p: _add_series([c["platforms"][p] for c in d["clients"] if p in c["platforms"]], len(days)) for p in ("zomato", "swiggy")}
         put([f"All clients ({len(d['clients'])})", "", "", "", "", "", ""], every, every_p, "client")
         for c in d["clients"]:
-            put([c["name"], "", "", "", "All outlets", "", ""], c["series"], c["platforms"], "client")
+            put([c["name"], "", "", "", "All outlets", "", ""], c["series"], c.get("platforms"), "client")
             for o in c["outlets"]:
-                put([c["name"], o["brand"], o["city"], o["area"], o["outlet"] or o["name"], o["zomato_id"], o["swiggy_id"]], o["series"], o["platforms"], "outlet")
+                put([c["name"], o["brand"], o["city"], o["area"], o["outlet"] or o["name"], o["zomato_id"], o["swiggy_id"]], o["series"], o.get("platforms"), "outlet")
         for col, w in zip("ABCDEFG", (28, 22, 16, 22, 28, 12, 12)):
             ws.column_dimensions[col].width = w
         for i in range(8, ncols + 1):
             ws.column_dimensions[get_column_letter(i)].width = 14 if (i - 8) // n < len(figure_labels) else 11
+    if dining and d["unread"]:
+        ws = wb.create_sheet("Not read")
+        ws.append(["Client", "Outlet", "Zomato ID", "These dining outlets have no sales read for these dates and are not in the totals"])
+        for o in d["unread"]:
+            ws.append([o["client"], o["name"], o["res_id"]])
+        for col, w in zip("ABCD", (28, 40, 14, 80)):
+            ws.column_dimensions[col].width = w
     wb.remove(scratch)
     buf = BytesIO()
     wb.save(buf)
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    resp["Content-Disposition"] = f'attachment; filename="client-portfolio_{(start.isoformat() + "_to_") if start else ""}{d["ref"]}.xlsx"'
+    resp["Content-Disposition"] = f'attachment; filename="{"dining-sales" if dining else "client-portfolio"}_{(start.isoformat() + "_to_") if start else ""}{d["ref"]}.xlsx"'
     return resp
