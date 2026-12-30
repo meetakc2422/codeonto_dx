@@ -2681,7 +2681,7 @@ function wireStaffBilling(page, clientId) {
 }
 
 // ---------- payout reconciliation ----------
-const payoutFilters = { status: "", q: "", open: null, issue: "", view: "list", basis: "net", aPlatform: "", aLayout: "", detail: false, combinedOpen: false };
+const payoutFilters = { status: "", q: "", open: null, issue: "", view: "list", basis: "net", aPlatform: "", aLayout: "", detail: false, combinedOpen: false, hyperpure: true };
 const analyticsOpen = new Set();  // statement sections opened in the analytics view
 const stmtSel = new Map();  // statement view: "outletId:platform" -> Set of unticked cycle ids
 const rupeesShort = (v) => {  // ₹12.6k, ₹3.13 L, ₹1.2 Cr: for tight spaces
@@ -3027,7 +3027,7 @@ async function renderReconciliation(page) {
     api(`/brands/${state.brandId}/payouts/cycles`, { ...listParams, limit: 200 }),
     api(`/brands/${state.brandId}/payouts/combined`, listParams).catch(() => null),
   ]);
-  const statements = payoutFilters.view === "statements" ? await api(`/brands/${state.brandId}/payouts/statements`, listParams) : null;
+  const statements = payoutFilters.view === "statements" ? await api(`/brands/${state.brandId}/payouts/statements`, { ...listParams, ...(payoutFilters.hyperpure ? {} : { hyperpure: 0 }) }) : null;
   const analytics = payoutFilters.view === "analytics" ? await api(`/brands/${state.brandId}/payouts/analytics`, { ...listParams, aplatform: payoutFilters.aPlatform, alayout: payoutFilters.aLayout }) : null;
   const analyticsXlsx = new URL(`${API}/brands/${state.brandId}/payouts/analytics/xlsx`, location.origin);
   Object.entries({ ...listParams, aplatform: analytics?.platform || "", alayout: analytics?.layout || "", basis: payoutFilters.basis }).forEach(([k, v]) => { if (v !== "" && v != null) analyticsXlsx.searchParams.set(k, v); });
@@ -3077,7 +3077,8 @@ async function renderReconciliation(page) {
         <label class="payout-date">To <input id="payoutTo" type="date" value="${range().end}" max="${isoDate(new Date())}"></label>
         <input id="payoutSearch" type="search" placeholder="Search outlet or UTR…" value="${esc(payoutFilters.q)}">
         <div class="segmented" id="payoutView">${[["list", "List"], ["statements", "Statement view"], ["analytics", "Analytics"]].map(([v, l]) => `<button data-view="${v}" class="${payoutFilters.view === v ? "active" : ""}">${l}</button>`).join("")}</div>
-        ${payoutFilters.view === "statements" ? '<button type="button" class="btn blue" data-book="book" title="Excel, one sheet per outlet">Export Book</button><button type="button" class="btn light" data-book="book/pdf">Export PDF</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>`}
+        ${statements?.groups.some((g) => g.hyperpure) ? `<label class="stmt-pick" title="Untick to see Zomato payouts as if the Hyperpure purchases had not been taken out of them. The exports follow this too."><input id="payoutHyper" type="checkbox" ${payoutFilters.hyperpure ? "checked" : ""}> Deduct Hyperpure</label>` : ""}
+        ${payoutFilters.view === "statements" ? '<button type="button" class="btn blue" data-book="book" title="Excel, one sheet per outlet">Export Book</button><button type="button" class="btn light" data-book="book/pdf">Export PDF</button>' : payoutFilters.view === "analytics" ? `<a class="btn blue" href="${analyticsXlsx}" download>Export Excel</a><button type="button" class="btn light" id="analyticsPdf">Export PDF</button><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>` : `<a class="btn light" href="${exportUrl}" download>Export CSV</a><button type="button" class="btn light" id="payoutShare">${EX_ICON.wa} Share</button>`}
         <div class="segmented" id="payoutStatus">${[["", "All"], ["issues", "To check"], ["paid", "Paid"], ["to_be_paid", "To be paid"]]
           .map(([v, l]) => `<button data-v="${v}" class="${payoutFilters.status === v ? "active" : ""}">${l}</button>`).join("")}</div>
       </div>
@@ -3121,6 +3122,8 @@ async function renderReconciliation(page) {
   }));
   page.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => { payoutFilters.view = b.dataset.view; renderReconciliation(page); }));
   if (statements) wireStatementBlocks(page, statements.groups);
+  $("#analyticsPdf")?.addEventListener("click", (e) => downloadFile(e.currentTarget, new URL(analyticsXlsx.href.replace("/analytics/xlsx", "/analytics/pdf"))));
+  $("#payoutHyper")?.addEventListener("change", (e) => { payoutFilters.hyperpure = e.target.checked; e.target.disabled = true; renderReconciliation(page); });
   $("#combinedBox")?.addEventListener("toggle", (e) => { payoutFilters.combinedOpen = e.target.open; });
   page.querySelectorAll("[data-alayout]").forEach((b) => b.addEventListener("click", () => { payoutFilters.aLayout = b.dataset.alayout; analyticsOpen.clear(); renderReconciliation(page); }));
   page.querySelectorAll("[data-abasis]").forEach((b) => b.addEventListener("click", () => { payoutFilters.basis = b.dataset.abasis; renderReconciliation(page); }));
@@ -3137,6 +3140,7 @@ async function renderReconciliation(page) {
     const ticked = statements.groups.flatMap((g) => g.cycles.filter((c) => !stmtSel.get(stmtKey(g))?.has(c.id)).map((c) => c.id));
     if (!ticked.length) return toast(statements.groups.length ? "Tick at least one payout cycle first" : "There are no payouts to export for these filters");
     if (off) url.searchParams.set("cycles", ticked.join(","));
+    if (!payoutFilters.hyperpure) url.searchParams.set("hyperpure", "0");
     downloadFile(b, url);
   }));
   page.querySelectorAll("[data-payout-issue]").forEach((b) => b.addEventListener("click", () => {
@@ -4997,7 +5001,7 @@ function renderStatementBlocks(groups) {
     const t = stmtTotals(g);
     return `<div class="stmt-block" data-g="${gi}">
       <div class="stmt-head"><div><b>${esc(g.outlet)}</b> <span class="stmt-chip">${esc(g.res_id || "")}</span>
-        <span class="stmt-chip ${g.platform}">${g.platform === "swiggy" ? "Swiggy" : "Zomato"}</span><br><span class="muted">${esc([g.brand_outlet, g.city].filter(Boolean).join(" · "))}</span></div>
+        <span class="stmt-chip ${g.platform}">${g.platform === "swiggy" ? "Swiggy" : "Zomato"}</span><br><span class="muted">${esc([g.brand_outlet, g.city].filter(Boolean).join(" · "))}</span>${g.net_label !== "Net payout" ? `<br><span class="muted">Hyperpure of ${rupees(-g.hyperpure)} is left out, so this is more than what reached the bank</span>` : ""}</div>
         <div class="stmt-total"><span>Selected combined total · ${t.n} of ${g.cycles.length}</span><b>${rupees(t.net)}</b>${t.margin != null ? `<em>${t.margin.toFixed(2)}% margin</em>` : ""}</div></div>
       <div class="table-wrap stmt-wrap"><table class="stmt"><thead><tr><th class="stmt-first">Particulars</th>
         ${g.cycles.map((c) => `<th class="${cell(g, c)}"><label class="stmt-pick"><input type="checkbox" data-cycle="${c.id}" ${cell(g, c) ? "" : "checked"}>
@@ -5009,7 +5013,7 @@ function renderStatementBlocks(groups) {
             ${g.cycles.map((c) => `<td class="num ${cell(g, c)}">${r.values[c.id] != null ? rupees(r.values[c.id]) : "—"}</td>`).join("")}</tr>
           ${r.items.map((it) => `<tr class="stmt-item" data-parent="${gi}-${ri}" hidden><td class="stmt-first muted">${esc(it.label)}</td>
             ${g.cycles.map((c) => `<td class="num muted ${cell(g, c)}">${it.values[c.id] != null ? rupees(it.values[c.id]) : "—"}</td>`).join("")}</tr>`).join("")}`).join("")}
-        <tr class="stmt-net"><td class="stmt-first">Net payout</td>${g.cycles.map((c) => `<td class="num ${cell(g, c)}">${rupees(c.net_payout)}</td>`).join("")}</tr>
+        <tr class="stmt-net"><td class="stmt-first">${esc(g.net_label)}</td>${g.cycles.map((c) => `<td class="num ${cell(g, c)}">${rupees(c.net_payout)}</td>`).join("")}</tr>
         </tbody></table></div></div>`;
   }).join("");
 }

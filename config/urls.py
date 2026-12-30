@@ -199,6 +199,7 @@ api = [
     path("brands/<int:brand_id>/payouts/book", payouts.payout_book),
     path("brands/<int:brand_id>/payouts/book/pdf", payout_share.payout_book_pdf),
     path("brands/<int:brand_id>/payouts/analytics", payouts.payout_analytics),
+    path("brands/<int:brand_id>/payouts/analytics/pdf", payout_share.payout_analytics_pdf),
     path("brands/<int:brand_id>/payouts/analytics/xlsx", payouts.payout_analytics_xlsx),
     path("brands/<int:brand_id>/payouts/cycles/<int:cycle_id>", payouts.payout_cycle_detail),
     path("brands/<int:brand_id>/freshness", freshness.brand_freshness),

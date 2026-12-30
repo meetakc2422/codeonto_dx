@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape
 from django.http import HttpResponse
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
@@ -17,8 +17,9 @@ from apps.metrics import report_pdf as look
 from apps.metrics.report import keep_shared_pdf
 from apps.outlets.access import get_brand
 
-from .api import (CUSTOMER_PAID_SECTIONS, _analytics, _analytics_platform, _customer_paid, _dec, _is_due, _is_gross_section, _is_net_section, _is_paid,
-                  _layout_key, _layouts, _listed, _margin, _pick_layout, _statement_groups)
+from . import payout_pdf as paper
+from .api import (CUSTOMER_PAID_SECTIONS, HYPERPURE_NOTE, _analytics, _analytics_platform, _customer_paid, _dec, _is_due, _is_gross_section, _is_net_section, _is_paid,
+                  _layout_key, _layouts, _listed, _pick_layout, _statement_groups, _without_hyperpure)
 
 
 def _rupees(v: Decimal) -> str:
@@ -71,7 +72,7 @@ def build_pdf(title: str, subtitle: str, cycles: list) -> bytes:
     return buf.getvalue()
 
 
-OUTLETS_PER_PAGE = 6
+OUTLETS_PER_PAGE = 5
 
 
 def analytics_pages(a: dict, basis: str, detail: bool) -> list[list[list[str]]]:
@@ -82,7 +83,7 @@ def analytics_pages(a: dict, basis: str, detail: bool) -> list[list[list[str]]]:
 
     def cell(col, v):
         base = col[key]
-        pct = f"  {100 * abs(v) / base:.0f}%" if base else ""
+        pct = f"  {100 * abs(v) / base:.2f}%" if base else ""
         return f"{_rupees(Decimal(str(v)))}{pct}"
 
     pages = []
@@ -102,27 +103,22 @@ def analytics_pages(a: dict, basis: str, detail: bool) -> list[list[list[str]]]:
     return pages
 
 
-def build_analytics_pdf(title: str, subtitle: str, a: dict, basis: str, detail: bool) -> bytes:
-    head = ParagraphStyle("h", fontName=look.FB, fontSize=14, leading=18)
-    small = ParagraphStyle("s", fontName=look.F, fontSize=8, leading=10)
-    cell = ParagraphStyle("c", fontName=look.F, fontSize=7, leading=8.5)
-    story = []
+def build_analytics_pdf(title: str, name: str, period: str, a: dict, basis: str, detail: bool = True) -> bytes:
+    """name: the brand. The total comes first when there is more than one outlet to add up."""
+    sheets = []
+    if len(a["columns"]) == 1:
+        a = {**a, "total": a["columns"][0]}
     for n, rows in enumerate(analytics_pages(a, basis, detail)):
-        width = len(rows[0]) - 1
-        body = [[Paragraph(escape(x), cell) for x in rows[0]], [Paragraph(escape(x), cell) for x in rows[1]]]
-        body += [[Paragraph(escape(r[0]).replace("    ", "&nbsp;" * 4), cell), *r[1:]] for r in rows[2:]]
-        # the label column, then up to seven figure columns (the first page also carries the total) of the same width
-        sub = [("TEXTCOLOR", (0, i), (-1, i), colors.HexColor("#5B6473")) for i, r in enumerate(rows) if r[0].startswith("    ")]
-        body = [[Paragraph(f'<font color="#5B6473">{b[0].text}</font>', cell), *b[1:]] if r[0].startswith("    ") else b for r, b in zip(rows, body)]
-        table = Table(body, colWidths=[look.WIDTH * 0.23] + [look.WIDTH * 0.11] * width, repeatRows=2, hAlign="LEFT")
-        table.setStyle(TableStyle(sub + [
-            ("FONT", (0, 2), (-1, -1), look.F, 7), ("FONT", (0, -1), (-1, -1), look.FB, 7), ("ALIGN", (1, 2), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("TOPPADDING", (0, 2), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 2), (-1, -1), 1.5),
-            ("LINEBELOW", (0, 1), (-1, -1), 0.4, look.RULE), ("BACKGROUND", (0, 0), (-1, 1), colors.HexColor("#F2F4F8"))]))
-        story += ([PageBreak()] if n else []) + [Paragraph(escape(title), head), Paragraph(escape(subtitle), small), Spacer(1, 6), table]
-    buf = io.BytesIO()
-    SimpleDocTemplate(buf, pagesize=look.PAGE, leftMargin=look.MARGIN, rightMargin=look.MARGIN, topMargin=look.MARGIN, bottomMargin=look.MARGIN, title=title).build(story)
-    return buf.getvalue()
+        single = len(a["columns"]) == 1
+        cut = 2 if single else 1  # one outlet is its own total
+        columns = [("", x, y) if x == "Total" and n == 0 and k == 0 and not single else (x, y.split(" ")[-1] if y else "-", "") for k, (x, y) in enumerate(zip(rows[0][cut:], rows[1][cut:]))]
+        out = []
+        for r in rows[2:]:
+            kind = "orders" if r is rows[2] else "net" if r is rows[-1] else "item" if r[0].startswith("    ") else "section"
+            out.append((kind, r[0].strip(), [tuple((v.split("  ") + [""])[:2]) for v in r[cut:]]))
+        sheets.append(paper.Sheet(a["platform"], "Payout analytics", name, period, columns, out,
+                                  f"Percentages are each line's share of {'gross' if basis == 'gross' else 'net'} sales."))
+    return paper.build(title, sheets, upright=len(sheets) == 1 and len(sheets[0].columns) <= 4)
 
 
 CYCLES_PER_PAGE = 5   # each with an amount and a % column, plus Combined
@@ -144,7 +140,7 @@ def statement_pages(g: dict) -> list[dict]:
     base = {c.id: _net_sales(c) for c in cs}
 
     def pct(v, of) -> str:
-        return f"{100 * abs(v) / of:.1f}%" if of else ""
+        return f"{100 * abs(v) / of:.2f}%" if of else ""
 
     for i in range(0, len(cs), CYCLES_PER_PAGE):
         part = cs[i:i + CYCLES_PER_PAGE]
@@ -166,87 +162,26 @@ def statement_pages(g: dict) -> list[dict]:
         for sec in g["rows"].values():
             rows.append(row(sec["label"], sec["values"], "section", sec["values"]))
             rows += [row(label, vals, "item", sec["values"]) for label, vals in sec["items"].items() if any(vals.values())]
-        rows.append(row("Net payout", {c.id: _dec(c.net_payout) for c in cs}, "net", base))
+        rows.append(row(g.get("net_label", "Net payout"), {c.id: _dec(c.net_payout) for c in cs}, "net", base))
         pages.append({"cycles": part, "combined": combined, "rows": rows})
     return pages
 
 
-def build_statement_pdf(title: str, subtitle: str, groups: list[dict]) -> bytes:
-    """The statement view on paper: each outlet and platform starts a page, its payout cycles as columns. The table fills the page: the
-    fewer the columns and lines, the larger the text."""
-    upright = max(len(g["cycles"]) for g in groups) <= PORTRAIT_CYCLES
-    page_size = (look.PAGE[1], look.PAGE[0]) if upright else look.PAGE
-    width, room = page_size[0] - 2 * look.MARGIN, page_size[1] - 2 * look.MARGIN - (165 if upright else 145)  # room: what the headings and the note leave
-    grey = "#5B6473"
-    head = ParagraphStyle("h", fontName=look.FB, fontSize=16 if upright else 14, leading=21 if upright else 18)
-    small = ParagraphStyle("s", fontName=look.F, fontSize=9 if upright else 8, leading=12, textColor=colors.HexColor(grey))
-    outlet = ParagraphStyle("o", fontName=look.FS, fontSize=12 if upright else 10, leading=16 if upright else 14)
-    story = []
+def build_statement_pdf(title: str, name: str, period: str, groups: list[dict]) -> bytes:
+    """The statement view on paper: each outlet and platform starts a page, its payout cycles as columns. name: the brand."""
+    sheets = []
     for g in groups:
         o, cs, swiggy = g["outlet"], g["cycles"], g["platform"] == "swiggy"
-        net, paid = sum((_dec(c.net_payout) for c in cs), Decimal(0)), sum((_customer_paid(c) for c in cs), Decimal(0))
-        margin = _margin(net, paid)
-        place = "  |  ".join(str(x) for x in (", ".join(x for x in (o.area or o.outlet_name, o.city) if x), "Swiggy" if swiggy else "Zomato",
-                                              o.swiggy_id if swiggy else o.zomato_id) if x)
-        figures = f"{len(cs)} payout{'' if len(cs) == 1 else 's'}, net payout {_rupees(net)}" + ("" if margin is None else f", {margin:.2f}% margin")
+        place = " | ".join(str(x) for x in (", ".join(x for x in (o.area or o.outlet_name, o.city) if x), o.swiggy_id if swiggy else o.zomato_id) if x)
+        note = f"Net sales, the base of the percentages, is {'Swiggy' if swiggy else 'Zomato'}'s {'Total Customer Paid' if swiggy else 'Net order value'} line."
+        if g.get("net_label", "Net payout") != "Net payout":
+            note += " " + HYPERPURE_NOTE.format(_rupees(-g["hyperpure"]))
         for page in statement_pages(g):
-            columns = len(page["cycles"]) + page["combined"]
-            line = min(24, room / (len(page["rows"]) + 2))  # the height of a row
-            while True:  # long line names wrap, so the table is measured and made a little smaller until it fits the page
-                size = max(6, min({1: 10.5, 2: 9.5, 3: 8.5, 4: 7.5}.get(columns, 7.5), line * 0.55))
-                pad = max(0.8, (line - size * 1.2) / 2)
-                cell = ParagraphStyle("c", fontName=look.F, fontSize=size, leading=size * 1.2)
-                strong = ParagraphStyle("b", parent=cell, fontName=look.FB)
-                item = ParagraphStyle("i", parent=cell, leftIndent=size * 1.2, textColor=colors.HexColor(grey))
-                top = ParagraphStyle("t", parent=cell, alignment=2, fontSize=max(6.5, size - 0.5), leading=max(6.5, size - 0.5) * 1.3)
-                note = ParagraphStyle("n", parent=top, textColor=colors.HexColor(grey), fontSize=max(6, size - 2), leading=max(6, size - 2) * 1.25)
-                header = [Paragraph("Particulars", strong)]
-                for c in page["cycles"]:
-                    m = _margin(_dec(c.net_payout), _customer_paid(c))
-                    header += [Paragraph(f'<font name="{look.FB}">{_day(c.start_date)}{"" if c.end_date == c.start_date else " - " + _day(c.end_date)}</font><br/>{escape(c.status.title())}{"" if m is None else f", {m:.2f}%"}'
-                                         f'<br/><font size="{max(6, size - 2.5)}" color="{grey}">{"UTR " + escape(c.utr) if c.utr else "no UTR yet"}</font>', top), ""]
-                if page["combined"]:
-                    header += [Paragraph(f'<font name="{look.FB}">Combined</font><br/>{len(cs)} payouts{"" if margin is None else f", {margin:.2f}%"}', top), ""]
-                body, style = [header, ["", *([Paragraph("Amount", note), Paragraph("% of net sales" if columns < 4 else "% net sales", note)] * columns)]], []
-                for n, (kind, r) in enumerate(page["rows"], 2):
-                    body.append([Paragraph(escape(r[0]), {"section": strong, "net": strong, "item": item}.get(kind, cell)), *r[1:]])
-                    if kind in ("section", "net"):
-                        style.append(("FONT", (1, n), (-1, n), look.FB, size))
-                    if kind == "section":
-                        style.append(("LINEABOVE", (0, n), (-1, n), 0.4, look.RULE))
-                    if kind == "item":
-                        style.append(("TEXTCOLOR", (1, n), (-1, n), colors.HexColor(grey)))
-                    if kind == "net":
-                        style += [("BACKGROUND", (0, n), (-1, n), colors.HexColor("#E8EEF6")), ("LINEABOVE", (0, n), (-1, n), 0.8, look.RULE)]
-                if page["combined"]:
-                    style.append(("BACKGROUND", (-2, 2), (-1, -2), colors.HexColor("#F2F4F8")))
-                label = width * {1: 0.52, 2: 0.40, 3: 0.31}.get(columns, 0.24 if columns > 4 else 0.26)
-                each = (width - label) / columns
-                table = Table(body, colWidths=[label] + [each * 0.58, each * 0.42] * columns, repeatRows=2, hAlign="LEFT")
-                table.setStyle(TableStyle([
-                    ("FONT", (1, 2), (-1, -1), look.F, size), ("LEADING", (1, 2), (-1, -1), size * 1.2), ("ALIGN", (1, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                    *(("SPAN", (1 + 2 * k, 0), (2 + 2 * k, 0)) for k in range(columns)), ("SPAN", (0, 0), (0, 1)),
-                    *(("LEFTPADDING", (1 + k, 1), (1 + k, -1), 1) for k in range(2 * columns)), ("BOTTOMPADDING", (0, 1), (-1, 1), 4), ("TOPPADDING", (0, 1), (-1, 1), 0),
-                    ("TOPPADDING", (0, 2), (-1, -1), pad), ("BOTTOMPADDING", (0, 2), (-1, -1), pad), ("BACKGROUND", (0, 0), (-1, 1), colors.HexColor("#E8EEF6")), *style]))
-                if line <= 8 or table.wrap(width, room)[1] <= room:
-                    break
-                line *= 0.95
-            what = "Total Customer Paid" if swiggy else "Net order value"
-            story += ([PageBreak()] if story else []) + [Paragraph(escape(title), head), Paragraph(escape(subtitle), small), Spacer(1, 6),
-                                                          Paragraph(escape(place), outlet), Paragraph(escape(figures), small), Spacer(1, 6), table, Spacer(1, 5),
-                                                          Paragraph(f"Net sales is {'Swiggy' if swiggy else 'Zomato'}'s {what} line.", small)]
-
-    def number(canvas, doc):
-        canvas.saveState()
-        canvas.setFont(look.F, 7)
-        canvas.setFillColor(colors.HexColor(grey))
-        canvas.drawRightString(page_size[0] - look.MARGIN, 12, f"Page {doc.page}")
-        canvas.restoreState()
-
-    buf = io.BytesIO()
-    SimpleDocTemplate(buf, pagesize=page_size, leftMargin=look.MARGIN, rightMargin=look.MARGIN, topMargin=look.MARGIN, bottomMargin=look.MARGIN,
-                      title=title).build(story, onFirstPage=number, onLaterPages=number)
-    return buf.getvalue()
+            columns = [(c.status.title(), _day(c.start_date) + ("" if c.end_date == c.start_date else f" - {_day(c.end_date)}"), f"UTR {c.utr}" if c.utr else "no UTR yet") for c in page["cycles"]]
+            columns += [(f"{len(cs)} payouts", "Combined", "")] if page["combined"] else []
+            rows = [(kind, r[0], list(zip(r[1::2], r[2::2]))) for kind, r in page["rows"]]
+            sheets.append(paper.Sheet(g["platform"], "Payout statement", f"{name} · {place}", period, columns, rows, note))
+    return paper.build(title, sheets, upright=max(len(g["cycles"]) for g in groups) <= PORTRAIT_CYCLES)
 
 
 def _dates(request) -> tuple[date, date]:
@@ -257,21 +192,52 @@ def _dates(request) -> tuple[date, date]:
 
 @api_view(["GET"])
 def payout_book_pdf(request, brand_id):
-    """The statement view as a PDF to download, UTRs included. Same filters as the screen; ?cycles=1,2,3 keeps only the ticked cycles."""
+    """The statement view as a PDF to download, UTRs included. Same filters as the screen; ?cycles=1,2,3 keeps only the ticked cycles,
+    ?hyperpure=0 leaves Hyperpure out."""
     try:
         listed, (start, end) = _listed(request, brand_id), _dates(request)
     except ValueError:
         return Response({"detail": "Dates must look like 2026-11-20"}, status=400)
     only = {int(x) for x in str(request.query_params.get("cycles") or "").split(",") if x.strip().isdigit()} or None
-    groups = _statement_groups((c for c, _ in listed), only)
+    groups = _without_hyperpure(request, _statement_groups((c for c, _ in listed), only))
     if not groups:
         return Response({"detail": "There are no payouts for these filters."}, status=400)
     brand = get_brand(request.user, brand_id)
-    pdf = build_statement_pdf(f"{brand.name} - Payout statement", f"Payout cycles ending {_day(start)} {start.year} to {_day(end)} {end.year}", groups)
+    return _download(build_statement_pdf(f"{brand.name} - Payout statement", brand.name, _period(start, end), groups), brand, "statement", end)
+
+
+def _period(start: date, end: date) -> str:
+    return f"{start:%d %b %Y} - {end:%d %b %Y}"
+
+
+def _download(pdf: bytes, brand, what: str, end: date) -> HttpResponse:
     resp = HttpResponse(pdf, content_type="application/pdf")
     name = "".join(ch if ch.isascii() and ch.isalnum() else "-" for ch in brand.name.lower()).strip("-") or "brand"
-    resp["Content-Disposition"] = f'attachment; filename="{name}-payout-statement-{end:%Y-%m-%d}.pdf"'
+    resp["Content-Disposition"] = f'attachment; filename="{name}-payout-{what}-{end:%Y-%m-%d}.pdf"'
     return resp
+
+
+def _shown_analytics(request, cycles: list) -> tuple[list, dict]:
+    """The payouts of the platform and statement layout the analytics view is showing, and their analytics."""
+    platform = _analytics_platform(request, cycles)
+    of_platform = [c for c in cycles if c.platform_id == platform]
+    layout = _pick_layout(request, _layouts(of_platform))
+    cycles = [c for c in of_platform if _layout_key(c) == layout]
+    return cycles, _analytics(cycles, platform)
+
+
+@api_view(["GET"])
+def payout_analytics_pdf(request, brand_id):
+    """The analytics view as a PDF to download, with every line. Same filters, platform and layout as the screen."""
+    try:
+        listed, (start, end) = _listed(request, brand_id), _dates(request)
+    except ValueError:
+        return Response({"detail": "Dates must look like 2026-11-20"}, status=400)
+    if not listed:
+        return Response({"detail": "There are no payouts for these filters."}, status=400)
+    brand, (_, a) = get_brand(request.user, brand_id), _shown_analytics(request, [c for c, _ in listed])
+    pdf = build_analytics_pdf(f"{brand.name} - Payout analytics", brand.name, _period(start, end), a, request.query_params.get("basis"))
+    return _download(pdf, brand, f"analytics-{a['platform']}", end)
 
 
 @api_view(["POST"])
@@ -293,14 +259,9 @@ def payout_share(request, brand_id):
     subtitle = f"Payout cycles ending {period}" + (f" ({', '.join(narrowed)})" if narrowed else "")
     cycles = [c for c, _ in rows]
     if analytics:  # the same platform and statement layout the analytics view is showing
-        platform = _analytics_platform(request, cycles)
-        of_platform = [c for c in cycles if c.platform_id == platform]
-        layout = _pick_layout(request, _layouts(of_platform))
-        cycles = [c for c in of_platform if _layout_key(c) == layout]
-        basis, name = qp.get("basis"), "Swiggy" if platform == "swiggy" else "Zomato"
-        title = f"{brand.name} - {name} payout analytics - {period}"
-        subtitle += f". Percentages are of {'gross' if basis == 'gross' else 'net'} sales."
-        pdf = build_analytics_pdf(title, subtitle, _analytics(cycles, platform), basis, True)  # always with the sub-lines, like the Excel
+        cycles, a = _shown_analytics(request, cycles)
+        title = f"{brand.name} - {'Swiggy' if a['platform'] == 'swiggy' else 'Zomato'} payout analytics - {period}"
+        pdf = build_analytics_pdf(title, brand.name + (f" ({', '.join(narrowed)})" if narrowed else ""), _period(start, end), a, qp.get("basis"))  # always with the sub-lines, like the Excel
     else:
         title = f"{brand.name} - Payouts - {period}"
         pdf = build_pdf(title, subtitle, cycles)

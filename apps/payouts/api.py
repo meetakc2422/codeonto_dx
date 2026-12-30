@@ -370,6 +370,9 @@ def payout_export(request, brand_id):
 CUSTOMER_PAID_SECTIONS = ("total_order_value", "total_customer_paid")  # Zomato, Swiggy: what customers paid for the orders
 
 
+HYPERPURE_NOTE = "Hyperpure purchases of {} were taken from these payouts by Zomato and are left out here, so the amounts are higher than what reached the bank."
+
+
 def _customer_paid(c) -> Decimal:
     return next((_dec(sec.get("value")) for sec in c.breakdown or [] if sec.get("id") in CUSTOMER_PAID_SECTIONS), Decimal(0))
 
@@ -398,6 +401,25 @@ def _statement_groups(cycles, only_ids: set | None = None) -> list[dict]:
     return out
 
 
+def _without_hyperpure(request, groups: list[dict]) -> list[dict]:
+    """?hyperpure=0: the payouts as they would be had Zomato not taken the outlet's Hyperpure purchases out of them. The Hyperpure
+    line goes, and its amount is added back to the net payout and the statement's own estimate of it. Only in memory: nothing is saved."""
+    for g in groups:
+        g["hyperpure"], g["net_label"] = sum((v for k, r in g["rows"].items() if "hyperpure" in k.lower() for v in r["values"].values()), Decimal(0)), "Net payout"
+        if request.query_params.get("hyperpure") != "0" or not g["hyperpure"]:
+            continue
+        g["net_label"], taken = "Net payout without Hyperpure", {}
+        for k in [k for k in g["rows"] if "hyperpure" in k.lower()]:
+            for cid, v in g["rows"].pop(k)["values"].items():
+                taken[cid] = taken.get(cid, Decimal(0)) + v
+        for c in g["cycles"]:
+            c.net_payout = _dec(c.net_payout) - taken.get(c.id, Decimal(0))
+        for k, r in g["rows"].items():
+            if k.lower().startswith("est"):  # "Estimated net payout (A + B + ...)", which counts Hyperpure in
+                r["label"], r["values"] = "Estimated net payout without Hyperpure", {cid: v - taken.get(cid, Decimal(0)) for cid, v in r["values"].items()}
+    return groups
+
+
 def _margin(net: Decimal, paid: Decimal):
     return float((net / paid * 100).quantize(Decimal("0.01"))) if paid else None
 
@@ -407,11 +429,11 @@ def payout_statements(request, brand_id):
     """Statement view: per outlet and platform, its payout cycles as columns and the statement lines as rows."""
     q = lambda d: float(d.quantize(Decimal("0.01")))
     out = []
-    for g in _statement_groups(c for c, _ in _listed(request, brand_id)):
+    for g in _without_hyperpure(request, _statement_groups(c for c, _ in _listed(request, brand_id))):
         o = g["outlet"]
         out.append({
             "outlet_id": o.id, "outlet": o.area or o.outlet_name, "brand_outlet": o.outlet_name, "city": o.city, "platform": g["platform"],
-            "res_id": o.swiggy_id if g["platform"] == "swiggy" else o.zomato_id,
+            "res_id": o.swiggy_id if g["platform"] == "swiggy" else o.zomato_id, "hyperpure": q(g["hyperpure"]), "net_label": g["net_label"],
             "cycles": [{"id": c.id, "start_date": c.start_date, "end_date": c.end_date, "payout_date": c.payout_date, "status": c.status,
                         "utr": c.utr, "orders": c.order_count or 0, "net_payout": q(_dec(c.net_payout)),
                         "customer_paid": q(_customer_paid(c)), "margin": _margin(_dec(c.net_payout), _customer_paid(c)),
@@ -426,7 +448,7 @@ def payout_statements(request, brand_id):
 @api_view(["GET"])
 def payout_book(request, brand_id):
     """Excel book of the statement view: a summary sheet, then one sheet per outlet and platform with its cycles as
-    columns and a Combined column. ?cycles=1,2,3 keeps only the ticked cycles."""
+    columns and a Combined column. ?cycles=1,2,3 keeps only the ticked cycles, ?hyperpure=0 leaves Hyperpure out."""
     import io
 
     from django.http import HttpResponse
@@ -436,13 +458,14 @@ def payout_book(request, brand_id):
     from openpyxl.utils import get_column_letter
 
     only = {int(x) for x in str(request.query_params.get("cycles") or "").split(",") if x.strip().isdigit()} or None
-    groups = _statement_groups((c for c, _ in _listed(request, brand_id)), only)
+    groups = _without_hyperpure(request, _statement_groups((c for c, _ in _listed(request, brand_id)), only))
+    left_out = any(g["net_label"] != "Net payout" for g in groups)
     wb = Workbook()
     summary = wb.active
     summary.title = "Summary"
     bold, head_fill = Font(bold=True), PatternFill("solid", fgColor="E8EEF6")
     money = '#,##0.00;[Red]-#,##0.00'
-    summary.append(["Outlet", "City", "Platform", "Res ID", "Cycles", "Orders", "Customer paid", "Net payout", "Margin %"])
+    summary.append(["Outlet", "City", "Platform", "Res ID", "Cycles", "Orders", "Customer paid", "Net payout without Hyperpure" if left_out else "Net payout", "Margin %"])
     for cell in summary[1]:
         cell.font, cell.fill = bold, head_fill
     used, grand = set(), {"orders": 0, "paid": Decimal(0), "net": Decimal(0)}
@@ -483,7 +506,7 @@ def payout_book(request, brand_id):
                 ivals = [per.get(c.id, Decimal(0)) for c in cs]
                 if any(ivals):
                     ws.append([f"    {lbl}"] + ivals + [sum(ivals, Decimal(0))])
-        ws.append(["Net payout"] + [_dec(c.net_payout) for c in cs] + [net])
+        ws.append([g["net_label"]] + [_dec(c.net_payout) for c in cs] + [net])
         for cell in ws[ws.max_row]:
             cell.font, cell.fill = bold, head_fill
         for row in ws.iter_rows(min_row=7, min_col=2):
@@ -504,7 +527,10 @@ def payout_book(request, brand_id):
     for row in summary.iter_rows(min_row=2, min_col=7, max_col=8):
         for cell in row:
             cell.number_format = money
-    for col, width in zip("ABCDEFGHI", (30, 16, 10, 12, 8, 10, 16, 16, 10)):
+    if left_out:
+        summary.append([])
+        summary.append([HYPERPURE_NOTE.format(f"₹{-sum(g['hyperpure'] for g in groups):,.0f}")])
+    for col, width in zip("ABCDEFGHI", (30, 16, 10, 12, 8, 10, 16, 30 if left_out else 16, 10)):
         summary.column_dimensions[col].width = width
     buf = io.BytesIO()
     wb.save(buf)
