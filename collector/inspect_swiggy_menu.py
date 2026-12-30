@@ -33,7 +33,7 @@ def main() -> None:
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     swiggy_id, wanted = sys.argv[1], (sys.argv[2].strip().lower() if len(sys.argv) > 2 else "")
-    labels = [sys.argv[3]] if len(sys.argv) > 3 else ["mn", "ggn", "main"]
+    labels = [sys.argv[3]] if len(sys.argv) > 3 else ["codeonto", "main"]
     setup_logging()
     menu, used = None, None
     for label in labels:

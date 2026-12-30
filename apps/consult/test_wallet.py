@@ -18,7 +18,7 @@ from . import wallet as w
 class Wallet(TestCase):
     def setUp(self):
         self.today = timezone.localdate()
-        self.client_row = Client.objects.create(name="C", team="gurgaon")
+        self.client_row = Client.objects.create(name="C", team="team_a")
         self.brand = Brand.objects.create(client=self.client_row, name="Biryani Co", industry=Industry.objects.first())
         self.o = [BrandOutlet.objects.create(brand=self.brand, outlet_name=f"Out {i}", area=f"Area {i}", zomato=ZomatoOutlet.objects.create(pk=str(900 + i))) for i in range(3)]
         self.kpi = {k.code: k for k in Kpi.objects.all()}
@@ -47,7 +47,7 @@ class Wallet(TestCase):
         x = self.rows()[(o.id, "zomato")]
         self.assertEqual({k: x[k] for k in ("food", "discount", "ads", "fees", "other", "keeps")},
                          {"food": 28000, "discount": 5600, "ads": 1652, "fees": 3360, "other": 1120, "keeps": 16268})
-        self.assertEqual((x["days"], x["exact"], x["missing"], x["team"]), (28, 7, [], "gurgaon"))
+        self.assertEqual((x["days"], x["exact"], x["missing"], x["team"]), (28, 7, [], "team_a"))
 
     def test_a_paid_day_uses_its_own_fees_and_a_day_that_does_not_match_the_rate(self):
         o = self.o[0]

@@ -110,7 +110,7 @@ def build_pdf(d: dict) -> bytes:
         ("BACKGROUND", (0, 0), (-1, 0), PANEL), ("LINEBELOW", (0, 0), (-1, -2), 0.5, RULE), ("FONT", (0, -1), (-1, -1), FB, 9), ("BACKGROUND", (0, -1), (-1, -1), PANEL)]))
     total, n = sum(d["counts"].values()), len(d["outlets"])
     app = d["platform"].title()
-    story = [_p(f'<font name="{FB}">SocialSpork</font> <font color="#6B7280">· {app} menu check · {escape(d["when"])}</font>', 9.5), Spacer(1, 8),
+    story = [_p(f'<font name="{FB}">Codeonto</font> <font color="#6B7280">· {app} menu check · {escape(d["when"])}</font>', 9.5), Spacer(1, 8),
              _p(escape(d["title"]), 19, FB, lead=23), Spacer(1, 4), _p(f"{total} problem{'' if total == 1 else 's'} at {n} outlet{'' if n == 1 else 's'}, worst first", 10, color=SOFT),
              Spacer(1, 10), table, Spacer(1, 8),
              _p(f"What {app} customers could see before and can't now. A dish is listed as not showing after it has been missing for about a day.", 8, color=SOFT)]
@@ -133,7 +133,7 @@ def _link(d: dict) -> str:
     from apps.metrics.report import keep_shared_pdf
 
     path = keep_shared_pdf(build_pdf(d), f"{d['title']} - {d['platform'].title()} menu check - {d['when'].split(',')[0]}.pdf")["path"]
-    return _cfg("SITE_URL", "https://app.socialspork.com").rstrip("/") + path
+    return _cfg("SITE_URL", "https://compass.codeonto.com").rstrip("/") + path
 
 
 def _send(phone: str, p: list[str], app: str) -> str | None:

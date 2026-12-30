@@ -131,7 +131,7 @@ def brand_dining_eazydiner(request, brand_id):
     """Staff link one dining outlet to its EazyDiner page: {outlet_id, url}, and its offers are read at once. An empty url removes the link."""
     get_brand(request.user, brand_id)
     if not is_staff(request.user):
-        raise PermissionDenied("Only SocialSpork staff can change the EazyDiner link.")
+        raise PermissionDenied("Only Compass staff can change the EazyDiner link.")
     bo = next((o for o in _dining_outlets(request, brand_id) if str(o.id) == str(request.data.get("outlet_id"))), None)
     if bo is None:
         return Response({"detail": "Not a dining outlet of this brand"}, status=400)

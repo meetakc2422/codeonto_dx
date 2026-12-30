@@ -55,7 +55,7 @@ def _prepare(request):
                 + ". Questions like 'this month' or 'my outlets' refer to this view unless they say otherwise.")
     if client_id is None and brand and brand.client.is_demo:  # showing the product on the demo client: its data alone, never next to real clients
         client_id = brand.client_id
-        who = ("A SocialSpork staff member looking at the demo client, whose data is made up. Only the demo client can be seen from here: "
+        who = ("A Compass staff member looking at the demo client, whose data is made up. Only the demo client can be seen from here: "
                "for a question about real clients, tell them to pick a real brand at the top of the page first.")
     return None, {"user": request.user, "message": message, "client_id": client_id, "who": who, "page": page,
                   "outlet_ids": access.outlet_limit(request.user), "thread_id": str(request.data.get("thread_id") or uuid.uuid4())}

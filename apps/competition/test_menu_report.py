@@ -20,7 +20,7 @@ class MenuReportShare(TestCase):
         self.dir = tempfile.mkdtemp()
         brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Tandoor", industry=Industry.objects.first())
         self.ok = BrandOutlet.objects.create(brand=brand, outlet_name="Good", area="A")
-        self.bad = BrandOutlet.objects.create(brand=brand, outlet_name="Bad", area="B", zomato=ZomatoOutlet.objects.create(res_id="22870568", name="Bad"),
+        self.bad = BrandOutlet.objects.create(brand=brand, outlet_name="Bad", area="B", zomato=ZomatoOutlet.objects.create(res_id="20000001", name="Bad"),
                                               swiggy=SwiggyOutlet.objects.create(swiggy_id="1445838", name="Bad"))
         for o in (self.ok, self.bad):
             MenuWatch.objects.create(outlet=o)
@@ -58,11 +58,11 @@ class MenuReportShare(TestCase):
             wb = load_workbook(io.BytesIO(b"".join(f.streaming_content)))
         outlets = list(wb["Outlets"].values)
         self.assertEqual(outlets[0][3:8], ("Zomato res ID", "Swiggy res ID", "Zomato menu score", "Zomato: top nearby", "Zomato: no photo"))
-        self.assertEqual([x[3:7] for x in outlets[1:]], [("22870568", "1445838", 72, 85), (None, None, None, None)])  # the outlet with a saved score
+        self.assertEqual([x[3:7] for x in outlets[1:]], [("20000001", "1445838", 72, 85), (None, None, None, None)])  # the outlet with a saved score
         self.assertEqual(outlets[1][7], 1)  # Gyoza has no photo on Zomato
         self.assertEqual(outlets[1][10], 55)  # Swiggy score from the business report
         self.assertEqual([x[2].split(" · ")[1] for x in outlets[1:]], ["Bad", "Good"])  # the one needing attention first
-        self.assertEqual([x[3:5] for x in wb["Dishes to fix"].values][1:], [("22870568", "Gyoza")])
+        self.assertEqual([x[3:5] for x in wb["Dishes to fix"].values][1:], [("20000001", "Gyoza")])
         self.assertEqual(wb.sheetnames, ["Outlets", "Dishes to fix"])
         self.assertNotIn("Swiggy: top nearby", outlets[0])
 

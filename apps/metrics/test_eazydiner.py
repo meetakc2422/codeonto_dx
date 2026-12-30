@@ -18,10 +18,10 @@ from apps.outlets.models import Brand, BrandOutlet, Client, ZomatoOutlet
 from . import eazydiner
 from .models import EazyDinerOutlet
 
-DATA = {"data": {"restaurant_details": {"name": "Chelvies Coffee"}, "offers": {
+DATA = {"data": {"restaurant_details": {"name": "Beanery Coffee"}, "offers": {
     "deals": [{"title": "25% Off On  Entire Bill.", "inventory": 6}, {"title": "", "inventory": 1}],
     "walk_in_offers": [{"title": "Flat ₹300 Off on ₹3699", "inventory": None}], "payment_offers": {"data": [{"name": "Bank"}]}}}}
-LINK = "https://www.eazydiner.com/delhi-ncr/chelvies-coffee-connaught-place-694373"
+LINK = "https://www.eazydiner.com/delhi-ncr/beanery-coffee-connaught-place-100001"
 
 
 def answer(data=DATA, status=200):
@@ -33,7 +33,7 @@ def answer(data=DATA, status=200):
 
 class EazyDinerTests(TestCase):
     def setUp(self):
-        self.brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Chelvies", industry=Industry.objects.first())
+        self.brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Beanery", industry=Industry.objects.first())
         self.outlet = self.make("CP", "1")
         self.api = APIClient()
         self.api.force_authenticate(get_user_model().objects.create_user("ops", password="x", is_staff=True))
@@ -46,8 +46,8 @@ class EazyDinerTests(TestCase):
         return self.api.post(self.url, {"outlet_id": (outlet or self.outlet).id, "url": url}, format="json")
 
     def test_only_a_restaurants_page_is_accepted(self):
-        self.assertEqual(eazydiner.code_of(LINK + "?x=1"), "delhi-ncr/chelvies-coffee-connaught-place-694373")
-        for bad in ("https://evil.com/delhi-ncr/a-694373", "https://www.eazydiner.com/delhi-ncr/restaurants", "https://www.eazydiner.com/../x-694373", "https://www.eazydiner.com.evil.com/a/b-694373"):
+        self.assertEqual(eazydiner.code_of(LINK + "?x=1"), "delhi-ncr/beanery-coffee-connaught-place-100001")
+        for bad in ("https://evil.com/delhi-ncr/a-100001", "https://www.eazydiner.com/delhi-ncr/restaurants", "https://www.eazydiner.com/../x-100001", "https://www.eazydiner.com.evil.com/a/b-100001"):
             self.assertIsNone(eazydiner.code_of(bad), bad)
         self.assertEqual(self.link("https://evil.com/a/b-123").status_code, 400)
 
@@ -55,9 +55,9 @@ class EazyDinerTests(TestCase):
     def test_linking_reads_at_once_and_shows_on_the_page_the_excel_and_the_report(self, get):
         get.return_value = answer()
         got = self.link().json()["eazydiner"]
-        self.assertEqual((got["name"], got["offers"]), ("Chelvies Coffee", [{"kind": "booking", "title": "25% Off On Entire Bill.", "left": 6}, {"kind": "walkin", "title": "Flat ₹300 Off on ₹3699", "left": None}]))
+        self.assertEqual((got["name"], got["offers"]), ("Beanery Coffee", [{"kind": "booking", "title": "25% Off On Entire Bill.", "left": 6}, {"kind": "walkin", "title": "Flat ₹300 Off on ₹3699", "left": None}]))
         self.assertNotIn("Authorization", get.call_args.kwargs["headers"])
-        self.assertEqual(self.api.get(f"/api/brands/{self.brand.id}/dining").json()["outlets"][0]["eazydiner"]["name"], "Chelvies Coffee")
+        self.assertEqual(self.api.get(f"/api/brands/{self.brand.id}/dining").json()["outlets"][0]["eazydiner"]["name"], "Beanery Coffee")
         for app, sheets in (("", ["Past days", "Upcoming offers", "EazyDiner offers"]), ("district", ["Past days", "Upcoming offers"]), ("eazydiner", ["EazyDiner offers"])):
             r = self.api.get(f"/api/brands/{self.brand.id}/dining/export", {"platform": app})
             self.assertEqual(load_workbook(BytesIO(r.content)).sheetnames, sheets)
@@ -76,7 +76,7 @@ class EazyDinerTests(TestCase):
         got = self.link().json()["eazydiner"]
         self.assertEqual((got["error"], len(got["offers"])), ("EazyDiner answered 403", 2))
         get.return_value = answer({"data": []})
-        got = self.link(LINK.replace("694373", "999999")).json()["eazydiner"]
+        got = self.link(LINK.replace("100001", "999999")).json()["eazydiner"]
         self.assertEqual((got["error"], got["offers"], got["read_at"]), ("EazyDiner has no restaurant at this link", [], None))
         get.side_effect = requests.ConnectionError()
         self.assertIn("could not be read", self.link().json()["eazydiner"]["error"])

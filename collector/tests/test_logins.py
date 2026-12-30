@@ -7,7 +7,7 @@ from unittest import mock
 import run
 from core import logins, notify
 
-ACTIVE = [{"id": 1, "label": "main", "client_id": None}, {"id": 2, "label": "paras", "client_id": None}, {"id": 3, "label": "ggn", "client_id": None},
+ACTIVE = [{"id": 1, "label": "main", "client_id": None}, {"id": 2, "label": "third", "client_id": None}, {"id": 3, "label": "second", "client_id": None},
           {"id": 4, "label": "own", "client_id": 9}]
 STORES = [{"outlet_id": i, "res_id": str(i), "account_id": a} for i, a in enumerate((1, 2, 3, 3, None, 99, 4))]  # 99: switched off
 
@@ -37,20 +37,20 @@ class WhoReadsWhat(unittest.TestCase):
             self.assertEqual(kept(1), list(range(7)))
 
     def test_shared_logins_count_only_for_login_and_outlets(self):
-        with mock.patch.dict(os.environ, {"ACCOUNTS": "zomato:main,swiggy:mn", "SHARED_ACCOUNTS": "zomato:ggn"}):
-            main = [("zomato", "main"), ("swiggy", "mn")]
+        with mock.patch.dict(os.environ, {"ACCOUNTS": "zomato:main,swiggy:sw", "SHARED_ACCOUNTS": "zomato:second"}):
+            main = [("zomato", "main"), ("swiggy", "sw")]
             self.assertEqual(run.configured_accounts("orders"), main)
             for task in ("session", "outlets"):
-                self.assertEqual(run.configured_accounts(task), main + [("zomato", "ggn")])
+                self.assertEqual(run.configured_accounts(task), main + [("zomato", "second")])
 
     def test_health_names_a_login_nobody_reads_and_one_read_twice(self):
         now = datetime.now(timezone.utc)
         def ran(server, label, hours=1):
             return {"server": server, "task": "orders", "label": label, "ran_at": now - timedelta(hours=hours)}
-        have = [{"label": "ggn", "n": 5}, {"label": "main", "n": 7}]
-        self.assertEqual(logins.problems(cursor([ran("A", "main"), ran("B", "ggn")], have), now), [])
-        self.assertIn("no server read login 'ggn'", logins.problems(cursor([ran("A", "main"), ran("B", "ggn", 50)], have), now)[0])
-        self.assertIn("read by 2 servers", logins.problems(cursor([ran("A", "main"), ran("B", "main"), ran("B", "ggn")], have), now)[0])
+        have = [{"label": "second", "n": 5}, {"label": "main", "n": 7}]
+        self.assertEqual(logins.problems(cursor([ran("A", "main"), ran("B", "second")], have), now), [])
+        self.assertIn("no server read login 'second'", logins.problems(cursor([ran("A", "main"), ran("B", "second", 50)], have), now)[0])
+        self.assertIn("read by 2 servers", logins.problems(cursor([ran("A", "main"), ran("B", "main"), ran("B", "second")], have), now)[0])
 
     def test_a_missing_table_does_not_stop_a_job(self):
         with mock.patch.object(logins.db, "transaction", side_effect=RuntimeError("no table")):

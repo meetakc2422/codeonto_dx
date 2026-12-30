@@ -3,8 +3,8 @@
 Every catalog outlet belongs to one platform login (its account_id). A server works on the outlets of the logins in its own
 ACCOUNTS line and leaves the rest to the server that has theirs, so two servers can run the same jobs, one team each:
 
-    server 1   ACCOUNTS=zomato:main,zomato:paras,...   SHARED_ACCOUNTS=zomato:ggn
-    server 2   ACCOUNTS=zomato:ggn
+    server 1   ACCOUNTS=zomato:main,zomato:third,...   SHARED_ACCOUNTS=zomato:second
+    server 2   ACCOUNTS=zomato:second
 
 SHARED_ACCOUNTS: logins another server runs the jobs for, but which this server still logs in (`session`) and lists (`outlets`).
 The outlets job must read every login in one go to know which outlets are really gone.

@@ -7,7 +7,7 @@ the best-scoring pairs are taken first, and a pair whose runner-up scores almost
 import re
 from difflib import SequenceMatcher
 
-NCR = {"delhi", "new delhi", "delhi ncr", "ncr", "gurgaon", "gurugram", "noida", "greater noida", "ghaziabad", "faridabad"}
+NCR = {"delhi", "new delhi", "delhi ncr", "ncr", "team_a", "gurugram", "noida", "greater noida", "ghaziabad", "faridabad"}
 CITY_ALIASES = {"bengaluru": "bangalore", "bombay": "mumbai", "navi mumbai": "mumbai", "thane": "mumbai", "secunderabad": "hyderabad",
                 "madras": "chennai", "calcutta": "kolkata", "pimpri chinchwad": "pune"}
 CITY_NOISE = r"\b(urban|rural|suburban|corporation|district|city|metropolitan|municipal)\b"

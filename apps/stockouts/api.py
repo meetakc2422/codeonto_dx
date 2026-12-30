@@ -66,7 +66,7 @@ def _meal(s: StockOut) -> str:
 
 # the outlets' own city text is messy (Bengaluru Urban, Delhi_NCR, Chennai Corporation...): group it into metros
 METROS = {"bangalore": "Bengaluru", "bengaluru": "Bengaluru", "chennai": "Chennai", "delhi": "Delhi NCR", "gurugram": "Delhi NCR",
-          "gurgaon": "Delhi NCR", "noida": "Delhi NCR", "ghaziabad": "Delhi NCR", "faridabad": "Delhi NCR", "mumbai": "Mumbai",
+          "team_a": "Delhi NCR", "noida": "Delhi NCR", "ghaziabad": "Delhi NCR", "faridabad": "Delhi NCR", "mumbai": "Mumbai",
           "thane": "Mumbai", "navi mumbai": "Mumbai", "hyderabad": "Hyderabad", "secunderabad": "Hyderabad", "pune": "Pune",
           "kolkata": "Kolkata"}
 

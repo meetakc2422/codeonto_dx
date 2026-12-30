@@ -5,18 +5,18 @@ Zomato builds the dining payout statement as an Excel report and emails it, so t
   2. wait for the email in the mailbox the report is sent to, and download the attachment,
   3. read its "Transactions summary" sheet and save one row per bill.
 
-Run:  python run.py zomato dining_payouts --account main
+Run:  python run.py zomato dining_payouts --account codeonto
       Every day, for every mapped Zomato id marked as dining: the bills of the last DINING_REPORT_LOOKBACK_DAYS days (default 10) up to
       yesterday, which is where the daily dining sales come from. What was read for which outlet is kept in dining_report_reads, so a
       day without bills can be told from a day not read.
-      python run.py zomato dining_payouts --account paras --res-id 111,222 --start 2026-07-01 --end 2026-11-18
+      python run.py zomato dining_payouts --account codeonto --res-id 111,222 --start 2026-07-01 --end 2026-11-18
       A long range is split into windows of DINING_REPORT_DAYS (default 92, about a quarter), one email per window.
 Load a report you already have, without asking Zomato again:
       python -m zomato.dining_payouts load path/to/Consolidated_payout_report.xlsx [--res-id 111,222]
       python -m zomato.dining_payouts fetch --minutes 60 --res-id 111,222     (reports already emailed, not asked again)
 
 .env (collector):
-    Nothing new: the report goes to the login's own mailbox, ZOMATO_MAIN_EMAIL / ZOMATO_MAIN_IMAP_PASSWORD (as zomato.session uses it).
+    Nothing new: the report goes to the login's own mailbox, ZOMATO_CODEONTO_EMAIL / ZOMATO_CODEONTO_IMAP_PASSWORD (as zomato.session uses it).
     Only to send it somewhere else: DINING_REPORT_EMAIL and DINING_REPORT_PASSWORD (both), and DINING_REPORT_IMAP_HOST.
 """
 

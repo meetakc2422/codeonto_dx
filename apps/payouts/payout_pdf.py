@@ -20,8 +20,8 @@ STRIP, EDGE = 30, 16  # the coloured strip on the left, and the white margin
 BRAND = {"zomato": ("Zomato", HexColor("#E23744"), HexColor("#B71C2B")), "swiggy": ("Swiggy", HexColor("#F97316"), HexColor("#EA580C"))}  # name, light and deep
 INK, SOFT, GRID = HexColor("#0F172A"), HexColor("#64748B"), HexColor("#DFE6EF")
 # a row's tone: the background of its name and of its figures, the colour of its name and of its amounts
-TONES = {"main": ("#F8FAFC", "#F1F5F9", "#0F172A", "#2563EB"), "in": ("#EFF6FF", "#EFF6FF", "#1D4ED8", "#2563EB"), "out": ("#FEF2F2", "#FEF2F2", "#B91C1C", "#DC2626"),
-         "back": ("#F0FDF4", "#F0FDF4", "#15803D", "#16A34A"), "plain": ("#FFFFFF", "#FFFFFF", "#475569", "#334155"), "net": ("#DBEAFE", "#DBEAFE", "#0F172A", "#1D4ED8")}
+TONES = {"main": ("#F8FAFC", "#F1F5F9", "#0F172A", "#d9480f"), "in": ("#fdf0e8", "#fdf0e8", "#9a3412", "#d9480f"), "out": ("#FEF2F2", "#FEF2F2", "#B91C1C", "#DC2626"),
+         "back": ("#F0FDF4", "#F0FDF4", "#15803D", "#16A34A"), "plain": ("#FFFFFF", "#FFFFFF", "#475569", "#334155"), "net": ("#fadbc8", "#fadbc8", "#0F172A", "#9a3412")}
 MAIN = re.compile(r"gross sales|order value|customer paid|earnings|estimated", re.I)  # sales lines and the statement's own subtotals
 
 
@@ -112,9 +112,9 @@ def _frame(c: Canvas, s: Sheet, w: float, h: float, page: int, pages: int, made:
         x += 30
     except OSError:  # the report is worth more than its logo
         pass
-    c.setFillColor(HexColor("#408FCA"))
+    c.setFillColor(HexColor("#d9480f"))
     c.setFont(look.FB, 13.5)
-    c.drawString(x, top - 21, "SocialSpork")
+    c.drawString(x, top - 21, "Codeonto")
     c.setFillColor(SOFT)
     c.setFont(look.F, 7.5)
     c.drawString(x, top - 32, "Restaurant Analytics & Insights")
@@ -149,7 +149,7 @@ def _frame(c: Canvas, s: Sheet, w: float, h: float, page: int, pages: int, made:
 
     c.setFillColor(HexColor("#94A3B8"))
     c.setFont(look.F, 7)
-    c.drawCentredString((left + right) / 2, EDGE + 1, f"© {timezone.localdate().year} SocialSpork  •  Confidential report")
+    c.drawCentredString((left + right) / 2, EDGE + 1, f"© {timezone.localdate().year} Codeonto  •  Confidential report")
     return top - card - 9
 
 

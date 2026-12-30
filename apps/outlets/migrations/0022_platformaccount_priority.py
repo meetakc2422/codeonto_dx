@@ -3,11 +3,6 @@
 from django.db import migrations, models
 
 
-def gurgaon_first(apps, schema_editor):
-    """The Gurgaon team's own Zomato login gets the outlets it shares with `main`."""
-    apps.get_model("outlets", "PlatformAccount").objects.filter(platform_id="zomato", label="ggn").update(priority=10)
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -20,5 +15,4 @@ class Migration(migrations.Migration):
             name='priority',
             field=models.SmallIntegerField(db_default=0, default=0, help_text="When two logins can see the same outlet, the higher number gets it (e.g. a team's own login above the shared one)"),
         ),
-        migrations.RunPython(gurgaon_first, migrations.RunPython.noop),
     ]

@@ -77,15 +77,15 @@ class MenuChangesApi(TestCase):
     def test_a_number_can_follow_a_team_with_brands_added(self):
         url = "/api/staff/team-numbers"
         client = self.outlet.brand.client
-        client.team = "gurgaon"
+        client.team = "team_a"
         client.save()
         one = lambda **kw: self.api.post(url, {"numbers": [{"phone": "9000000001", "all_brands": False, **kw}]}, format="json")
-        got = one(team="gurgaon", brand_ids=[]).data
-        self.assertEqual((got["numbers"][0]["team"], got["numbers"][0]["brand_ids"]), ("gurgaon", []))
-        self.assertEqual({t["code"]: t["brands"] for t in got["teams"]}, {"gurgaon": 1, "malviya_nagar": 0})
-        self.assertEqual(one(team="gurgaon", brand_ids=[self.outlet.brand_id]).data["numbers"][0]["brand_ids"], [self.outlet.brand_id])
+        got = one(team="team_a", brand_ids=[]).data
+        self.assertEqual((got["numbers"][0]["team"], got["numbers"][0]["brand_ids"]), ("team_a", []))
+        self.assertEqual({t["code"]: t["brands"] for t in got["teams"]}, {"team_a": 1, "team_b": 0})
+        self.assertEqual(one(team="team_a", brand_ids=[self.outlet.brand_id]).data["numbers"][0]["brand_ids"], [self.outlet.brand_id])
         self.assertEqual(one(team="nowhere").status_code, 400)
-        self.assertEqual(one(team="gurgaon", all_brands=True).data["numbers"][0]["team"], "")
+        self.assertEqual(one(team="team_a", all_brands=True).data["numbers"][0]["team"], "")
 
     def test_only_staff_see_anything(self):
         self.api.force_authenticate(get_user_model().objects.create_user("o", password="x"))

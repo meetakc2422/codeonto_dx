@@ -49,7 +49,7 @@ def name_key(s: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", "", re.sub(r"[’']", "", (s or "").lower()))
 
 
-CITY_ALIASES = {"gurgaon": "gurugram", "delhincr": "delhi", "newdelhi": "delhi", "bangalore": "bengaluru", "bombay": "mumbai"}
+CITY_ALIASES = {"team_a": "gurugram", "delhincr": "delhi", "newdelhi": "delhi", "bangalore": "bengaluru", "bombay": "mumbai"}
 
 
 def city_key(s: str | None) -> str:

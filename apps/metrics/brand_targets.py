@@ -388,7 +388,7 @@ def _book(month: date, d: dict) -> bytes:
     for r in (1, 2):
         for c in range(1, n + 1):
             ws.cell(r, c).fill = navy
-    ws["A1"], ws["A2"] = f"SocialSpork  |  Delivery targets, {month:%B %Y}", (f"Net sales on Zomato and Swiggy together, till {till.day} {till:%b %Y}" if till else "The month has not started")
+    ws["A1"], ws["A2"] = f"Codeonto  |  Delivery targets, {month:%B %Y}", (f"Net sales on Zomato and Swiggy together, till {till.day} {till:%b %Y}" if till else "The month has not started")
     ws["A1"].font, ws["A2"].font = Font(bold=True, size=16, color="FFFFFF"), Font(color="CBD5E1")
     ws.row_dimensions[1].height = 28
     t = d["total"]

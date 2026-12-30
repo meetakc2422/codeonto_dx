@@ -24,14 +24,14 @@ class DineInTests(Base):
         return o["zomato"], o["district"], o["dineout"], o["eazydiner"]
 
     def test_a_new_district_id_is_added_and_marked_as_dining(self):
-        self.assertEqual(self.put(district="22979414", dineout="1488774", eazydiner=PAGE).status_code, 200)
-        self.assertEqual(self.shown(), ("22979414", "22979414", "1488774", PAGE))
-        z = ZomatoOutlet.objects.get(pk="22979414")
+        self.assertEqual(self.put(district="20000002", dineout="1488774", eazydiner=PAGE).status_code, 200)
+        self.assertEqual(self.shown(), ("20000002", "20000002", "1488774", PAGE))
+        z = ZomatoOutlet.objects.get(pk="20000002")
         self.assertEqual((z.is_dining, z.client, z.name), (True, self.acme, "Brand A"))
         self.put()  # a save without these keys changes none of them
-        self.assertEqual(self.shown(), ("22979414", "22979414", "1488774", PAGE))
+        self.assertEqual(self.shown(), ("20000002", "20000002", "1488774", PAGE))
         self.put(district="", dineout="", eazydiner="")  # the id stays as the Zomato id
-        self.assertEqual(self.shown(), ("22979414", "", "", ""))
+        self.assertEqual(self.shown(), ("20000002", "", "", ""))
         self.assertFalse(EazyDinerOutlet.objects.exists())
 
     def test_the_same_id_for_delivery_and_dining(self):

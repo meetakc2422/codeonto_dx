@@ -18,7 +18,7 @@ $Folder = "\Codeonto collector\"
 # Name, arguments to run.py (or "menu_proxy.py"), and when:
 #   "logon"  starts when this user logs on and keeps running (the job repeats itself, e.g. --every 15)
 #   "HH:MM"  once a day at that time; "HH:MM,HH:MM" several times a day
-# Zomato jobs split over two servers by login: run these on both, each with its own logins in ACCOUNTS (see LIVE.md): uptime, stock-outs,
+# Zomato jobs split over two servers by login: run these on both, each with its own logins in ACCOUNTS (see core/logins.py): uptime, stock-outs,
 # rejected orders, reviews, review replies, business, item sales, orders, timings, payouts, menu score, offline hours, today sales, complaints.
 # Everything else (logins, outlets, alerts, checks, ratings, offers, menu checks, dining, Google) runs on ONE server only.
 $Jobs = @(
@@ -66,6 +66,8 @@ $Jobs = @(
     @{ Name = "Swiggy payouts";         Args = "run.py swiggy payouts --headless"; When = "11:05,19:05" },
     # 00:05: District gives ages, not dates, and just after midnight all of yesterday still reads "N hours ago" (for the 8:00 report)
     @{ Name = "Zomato dining reviews";  Args = "run.py zomato dining_reviews";     When = "00:05,09:15,18:15" },
+    # every dining bill up to yesterday, from the report Zomato emails to the login's own mailbox: the daily dining sales
+    @{ Name = "Zomato dining sales";    Args = "run.py zomato dining_payouts --account codeonto"; When = "08:20,11:20" },
     @{ Name = "Zomato dining payouts";  Args = "run.py zomato dining_cycles";  When = "10:30" },
     @{ Name = "All ratings";            Args = "run.py all ratings --headless";    When = "06:00" },
     @{ Name = "Google performance";     Args = "run.py google performance --headless"; When = "08:00" },

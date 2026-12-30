@@ -23,7 +23,7 @@ DUE = ENDED + timedelta(minutes=16)
 @patch.object(mr, "_whatsapp", return_value=None)
 class MenuReportTests(TestCase):
     def setUp(self):
-        self.one, self.two = self.outlet("Kendo", "Saket", "gurgaon"), self.outlet("Tulsi", "Koramangala", "malviya_nagar")
+        self.one, self.two = self.outlet("Tandoor", "Saket", "team_a"), self.outlet("Basil", "Koramangala", "team_b")
         for i in range(12):
             self.lost(self.one, f"Dish {i:02}", "gone")
         self.lost(self.two, "Dal", "photo")
@@ -31,7 +31,7 @@ class MenuReportTests(TestCase):
         self.menu(self.one, 20)
         self.menu(self.two, 50)
         TeamNumber.objects.create(phone="911", name="All")
-        TeamNumber.objects.create(phone="912", name="Team", all_brands=False, team="malviya_nagar")
+        TeamNumber.objects.create(phone="912", name="Team", all_brands=False, team="team_b")
 
     def outlet(self, brand, area, team, **client):
         c = Client.objects.create(name=brand, team=team, **client)
@@ -49,9 +49,9 @@ class MenuReportTests(TestCase):
         mr.run(DUE)
         got = {c.args[0]: c.args[2] for c in send.call_args_list}
         self.assertEqual(got["911"], ["All brands, 28 Dec, 8:19 am", "Zomato, 13 problems at 2 outlets", "12 dishes not showing, 1 photo removed",
-                                      "Kendo, Saket, Delhi: 12 dishes not showing (a large part of the menu is missing)", "Tulsi, Koramangala, Delhi: 1 photo removed",
+                                      "Tandoor, Saket, Delhi: 12 dishes not showing (a large part of the menu is missing)", "Basil, Koramangala, Delhi: 1 photo removed",
                                       "No other outlet is affected", "https://x/r/1"])
-        self.assertEqual(got["912"][:4], ["Tulsi, 28 Dec, 8:19 am", "Zomato, 1 problem at 1 outlet", "1 photo removed", "Tulsi, Koramangala, Delhi: 1 photo removed"])
+        self.assertEqual(got["912"][:4], ["Basil, 28 Dec, 8:19 am", "Zomato, 1 problem at 1 outlet", "1 photo removed", "Basil, Koramangala, Delhi: 1 photo removed"])
         self.assertEqual(len(got["912"]), 7)
         self.assertEqual(mr.run(DUE + timedelta(minutes=5)), [])  # nobody is told twice
         self.assertEqual(send.call_count, 2)
@@ -68,7 +68,7 @@ class MenuReportTests(TestCase):
         self.assertEqual(mr.run(ENDED + timedelta(hours=3)), [])
         MenuChange.objects.filter(outlet=self.one).update(fixed_at=ENDED)
         MenuNote.objects.create(outlet=self.two, platform="zomato", dish="Dal", quiet_until=DUE.date() + timedelta(days=1))
-        self.lost(self.outlet("Demo", "X", "gurgaon", is_demo=True), "Tea", "photo")
+        self.lost(self.outlet("Demo", "X", "team_a", is_demo=True), "Tea", "photo")
         self.assertEqual(mr.run(DUE), [])
         send.assert_not_called()
 
@@ -87,7 +87,7 @@ class MenuReportTests(TestCase):
         self.assertTrue(p[4].endswith("https://x/r/1"))
 
     def test_many_outlets_and_two_in_one_area(self, send, link):
-        extra = [self.outlet("Tulsi", "Koramangala", "") for _ in range(4)]
+        extra = [self.outlet("Basil", "Koramangala", "") for _ in range(4)]
         for i, o in enumerate(extra):
             for n in range(5 - i):
                 self.lost(o, f"T{n}", "photo")

@@ -92,7 +92,7 @@ def _missing(day: date, platform: str, rows, brands=None) -> tuple[set[int], int
 
 
 def _outlet_names(ids: set[int], most: int = 6) -> str:
-    """"Chelvies Coffee Koramangala, Tulsi Koramangala (3)": brand and area, outlets of one brand in one area counted together."""
+    """"Beanery Coffee Koramangala, Basil Koramangala (3)": brand and area, outlets of one brand in one area counted together."""
     names = Counter(f"{b} {area or name}" for b, area, name in BrandOutlet.objects.filter(id__in=ids).values_list("brand__name", "area", "outlet_name"))
     shown = sorted(names)[:most]
     left = sum(n for name, n in names.items() if name not in shown)

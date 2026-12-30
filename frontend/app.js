@@ -604,7 +604,7 @@ async function render() {
     if (!state.me.is_staff) { location.hash = "#/overview"; return; }
     $("#filters").style.display = "none";
     $("#pageTitle").textContent = "Action points";
-    $("#pageSub").textContent = `${state.config.brand.name} · for the SocialSpork team only`;
+    $("#pageSub").textContent = `${state.config.brand.name} · for the Codeonto team only`;
     try { await renderActionPoints(page); }
     catch (e) { page.innerHTML = `<div class="card empty-state"><h3>Couldn't load this page</h3><p>${esc(userMessage(e))}</p></div>`; }
     return;
@@ -4353,7 +4353,7 @@ async function renderTeamNumbers(body) {
   const d = await api("/staff/team-numbers");
   const blank = { phone: "", name: "", all_brands: false, team: "", brand_ids: [] };
   const teamName = (code) => d.teams.find((t) => t.code === code)?.name || code;
-  const said = (n) => (n.all_brands ? "All brands" : [n.team && `${teamName(n.team)} team`, n.brands.length && plural(n.brands.length, "brand")].filter(Boolean).join(" + ") || "Choose a team or brands");
+  const said = (n) => (n.all_brands ? "All brands" : [n.team && teamName(n.team), n.brands.length && plural(n.brands.length, "brand")].filter(Boolean).join(" + ") || "Choose a team or brands");
   body.innerHTML = `<div class="card"><p class="muted">These numbers get a WhatsApp message after each menu check that found something lost, with the worst outlets and a PDF of every dish, and one when a coupon goes missing. Each gets only the team or brands chosen under it. For the Codeonto team only.</p>
     <div id="teamRows"></div>
     <div class="btn-row"><button class="btn light" id="teamAdd">+ Add number</button><button class="btn blue" id="teamSave">Save</button></div></div>`;
@@ -5185,7 +5185,7 @@ async function renderWallet(page) {
       <details class="muted"><summary>How to read this</summary><p>Food value is items and packaging before the discount. The figures cover the last 28 full days, about two days late because ads arrive late. Discount and ad spend are the app's own daily figures; ads include the 18% GST the app adds.
       App fees and tax come from paid statements. Days that are not paid yet use the outlet's own rate from its latest paid orders, so they are estimated. Client gets is before Hyperpure, display ads and old dues, which are listed apart when you open an outlet. An outlet with something missing shows no split.</p></details></div>${pfTabs("wallet")}</div>
     <div class="act-pick act-bar"><div class="seg">${[["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-wsapp="${k}">${l}</button>`).join("")}</div>
-      <select id="wsTeam" class="pf-metric" aria-label="Team">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="wsTeam" class="pf-metric" aria-label="Team">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       <input type="search" id="wsFind" placeholder="Find a client, brand or outlet" value="${esc(walletPage.q)}"><div id="wsOnly" class="pf-needchips"></div></div>
     <div id="wsBody"><p class="muted">Working it out…</p></div><dialog id="wsBox" class="pf-needs ws-box" aria-label="Try a different split"></dialog>`;
   pfTabClicks(page);
@@ -5315,7 +5315,7 @@ function openWallet(page, x) {
 // monthly net sales targets by res ID, divided over the days by weekday, against what was sold
 const targetPage = { by: "brand", q: "", only: "", shown: new Set(), sort: { key: "pace", dir: 1 }, brandResult: null, month: "", open: new Set(), days: new Set(), result: null, ask: 0 };
 const tgBy = () => `<div class="seg">${[["brand", "By brand"], ["outlet", "By outlet"]].map(([k, l]) => `<button class="btn ${k === targetPage.by ? "blue" : "light"}" data-tgby="${k}">${l}</button>`).join("")}</div>`;
-const tgTeams = () => `<select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+const tgTeams = () => `<select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>`;
 // Safari has no month picker, it shows "2026-12" as plain text: a list of months instead
 const tgMonths = () => {
   const now = new Date(), list = [];
@@ -5495,7 +5495,7 @@ async function renderTargets(page) {
       <details class="muted"><summary>How to read this</summary><p>Press Download target format, fill in the months on the sheet By outlet and upload it. The month is divided by weekday: a Monday gets less than a Saturday, following how each outlet and all outlets together sold in the 8 weeks before the month. The days add up to the month's target.
       Net sales is the same figure as in Delivery. Today is not counted until it is over. A day that Zomato or Swiggy has not sent yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
     <div class="act-pick act-bar">${tgBy()}${tgMonths()}
-      <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       ${tgFormatBtn}
       <button class="btn blue" id="tgUp">Upload targets</button><input type="file" id="tgFile" accept=".xlsx" hidden></div>
     <div id="tgResult"></div><div id="tgBody"></div>`;
@@ -5587,7 +5587,7 @@ async function renderPortfolio(page) {
       <div class="seg" id="pfBy" title="Days: a column for each day. Weeks: every week of the month against the week before it">${[["days", "Days"], ["weeks", "Weeks"]].map(([k, l]) => `<button class="btn light" data-by="${k}">${l}</button>`).join("")}${dining ? "" : '<button class="btn light" id="pfSplit" title="Zomato and Swiggy next to each other for sales, orders, ads and discounts. Press Days to go back to the daily sheet">Side by side</button>'}</div>
       <div class="seg" id="pfBasis" hidden><button class="btn light" data-step="-1" title="Earlier">‹</button>${[["day", "The day"], ["wtd", "Week so far"], ["mtd", "Month so far"], ["range", "Dates picked"]].map(([k, l]) => `<button class="btn light" data-basis="${k}">${l}</button>`).join("")}<button class="btn light" data-step="1" title="Later">›</button></div>
       <div class="seg" id="pfPlats" ${dining ? "hidden" : ""}>${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-platform="${k}">${l}</button>`).join("")}</div>
-      <select id="pfTeam" class="pf-metric" title="Only the clients of one team (set on the Clients page)">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="pfTeam" class="pf-metric" title="Only the clients of one team (set on the Clients page)">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, l]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       <div class="pf-period pf-pick"><button class="btn light" id="pfPickBtn" title="Pick brands or single outlets">All brands &amp; outlets ▾</button><button class="btn light" id="pfPickClear" title="Show every brand and outlet again" hidden>✕ Show all</button>
         <div class="pf-pop pf-pickpop" id="pfPickPop" hidden>
           <input type="search" id="pfPickFind" placeholder="Find a client, brand or outlet">

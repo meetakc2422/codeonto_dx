@@ -6,8 +6,8 @@
     python manage.py create_clients --from-sheet SHEET_URL_OR_CSV --apply
 
 clients.txt: one client per line, its brands after a colon, separated by semicolons:
-    Neelkanth: Neelkanth Sweets; Neelkanth Green Veg Restaurant; Melt Bakery By Neelkanth
-    Moti Mahal: Moti Mahal Delux; Moti Mahal Restaurant & Bar
+    Tandoor: Tandoor House; Tandoor Express; Bakery By Tandoor
+    Spice Route: Spice Route Express; Spice Route Bar
 Existing clients and brands are reused by name, never duplicated. Brands are created in the restaurant industry."""
 from django.core.management.base import BaseCommand, CommandError
 

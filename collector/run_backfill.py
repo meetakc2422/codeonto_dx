@@ -10,7 +10,7 @@ Zomato and Swiggy run in parallel (different logins); inside a platform chunks g
     python run_backfill.py --zomato 22222916,22222917 --swiggy 123456 --from 2026-05-01 --to 2026-11-08
     python run_backfill.py --new-since 2026-11-01 --from 2026-05-01        # every outlet first seen since that day
     python run_backfill.py --clients-since 2026-12-18 --months 3           # every client created since that day, ONE CLIENT AT A TIME
-    python run_backfill.py --client "Phuktaan" --client "Bakington" --months 3   # named clients, one at a time
+    python run_backfill.py --client "Client One" --client "Client Two" --months 3   # named clients, one at a time
     python run_backfill.py --clients-since 2026-12-18 --months 3 --together      # same clients, all their outlets in shared runs (50 per run)
     python run_backfill.py --zomato-file new_zomato.txt --days 180         # ids one per line (or comma separated)
     python run_backfill.py ... --jobs business,item_sales --parallel 2 --chunk-days 30

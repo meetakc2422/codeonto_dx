@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('masters', '0010_gross_sales_kpi'),
-        ('metrics', '0012_shared_targets'),
+        ('metrics', '0010_brand_targets'),
         ('outlets', '0023_brand_target_group'),
     ]
 

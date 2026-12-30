@@ -226,7 +226,7 @@ def menu_mix_xlsx(request, brand_id):
     wb = Workbook()
     wb.remove(wb.active)
     add_sheets(wb, mix)
-    wb.properties.title, wb.properties.creator = f"{brand.name} menu mix", "SocialSpork"
+    wb.properties.title, wb.properties.creator = f"{brand.name} menu mix", "Codeonto"
     buf = io.BytesIO()
     wb.save(buf)
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
