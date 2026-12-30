@@ -4801,7 +4801,7 @@ async function renderBrandTargets(page) {
   page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Each brand's monthly net sales target, Zomato and Swiggy together, and how it is going.</p>
       <details class="muted"><summary>How to read this</summary><p>Upload your own target sheet: it needs a Brand column and a Target column, other columns are not read. Or download the Excel here, fill in Net sales target and upload it. An empty target leaves the saved one as it is; 0 removes it.
       Needed per day is the target divided by the days of the month. Average per day is net sales so far divided by the days that are over; today is not counted. When an app's last days are not in yet, it is averaged up to its last day. Ahead or behind compares the two: +10% means the brand sells 10% more a day than its target needs. Now needed is what is left of the target, divided over the days left, today included.
-      Planned growth is the target against last month's net sales. It is a dash when that month is not over, or when many of its days have no figures.</p></details></div>${pfTabs("targets")}</div>
+      The month before is shown at the end, only for reference: what was really sold, not a target. Planned growth is this month's target against those sales. It is a dash when that month is not over, or when many of its days have no figures.</p></details></div>${pfTabs("targets")}</div>
     <div class="act-pick act-bar">${tgBy()}<input type="month" class="pf-month" id="tgMonth" value="${esc(targetPage.month)}">${tgTeams()}
       <input type="search" id="tgFind" placeholder="Find a brand or client" value="${esc(targetPage.q)}">
       <button class="btn light" id="tgSheet" title="This table as Excel; fill in the targets and upload it again">Download Excel</button>
@@ -4880,15 +4880,17 @@ function drawBrandTargets(body, d) {
   const { key, dir } = targetPage.sort;
   rows.sort((a, b) => { const x = get[key](a), y = get[key](b); if (x == null && y == null) return (b.now.total ?? b.last.total ?? 0) - (a.now.total ?? a.last.total ?? 0); if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
   const th = (k, label, small = "", cls = "") => `<th data-tgsort="${k}" class="${cls}">${label}${key === k ? (dir > 0 ? " ▲" : " ▼") : ""}${small ? `<small>${small}</small>` : ""}</th>`;
-  const cells = (r) => `<td class="tg-line">${money(r.last.zomato)}</td><td>${money(r.last.swiggy)}</td><td class="pf-sum">${money(r.last.total)}${r.last.days != null && r.last.days < d.last_days && d.last_over ? `<small class="tg-gap">${r.last.days ? `${r.last.days} of ${d.last_days} days` : "No sales read"}</small>` : ""}</td>
-    <td class="pf-sum tg-line">${money(r.target)}</td><td>${r.growth == null ? dash : signed(r.growth)}</td><td>${money(r.need)}</td>
+  const cells = (r) => `<td class="pf-sum tg-line">${money(r.target)}</td><td>${money(r.need)}</td>
     ${started ? `<td class="tg-line">${money(r.now.zomato)}</td><td>${money(r.now.swiggy)}</td><td class="pf-sum">${money(r.now.total)}${r.missing ? `<small class="tg-gap" title="${r.missing} day${r.missing === 1 ? "" : "s"} of an outlet on an app without sales figures">Some sales not in yet</small>` : ""}</td><td>${r.reached == null ? dash : `${r.reached.toFixed(1)}%`}</td>
-    <td class="tg-line">${money(r.avg)}</td><td>${r.pace == null ? dash : `<span class="pf-chg ${tone(r.pace)}">${signed(r.pace)}</span>`}</td>${over ? "" : `<td>${r.need_now === 0 ? '<span class="pf-up">Reached</span>' : `<b>${money(r.need_now)}</b>`}</td>`}` : ""}`;
+    <td>${money(r.avg)}</td><td>${r.pace == null ? dash : `<span class="pf-chg ${tone(r.pace)}">${signed(r.pace)}</span>`}</td>${over ? "" : `<td>${r.need_now === 0 ? '<span class="pf-up">Reached</span>' : `<b>${money(r.need_now)}</b>`}</td>`}` : ""}
+    <td class="tg-line">${money(r.last.zomato)}</td><td>${money(r.last.swiggy)}</td><td class="pf-sum">${money(r.last.total)}${r.last.days != null && r.last.days < d.last_days && d.last_over ? `<small class="tg-gap">${r.last.days ? `${r.last.days} of ${d.last_days} days` : "No sales read"}</small>` : ""}</td><td>${r.growth == null ? dash : signed(r.growth)}</td>`;
   const all = !q && d.total ? `<tr class="pf-total"><td class="pf-name">All brands with a target (${d.rows.filter((r) => r.target).length})</td>${cells({ ...d.total, last: { ...d.total.last, days: null } })}</tr>` : "";
   const draw = () => {
-    body.innerHTML = `${none}<div class="pf-wrap"><table class="pf-table tg-table tg-brands"><thead><tr>${th("name", "Brand", "", "pf-name")}${th("lz", "Zomato", last)}${th("ls", "Swiggy", last)}${th("lt", "Total", last)}
-      ${th("target", "Target", month)}${th("growth", "Planned growth", `over ${last}`)}${th("need", "Needed per day", `${d.days} days`)}
-      ${started ? `${th("nz", "Zomato", `till ${till}`)}${th("ns", "Swiggy", `till ${till}`)}${th("nt", "Total", `till ${till}`)}${th("reached", "Reached", "of the target")}${th("avg", "Average per day", "so far")}${th("pace", "Ahead or behind", "average vs needed")}${over ? "" : th("need_now", "Now needed", `per day, ${plural(d.days - d.elapsed, "day")} left`)}` : ""}</tr></thead>
+    body.innerHTML = `${none}<div class="pf-wrap"><table class="pf-table tg-table tg-brands"><thead>
+      <tr class="tg-groups"><th class="pf-name"></th><th colspan="2" class="tg-line">${esc(month)} target</th>${started ? `<th colspan="${over ? 6 : 7}" class="tg-line">${esc(month)} actual sales${over ? "" : `, till ${till}`}</th>` : ""}<th colspan="4" class="tg-line">${esc(last)} actual sales, for reference</th></tr>
+      <tr>${th("name", "Brand", "", "pf-name")}${th("target", "Target", "whole month", "tg-line")}${th("need", "Needed per day", `${d.days} days`)}
+      ${started ? `${th("nz", "Zomato", "", "tg-line")}${th("ns", "Swiggy")}${th("nt", "Total")}${th("reached", "Reached", "of the target")}${th("avg", "Average per day", "so far")}${th("pace", "Ahead or behind", "average vs needed")}${over ? "" : th("need_now", "Now needed", `per day, ${plural(d.days - d.elapsed, "day")} left`)}` : ""}
+      ${th("lz", "Zomato", "", "tg-line")}${th("ls", "Swiggy")}${th("lt", "Total")}${th("growth", "Planned growth", `${esc(month)} target vs ${esc(last)}`)}</tr></thead>
       <tbody>${all}${rows.map((r) => `<tr><td class="pf-name" title="${esc(r.name)}">${esc(r.name)}${r.client !== r.name ? `<small class="muted">${esc(r.client)}</small>` : ""}</td>${cells(r)}</tr>`).join("")}</tbody></table></div>`;
   };
   pfKeepPlace(body, draw);

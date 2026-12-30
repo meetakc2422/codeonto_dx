@@ -264,15 +264,15 @@ def brand_targets_xlsx(request):
     d = build(month, only=read_filter(request))
     prev = _month(d["last_month"])
     m, p = f"{month:%B}", f"{prev:%B}"
-    head = ["Client", "Brand", "Month", "Net sales target", f"Zomato {p}", f"Swiggy {p}", f"{p} total", f"Planned growth over {p}", "Needed per day",
-            f"Zomato {m}", f"Swiggy {m}", f"{m} so far", "Reached", "Average per day", "Ahead or behind", "Needed per day now"]
+    head = ["Client", "Brand", "Month", "Net sales target", "Needed per day", f"Zomato {m} sales", f"Swiggy {m} sales", f"{m} sales so far", "Reached", "Average per day", "Ahead or behind",
+            "Needed per day now", f"Zomato {p} sales", f"Swiggy {p} sales", f"{p} sales total", f"Planned growth over {p}"]
     wb = Workbook()
     ws = wb.active
     ws.title = "Brand targets"
     ws.append(head)
     pc = lambda v: None if v is None else v / 100
-    line = lambda r: [r["target"], r["last"]["zomato"], r["last"]["swiggy"], r["last"]["total"], pc(r["growth"]), r["need"], r["now"]["zomato"], r["now"]["swiggy"],
-                      r["now"]["total"], pc(r["reached"]), r["avg"], pc(r["pace"]), r["need_now"]]
+    line = lambda r: [r["target"], r["need"], r["now"]["zomato"], r["now"]["swiggy"], r["now"]["total"], pc(r["reached"]), r["avg"], pc(r["pace"]), r["need_now"],
+                      r["last"]["zomato"], r["last"]["swiggy"], r["last"]["total"], pc(r["growth"])]
     for r in d["rows"]:
         ws.append([r["client"], r["name"], f"{month:%b %Y}", *line(r)])
     if d["total"]:
@@ -285,10 +285,10 @@ def brand_targets_xlsx(request):
             if c.data_type == "f":  # a name that starts with "=" is words, never a formula
                 c.data_type = "s"
             if c.row > 1:
-                c.number_format = "@" if c.column <= 3 else "+0.0%;-0.0%;0.0%" if c.column in (8, 15) else "0.0%" if c.column == 13 else "#,##0"
-                if c.column == 15 and c.value is not None:
+                c.number_format = "@" if c.column <= 3 else "+0.0%;-0.0%;0.0%" if c.column in (11, 16) else "0.0%" if c.column == 9 else "#,##0"
+                if c.column == 11 and c.value is not None:
                     c.fill = good if c.value >= 0 else bad
-    for i, w in enumerate((26, 28, 11, 17) + (15,) * 12, 1):
+    for i, w in enumerate((26, 28, 11, 17) + (17,) * 12, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "C2"
     buf = BytesIO()
