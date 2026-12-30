@@ -153,6 +153,48 @@ class ActionPoints(TestCase):
         d = self.api.delete(self.url, {"id": m.id}, format="json").json()
         self.assertEqual(d["marks"], [])
 
+    def groups(self, outlet, first, last, new, repeat, lapsed):
+        for i in range(last, first + 1):
+            for metric, v in (("New users", new), ("Repeat users", repeat), ("Lapsed users", lapsed)):
+                ReportRow.objects.update_or_create(outlet=outlet, platform_id="zomato", section="S", metric=metric, metric_date=self.today - timedelta(days=i), defaults={"value": v})
+
+    def test_who_stopped_ordering(self):
+        a, b, c, *_ = self.o
+        for o in (a, b, c):
+            self.fill(o)
+            self.fill(o, first=7, delivered_orders=30, gross_revenue=12000, discount_given=1500)
+        self.groups(a, 35, 8, 40, 50, 10), self.groups(a, 7, 1, 10, 75, 15)  # new: 140 a week, now 21. Regulars 175, now 158
+        self.groups(b, 35, 8, 40, 50, 10), self.groups(b, 7, 1, 40, 50, 10)  # everyone fell alike
+        self.groups(c, 12, 1, 10, 75, 15)  # too few earlier days to compare
+        got = {x["outlet_id"]: x for x in ap.build(self.brand)["points"]}
+        self.assertEqual([got[o.id]["cause"] for o in (a, b, c)], ["new", "none", "none"])
+        self.assertIn("about 21 this week, usually 140. Customers who had ordered before: 158, usually 175.", got[a.id]["why"][0])
+        self.assertEqual((got[a.id]["label"], got[a.id]["change_pct"]), ("Losing new customers", -40.0))
+
+    def test_which_views_were_lost(self):
+        a, b, c, *_ = self.o
+        for o in (a, b, c):
+            self.fill(o, ad_impressions=2000, ad_spend=400)
+        low = {"menu_views": 300, "delivered_orders": 30, "gross_revenue": 12000, "discount_given": 1500, "impressions": 3000}
+        self.fill(a, first=7, ad_impressions=100, ad_spend=390, **low)
+        self.fill(b, first=7, ad_impressions=2000, ad_spend=400, **low)
+        self.fill(c, first=7, ad_impressions=100, ad_spend=50, **low)
+        got = {x["outlet_id"]: x for x in ap.build(self.brand)["points"] if x["kind"] == "drop"}
+        self.assertEqual([got[o.id]["cause"] for o in (a, b, c)], ["ad_views", "reach", "ads_cut"])  # the spend was cut: said first
+        self.assertIn("700 a week, usually 14,000. Ad spend was ₹390 a day, usually ₹400.", got[a.id]["why"][0])
+        self.assertIn("7,000 a week, usually 21,000", got[b.id]["why"][0])
+
+    def test_lost_before_or_after_the_cart(self):
+        a, b, *_ = self.o
+        for o in (a, b):
+            self.fill(o, add_to_cart=100)
+        self.fill(a, first=7, add_to_cart=60, delivered_orders=30, gross_revenue=12000, discount_given=1500)
+        self.fill(b, first=7, add_to_cart=100, delivered_orders=30, gross_revenue=12000, discount_given=1500)
+        got = {x["outlet_id"]: x for x in ap.build(self.brand)["points"]}
+        self.assertIn("fewer add a dish: 12%, usually 20%", got[a.id]["what"])
+        self.assertIn("leave at the cart: 30% order, usually 50%", got[b.id]["what"])
+        self.assertIn("delivery fee", got[b.id]["do"])
+
     def test_every_client_at_once_says_the_same_and_what_is_urgent(self):
         a, b, c, *_ = self.o
         for o in (a, b, c):

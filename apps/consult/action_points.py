@@ -46,7 +46,11 @@ AD_OPENS = 300          # menu opens needed on both sides to compare ad visitors
 MOSTLY = 0.5            # a customer group with this share of orders is "most"
 DISC_NOW, DISC_BEFORE = 14, 28
 DISC_MOVE, DISC_RS = 0.2, 10  # a discount per order that changed by this share and these rupees
+MAIN = 0.6              # a part that makes up this share of a loss is where the loss is
+WHO_LEFT = 8            # orders a week a kind of customer must have lost
 CHECK_DAYS = 14
+CUSTOMER_ROWS = {"zomato": {"New users": "new", "Repeat users": "repeat", "Lapsed users": "lapsed"},
+                 "swiggy": {"New Customers": "new", "Repeat Customers": "repeat", "Dormant Customers": "lapsed"}}
 QUIET = 28              # days a point marked "not needed" stays away
 
 NAME = rules.PLATFORM_NAME
@@ -116,15 +120,22 @@ def _daily(series: dict, days, need: int) -> float | None:
     return statistics.mean(got) if len(got) >= need else None
 
 
-def reasons(data, m, top) -> list[dict]:
-    """What our own checks found that changed in the same week and can explain the step that fell: [{text, do}]."""
+# what a point is about, in a few words: the list is read and picked by this
+CAUSE = {"no_orders": "No orders at all", "offline": "Store was offline", "stock": "Best seller out of stock", "ads_cut": "Ads were cut or stopped", "offer": "Offer ended or got smaller",
+         "big_offer": "Offer is shrinking the bill", "kitchen": "Slow kitchen", "rating": "Rating fell", "ad_views": "Ads are showing it less", "reach": "Seen less outside ads",
+         "new": "Losing new customers", "repeat": "Losing regular customers", "none": "No clear reason yet", "ads": "Ads bringing too little", "discount": "Discount not paying back"}
+
+
+def reasons(data, m, top, rows) -> list[dict]:
+    """What our own checks found that changed in the same week and can explain the step that fell: [{code, text, do}]. What someone can put
+    right today comes first, then where the lost views or orders were."""
     o, p, step, out = m["o"], m["p"], m["worst"], []
     week, before = m["week"], [d for w in m["weeks"] for d in w]
     both = lambda k: (_daily(_series(data, o, p, k), week, 5), _daily(_series(data, o, p, k), before, 15))
     if step != "bill":
         now, usual = both("online_pct")
         if now is not None and usual is not None and usual - now >= 3:
-            out.append({"text": f"The outlet was online {now:.0f}% of the time, usually {usual:.0f}%.",
+            out.append({"code": "offline", "text": f"The outlet was online {now:.0f}% of the time, usually {usual:.0f}%.",
                         "do": "Keep the outlet online through lunch and dinner. Name one person on each shift to check the order tablet."})
     if step in ("order", "bill", None):
         ranked = top.get((o.id, p), [])
@@ -134,12 +145,12 @@ def reasons(data, m, top) -> list[dict]:
         found = [(len(days), -ranked.index(item), item) for (_, item), days in out_now.items()
                  if item in ranked and len(days) >= 2 and len(days) > 1.5 * len(was.get((o.id, item), ())) * 7 / span]
         for n, _, item in sorted(found, reverse=True)[:2]:
-            out.append({"text": f"{item.title()}, a best seller, was out of stock for an hour or more on {n} of the 7 days.",
+            out.append({"code": "stock", "text": f"{item.title()}, a best seller, was out of stock for an hour or more on {n} of the 7 days.",
                         "do": f"Keep {item.title()} in stock, above all at lunch and dinner."})
     if step in ("seen", "open"):
         now, usual = both("ad_spend")
         if now is not None and usual and usual >= 100 and now <= 0.75 * usual:
-            out.append({"text": f"Ad spend went down to {rs(now)} a day, usually {rs(usual)}.",
+            out.append({"code": "ads_cut", "text": f"Ad spend went down to {rs(now)} a day, usually {rs(usual)}.",
                         "do": "Check whether the ad stopped or its budget was cut by mistake. If not, put the earlier budget back for a week and compare."})
     if step in ("open", "order", "bill"):
         b1, g1, n1 = data.before_discount(o, p, min(week), max(week))
@@ -147,27 +158,97 @@ def reasons(data, m, top) -> list[dict]:
         days = lambda a: sum(1 for d in a if d in _series(data, o, p, "discount_given"))
         if b1 and b0 and n1 and n0 and days(week) >= 5 and days(before) >= 15:
             if step != "bill" and g0 / b0 - g1 / b1 >= 0.03:
-                out.append({"text": f"Customers got less off: {_pct(g1 / b1)} of the order value, usually {_pct(g0 / b0)}.",
+                out.append({"code": "offer", "text": f"Customers got less off: {_pct(g1 / b1)} of the order value, usually {_pct(g0 / b0)}.",
                             "do": "Check whether an offer ended or was switched off. Bring it back for a week and see if orders return."})
             if step == "bill" and g1 / n1 - g0 / n0 >= DISC_RS and g1 / n1 >= (1 + DISC_MOVE) * g0 / n0:
-                out.append({"text": f"The discount per order went up to {rs(g1 / n1)}, usually {rs(g0 / n0)}, so each bill is smaller.",
+                out.append({"code": "big_offer", "text": f"The discount per order went up to {rs(g1 / n1)}, usually {rs(g0 / n0)}, so each bill is smaller.",
                             "do": "Raise the offer's minimum order a little above the average bill, or go back to the smaller offer."})
     if step in ("open", "order"):
         now, usual = both("listing_rating")
         if now is not None and usual is not None and usual - now >= 0.1:
-            out.append({"text": f"The rating went down to {now:.1f}, usually {usual:.1f}.", "do": "Read this week's low reviews, fix what comes up most, and reply to them."})
+            out.append({"code": "rating", "text": f"The rating went down to {now:.1f}, usually {usual:.1f}.", "do": "Read this week's low reviews, fix what comes up most, and reply to them."})
     if step == "order":
         now, usual = both("avg_prep_time")
         if now is not None and usual and now >= rules.O4_SLOWER * usual and now - usual >= rules.O4_MIN_SECONDS:
-            out.append({"text": f"The kitchen took {now / 60:.0f} minutes an order, usually {usual / 60:.0f}, which makes delivery time longer.",
+            out.append({"code": "kitchen", "text": f"The kitchen took {now / 60:.0f} minutes an order, usually {usual / 60:.0f}, which makes delivery time longer.",
                         "do": "Find what is slowing the kitchen, starting with the busiest hour."})
-    return out
+    return out + where_views_went(data, m, both) + who_left(data, m, rows)
+
+
+def where_views_went(data, m, both) -> list[dict]:
+    """Fewer views: were they views from ads, or all the others? Zomato only: Swiggy counts the views of one kind of ad."""
+    if m["worst"] != "seen" or m["p"] != "zomato":
+        return []
+    (ad1, ad0), (all1, all0), (spend1, spend0) = both("ad_impressions"), both("impressions"), both("ad_spend")
+    if None in (ad1, ad0, all1, all0) or ad1 > all1 or ad0 > all0 or all1 >= all0:
+        return []
+    from_ads = (ad0 - ad1) / (all0 - all1)
+    ads, rest = f"{rules.n(ad1 * 7)} a week, usually {rules.n(ad0 * 7)}", f"{rules.n((all1 - ad1) * 7)} a week, usually {rules.n((all0 - ad0) * 7)}"
+    if from_ads >= MAIN:
+        same = spend1 is not None and spend0 and spend1 > 0.75 * spend0
+        return [{"code": "ad_views", "text": f"The lost views are mostly from ads: {ads}." + (f" Ad spend was {rs(spend1)} a day, usually {rs(spend0)}." if spend1 is not None and spend0 else ""),
+                 "do": "The ad money is buying fewer views. Check the ad's timings and keywords in Zomato, and that it isn't running out of budget before dinner." if same
+                       else "Check in Zomato that the ad is still running and its daily budget is what you agreed."}]
+    if 1 - from_ads >= MAIN:
+        return [{"code": "reach", "text": f"The lost views are mostly not from ads: {rest}.",
+                 "do": "Zomato is showing the outlet less by itself. Check its delivery area and delivery time, late and rejected orders, and whether its offer still matches places nearby."}]
+    return []
+
+
+def who_left(data, m, rows) -> list[dict]:
+    """Fewer orders: were they from new customers or from people who had ordered before? Only when the app's report covers both stretches."""
+    lost = m["usual"]["orders"] - m["now"]["orders"]
+    now, before = groups(rows, data, m["o"], m["p"], m["week"], 6), groups(rows, data, m["o"], m["p"], [d for w in m["weeks"] for d in w], 18)
+    if lost < WHO_LEFT or not now or not before:
+        return []
+    fell = {k: before[k] - now[k] for k in now}
+    k = max(fell, key=fell.get)
+    if k == "lapsed" or fell[k] < WHO_LEFT or fell[k] < MAIN * sum(v for v in fell.values() if v > 0) or now[k] > 0.8 * before[k]:
+        return []
+    other = "repeat" if k == "new" else "new"
+    word = {"new": "new customers", "repeat": "customers who had ordered before"}
+    return [{"code": k, "text": f"Most of the loss is {word[k]}: about {now[k]:.0f} this week, usually {before[k]:.0f}. {word[other].capitalize()}: {now[other]:.0f}, usually {before[other]:.0f}.",
+             "do": "Bring in new customers: aim the ads and a first-order offer at them if the app lets you choose, and check the cover photo and best-seller photos."
+                   if k == "new" else "Win regulars back: read their latest reviews and complaints for what changed, fix it, and run an offer for past customers if the app has one."}]
+
+
+def groups(rows, data, o, p, days, need) -> dict | None:
+    """A usual week's customers by kind over `days`, {new, repeat, lapsed}. None when fewer than `need` days say, or a kind is missing."""
+    names, orders = CUSTOMER_ROWS[p], _series(data, o, p, "delivered_orders")
+    acc, seen = defaultdict(float), None
+    for metric, name in names.items():
+        have = {d: v for d, v in rows.get((o.id, p, metric), {}).items() if d in days}
+        seen = set(have) if seen is None else seen & set(have)
+        for d, v in have.items():
+            acc[name] += v * orders.get(d, 0) / 100 if p == "zomato" else v
+    return {k: acc[k] / len(seen) * 7 for k in names.values()} if seen and len(seen) >= need else None
 
 
 CHECK = {"seen": "Check the outlet was open all day, its delivery area, its rating and whether an ad stopped.",
          "open": "Look at the listing as a customer: the cover photo, the offer shown, the rating and the delivery time, next to places nearby.",
          "order": "Open the menu as a customer: are the best sellers in stock, have prices changed, is the offer still there, how long is delivery?",
          "bill": "See which bigger dishes or combos sold less, and whether the offer's minimum order was lowered."}
+
+
+def cart_step(data, m) -> tuple[str, str] | None:
+    """Fewer orders from menu opens: lost before the cart or after it? (what happened, what to look at), when the app's cart figures hang together."""
+    s = {k: _series(data, m["o"], m["p"], k) for k in ("menu_views", "add_to_cart", "delivered_orders")}
+    before = [d for w in m["weeks"] for d in w]
+    if any(d not in x for x in s.values() for d in (*m["week"], *before)):
+        return None
+    (o1, c1, d1), (o0, c0, d0) = ([sum(x[d] for d in days) for x in s.values()] for days in (m["week"], before))
+    if not (0 < d1 <= c1 <= o1 and 0 < d0 <= c0 <= o0):
+        return None
+    cart, buy = math.log((c1 / o1) / (c0 / o0)), math.log((d1 / c1) / (d0 / c0))
+    if cart >= 0 and buy >= 0:
+        return None
+    if cart <= MAIN * (cart + buy):
+        return (f"People open the menu but fewer add a dish: {_pct(c1 / o1)}, usually {_pct(c0 / o0)}.",
+                "Look at the menu as a customer: are the best sellers in stock and near the top, have prices gone up, do they have photos?")
+    if buy <= MAIN * (cart + buy):
+        return (f"People add dishes but more of them leave at the cart: {_pct(d1 / c1)} order, usually {_pct(d0 / c0)}.",
+                "Make a cart as a customer and check the delivery fee, delivery time, packing charge and whether the offer still applies.")
+    return None
 
 
 def _said(m) -> str:
@@ -178,32 +259,33 @@ def _said(m) -> str:
             "bill": f"Each order was smaller: {rs(x['now'])}, usually {rs(x['before'])}."}[m["worst"]]
 
 
-def drop_point(data, m, top, all_fell) -> dict | None:
+def drop_point(data, m, top, all_fell, rows) -> dict | None:
     lost = -m["change"]
     if m["usual"]["orders"] < DROP_ORDERS or lost < DROP_RS or lost < DROP * m["usual"]["sales"] or m["now"]["sales"] >= m["lowest"]:
         return None
     if m["steps"] is None:
         what, step_do = "There were no orders at all in the 7 days." if not m["now"]["orders"] else "The app shows no views or menu opens.", "Check the outlet is open and listed on the app."
-        why = []
+        why, cause = [], "no_orders" if not m["now"]["orders"] else "none"
     else:
-        what, step_do, why = _said(m), CHECK[m["worst"]], reasons(data, m, top)
+        what, step_do, why = _said(m), CHECK[m["worst"]], reasons(data, m, top, rows)
+        what, step_do = (m["worst"] == "order" and cart_step(data, m)) or (what, step_do)
+        cause = why[0]["code"] if why else "none"
     urgent = lost >= URGENT_RS or lost >= URGENT * m["usual"]["sales"]
     return {**_point(m["o"], m["p"], "drop", f"Sales down {rs(lost)} this week ({_change(m['now']['sales'], m['usual']['sales']):.0f}%)", what, [w["text"] for w in why],
                   why[0]["do"] if why else step_do, lost, "lost this week", all_fell, m["end"],
-                  {"sales": m["now"]["sales"], "usual": m["usual"]["sales"]}), "level": "urgent" if urgent else "watch"}
+                  {"sales": m["now"]["sales"], "usual": m["usual"]["sales"]}), "level": "urgent" if urgent else "watch", "cause": cause, "label": CAUSE[cause], "change_pct": _change(m["now"]["sales"], m["usual"]["sales"])}
 
 
 def _point(o, p, kind, title, what, why, do, rupees, money, note, end, facts) -> dict:
     return {"outlet_id": o.id, "platform": p, "kind": kind, "title": title, "what": what, "why": why, "do": do, "rupees": round(rupees),
-            "level": "watch", "money": money, "note": note, "till": end, "facts": {k: round(v, 4) for k, v in facts.items()}}
+            "level": "watch", "cause": kind, "label": CAUSE.get(kind, ""), "money": money, "note": note, "till": end, "facts": {k: round(v, 4) for k, v in facts.items()}}
 
 
 # ---------- ads ----------
 
 def customers(rows, data, o, p, days) -> dict | None:
     """Orders by kind of customer: {new, repeat, lapsed} as shares, from the app's report. Zomato gives shares of each day's orders, Swiggy gives counts."""
-    names = ({"New users": "new", "Repeat users": "repeat", "Lapsed users": "lapsed"} if p == "zomato"
-             else {"New Customers": "new", "Repeat Customers": "repeat", "Dormant Customers": "lapsed"})
+    names = CUSTOMER_ROWS[p]
     orders, acc, seen = _series(data, o, p, "delivered_orders"), defaultdict(float), set()
     for metric, name in names.items():
         for d, v in rows.get((o.id, p, metric), {}).items():
@@ -371,7 +453,7 @@ def read(outlets, day) -> tuple:
     """(every daily figure, the report rows the ads part needs) for these outlets."""
     rows = defaultdict(dict)
     wanted = ["Ads click-through rate", "New users", "Repeat users", "Lapsed users", "CPC Menu Visits", "CBA Menu Visits", "New Customers", "Repeat Customers", "Dormant Customers"]
-    for o, p, m, d, v in ReportRow.objects.filter(outlet__in=outlets, metric__in=wanted, value__isnull=False, metric_date__range=(day - timedelta(days=AD_DAYS + 7), day)
+    for o, p, m, d, v in ReportRow.objects.filter(outlet__in=outlets, metric__in=wanted, value__isnull=False, metric_date__range=(day - timedelta(days=AD_DAYS + 7 + LATE + 2), day)
                                                   ).values_list("outlet_id", "platform_id", "metric", "metric_date", "value"):
         rows[(o, p, m)][d] = float(v)
     return load(outlets, day), rows
@@ -403,7 +485,7 @@ def analyse(data, rows, marks, today) -> dict:
             note[p] = f"Sales fell at {fell} of {len(mine)} outlets on {NAME[p]} this week, so part of this may be the week itself, not the outlet."
     fell = [m["o"] for m in moves if m["change"] <= -DROP * m["usual"]["sales"]]
     top = rules.top_dishes(fell, day) if fell else {}
-    points = [drop_point(data, m, top, note.get(m["p"], "")) for m in moves]
+    points = [drop_point(data, m, top, note.get(m["p"], ""), rows) for m in moves]
     for a in ads:
         best = max((x for x in ads if x["p"] == a["p"] and x["o"].id != a["o"].id and x["verdict"] == "good"), key=lambda x: x["per_rupee"], default=None)
         points.append(ad_point(a, names[best["o"].id] if best else None))

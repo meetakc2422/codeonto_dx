@@ -4577,7 +4577,7 @@ const apDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", {
 const apApp = (p) => `<span class="ap-app ${p}">${AP_APP[p]}</span>`;
 const apLevel = (l) => `<span class="ap-tag ${l === "urgent" ? "bad" : "mid"}">${l === "urgent" ? "Urgent" : "Watch"}</span>`;
 const apCard = (x, i) => `<article class="card ap-card ${x.level}" data-key="${i}">
-  <header><div><h3>${esc(x.outlet)} ${apApp(x.platform)}${apLevel(x.level)}</h3><p>${esc(x.title)}</p></div><div class="ap-money"><b>${apMoney(x.rupees)}</b><small>${esc(x.money)}</small></div></header>
+  <header><div><h3>${esc(x.outlet)} ${apApp(x.platform)}${apLevel(x.level)}</h3><p>${esc(x.label)}</p></div><div class="ap-money"><b>${apMoney(x.rupees)}</b><small>${esc(x.money)}</small></div></header>
   <dl><dt>What happened</dt><dd>${esc(x.what)}</dd>
     ${x.kind === "drop" ? `<dt>Likely reason</dt><dd>${x.why.length ? x.why.map(esc).join("<br>") : "Our checks found no clear reason."}</dd>` : x.why.length ? `<dt>Also seen</dt><dd>${x.why.map(esc).join("<br>")}</dd>` : ""}
     ${x.note ? `<dt>Keep in mind</dt><dd>${esc(x.note)}</dd>` : ""}<dt>Do this</dt><dd class="ap-do">${esc(x.do)}</dd></dl>
@@ -4659,7 +4659,7 @@ function drawActionPoints(page, d) {
 const TEAMS = [["team_a", "Team A"], ["team_b", "Team B"]];  // our own teams, as on the server (Client.TEAMS)
 const teamOptions = (now, none = "No team") => [["", none], ...TEAMS].map(([k, l]) => `<option value="${k}" ${k === (now || "") ? "selected" : ""}>${l}</option>`).join("");
 const pfInTeam = (c) => !portfolioPage.team || (portfolioPage.team === "none" ? !c.team : c.team === portfolioPage.team);
-const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), shut: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", need: "urgent", needQ: "", needs: null, needOpen: null, collapsed: false, split: false, basis: "day", week: true, avgs: false, weeks: false };  // week: day columns of the compared day's week only; avgs: the four average columns
+const portfolioPage = { tab: "", team: "", pick: new Set(), options: [], month: "", ref: "", platform: "", metric: "net_sales", q: "", sort: { key: "name", dir: 1 }, data: null, open: new Set(), shut: new Set(), all: false, show: { ids: false, sub: true, city: true }, from: "", to: "", need: "urgent", needWhy: "", needQ: "", needs: null, needOpen: null, collapsed: false, split: false, basis: "day", week: true, avgs: false, weeks: false };  // week: day columns of the compared day's week only; avgs: the four average columns
 // kind: how a figure is shown. num/den: a ratio of two other series (return on ads, ads as a share of sales). lower: a smaller figure is the good news.
 const PF_METRICS = [
   { key: "net_sales", label: "Net sales", kind: "inr" },
@@ -4953,16 +4953,21 @@ function drawNeeds(page) {
   btn.innerHTML = `Needs attention${n.urgent ? ` <span class="pf-need urgent">${n.urgent} urgent</span>` : ""}`;
   if (!box.open) return;
   const name = (x) => { const b = x.o.brand || "", w = x.o.area || x.o.outlet || ""; return w && !b.toLowerCase().includes(w.toLowerCase()) ? `${b} · ${w}` : b || x.o.name; };
+  // the points a row is about: the ones of the picked level and reason. Its first line is the reason, not the fall in sales the sheet already shows
+  const about = (x) => x.points.filter((y) => (portfolioPage.need !== "urgent" || y.level === "urgent") && (!portfolioPage.needWhy || y.cause === portfolioPage.needWhy));
+  const main = (x) => about(x).reduce((a, z) => (!a || (z.cause !== "none") - (a.cause !== "none") || z.rupees - a.rupees) > 0 ? z : a, null);
   const row = (x) => {
     if (!x.points.length) return `<li class="pf-needrow"><div><b>${esc(name(x))}</b><small>${esc(x.c.name)}${x.o.city ? ` · ${esc(x.o.city)}` : ""}</small></div></li>`;
-    const y = x.points.reduce((a, z) => ((z.level === "urgent") - (a.level === "urgent") || z.rupees - a.rupees) > 0 ? z : a), more = x.points.length - 1, open = portfolioPage.needOpen === x.o.id;
-    return `<li class="pf-needrow ${x.level} ${open ? "open" : ""}"><button type="button" data-need="${x.o.id}" aria-expanded="${open}"><span class="pf-needname"><b>${esc(name(x))}</b><small>${esc(x.c.name)}${x.o.city ? ` · ${esc(x.o.city)}` : ""}</small></span>
-        <span class="pf-needwhat">${apApp(y.platform)}${esc(y.title)}<small>${esc(y.why[0] || y.what)}${more ? ` · ${more} more` : ""}</small></span><span class="pf-needgo">${open ? "▾" : "▸"}</span></button>
+    const y = main(x), more = x.points.length - 1, open = portfolioPage.needOpen === x.o.id;
+    return `<li class="pf-needrow ${x.level} ${open ? "open" : ""}"><button type="button" data-need="${x.o.id}" aria-expanded="${open}"><span class="pf-needname"><b>${esc(name(x))}</b><small>${esc(x.c.name)}${x.o.city ? ` · ${esc(x.o.city)}` : ""}</small>
+          <small>${apApp(y.platform)}${y.kind === "drop" ? `${apMoney(y.rupees)} less this week (${Math.round(y.change_pct)}%)` : `${apMoney(y.rupees)} ${esc(y.money)}`}</small></span>
+        <span class="pf-needwhat">${esc(y.label)}<small>${esc(y.why[0] || y.what)}</small><small class="pf-needdo"><b>Do:</b> ${esc(y.do)}</small>${more ? `<small>+ ${plural(more, "more point")}</small>` : ""}</span><span class="pf-needgo">${open ? "▾" : "▸"}</span></button>
       ${open ? `<div class="pf-needopen">${x.points.map(apCard).join("")}<button type="button" class="btn light" data-deep="${x.brand}">See the whole brand ›</button></div>` : ""}</li>`;
   };
   const list = () => {
     const q = portfolioPage.needQ.trim().toLowerCase();
-    const shown = all.filter((x) => x.level === portfolioPage.need && (!q || [x.o.name, x.o.brand, x.o.area, x.o.city, x.c.name].some((t) => String(t || "").toLowerCase().includes(q))));
+    const shown = all.filter((x) => x.level === portfolioPage.need && (!x.points.length || about(x).length) && (!q || [x.o.name, x.o.brand, x.o.area, x.o.city, x.c.name].some((t) => String(t || "").toLowerCase().includes(q))));
+    if (shown.some((x) => x.points.length)) shown.sort((a, b) => (main(a).cause === "none") - (main(b).cause === "none") || main(b).rupees - main(a).rupees);  // a reason to act on first
     const ul = box.querySelector(".pf-needlist"), at = ul.scrollTop;
     ul.innerHTML = shown.map(row).join("") || `<li class="muted pf-neednone">${q ? "Nothing matches." : "No outlets here."}</li>`;
     ul.scrollTop = at;
@@ -4987,17 +4992,28 @@ function drawNeeds(page) {
   };
   const said = { urgent: "Sales in the last 7 days are down 30% or more, or by ₹10,000 or more, against a usual week.", watch: "A smaller drop, ads bringing too little, or a bigger discount that isn't paying back.",
     ok: "We checked sales here and found nothing to act on.", none: "Some days are missing, or the outlet is too new, so we can't judge sales yet." }[portfolioPage.need];
+  // the reasons found in this group, the most common first: pick one to see every outlet with it
+  const whys = new Map(), acts = ["urgent", "watch"].includes(portfolioPage.need);
+  if (acts) for (const x of all) if (x.level === portfolioPage.need) for (const [k, l] of new Map(x.points.filter((y) => portfolioPage.need !== "urgent" || y.level === "urgent").map((y) => [y.cause, y.label]))) whys.set(k, { l, n: (whys.get(k)?.n || 0) + 1 });
+  if (portfolioPage.needWhy && !whys.has(portfolioPage.needWhy)) portfolioPage.needWhy = "";
+  const whyChips = [...whys].sort((a, b) => (a[0] === "none") - (b[0] === "none") || b[1].n - a[1].n);
   const was = box.querySelector(".pf-needlist")?.scrollTop || 0;
-  box.innerHTML = `<header><h3>Which outlets to pick up first</h3><button type="button" class="btn light" id="pfNeedShut">Close</button></header>
+  box.innerHTML = `<header><h3>What to fix first</h3><button type="button" class="btn light" id="pfNeedShut">Close</button></header>
     <div class="pf-needbar"><div class="pf-needchips">${PF_NEEDS.map(([k, l]) => `<button type="button" class="pf-needchip ${k} ${portfolioPage.need === k ? "sel" : ""}" data-only-need="${k}">${l} <b>${n[k]}</b></button>`).join("")}</div>
       <input type="search" id="pfNeedFind" placeholder="Find an outlet, brand or client" value="${esc(portfolioPage.needQ)}"></div>
-    <p class="muted">${said}${["urgent", "watch"].includes(portfolioPage.need) ? " Click an outlet to see why and what to do." : ""}</p><ul class="pf-needlist"></ul>`;
+    <p class="muted">${said}</p>
+    ${acts && whyChips.length ? `<div class="pf-whys"><span class="muted">Reason</span>${[["", { l: "All", n: n[portfolioPage.need] }], ...whyChips].map(([k, v]) => `<button type="button" class="pf-why ${portfolioPage.needWhy === k ? "sel" : ""}" data-why="${k}">${esc(v.l)} <b>${v.n}</b></button>`).join("")}</div>` : ""}<ul class="pf-needlist"></ul>`;
   list();
   box.querySelector(".pf-needlist").scrollTop = was;
   box.querySelector("#pfNeedShut").addEventListener("click", () => box.close());
   box.querySelector("#pfNeedFind").addEventListener("input", (e) => { portfolioPage.needQ = e.target.value; list(); });
   box.querySelectorAll("[data-only-need]").forEach((b) => b.addEventListener("click", () => {
-    Object.assign(portfolioPage, { need: b.dataset.onlyNeed, needOpen: null });
+    Object.assign(portfolioPage, { need: b.dataset.onlyNeed, needWhy: "", needOpen: null });
+    box.querySelector(".pf-needlist").scrollTop = 0;
+    drawNeeds(page);
+  }));
+  box.querySelectorAll("[data-why]").forEach((b) => b.addEventListener("click", () => {
+    Object.assign(portfolioPage, { needWhy: b.dataset.why, needOpen: null });
     box.querySelector(".pf-needlist").scrollTop = 0;
     drawNeeds(page);
   }));
@@ -5133,7 +5149,7 @@ async function loadPortfolio(page) {
 }
 
 // the views of the portfolio: the daily sheet for delivery and for dining, and the month's delivery targets
-const pfTabs = (on) => `<div class="seg pf-tabs">${[["", "Delivery"], ["dining", "Dining"], ["targets", "Delivery targets"]].map(([k, l]) => `<button class="btn ${k === on ? "blue" : "light"}" data-pftab="${k}">${l}</button>`).join("")}</div>`;
+const pfTabs = (on) => `<div class="seg pf-tabs">${[["", "Delivery"], ["dining", "Dining"], ["wallet", "Wallet share"], ["targets", "Delivery targets"]].map(([k, l]) => `<button class="btn ${k === on ? "blue" : "light"}" data-pftab="${k}">${l}</button>`).join("")}</div>`;
 function pfTabClicks(page) {
   page.querySelectorAll("[data-pftab]").forEach((b) => b.addEventListener("click", () => {
     if (portfolioPage.tab === b.dataset.pftab) return;
@@ -5146,6 +5162,148 @@ function pfTabClicks(page) {
     portfolioPage.ask = (portfolioPage.ask || 0) + 1;  // an answer still on its way for the other view is dropped
     renderPortfolio(page).catch((err) => toast(userMessage(err)));
   }));
+}
+
+// Wallet share: what ₹100 of food goes on, outlet by outlet, and what happens when one part is held and another moved (apps/consult/wallet.py)
+const WS_PARTS = [["discount", "Discount"], ["ads", "Ads (with GST)"], ["fees", "App fees"], ["other", "Tax and other"], ["keeps", "Client gets"]];
+const walletPage = { data: null, app: "zomato", q: "", only: "ready", sort: { key: "keeps", dir: 1 }, shown: 50, ask: 0, plan: null };
+const wsName = (x) => (x.area && !x.brand.toLowerCase().includes(x.area.toLowerCase()) ? `${x.brand} · ${x.area}` : x.brand);
+const wsPct = (v) => `${(Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, "")}%`;
+const wsShare = (x, k) => (100 * x[k]) / x.food;
+// a part below zero (a client left with less than nothing) has no width in the bar, its figure still says it
+const wsBar = (share) => `<div class="ws-bar" role="img" aria-label="${WS_PARTS.map(([k, l]) => `${l} ${wsPct(share(k))}`).join(", ")}">${WS_PARTS.map(([k, l]) => `<i class="${k}" style="flex:${Math.max(0, share(k)).toFixed(2)} 0 0" title="${l} ${wsPct(share(k))}"></i>`).join("")}</div>`;
+
+async function renderWallet(page) {
+  const ask = ++walletPage.ask;
+  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Where every ₹100 of food goes: discounts, ads, the app, and what the client gets. Click an outlet to try a different split.</p>
+      <details class="muted"><summary>How to read this</summary><p>Food value is items and packaging before the discount. The figures cover the last 28 full days, about two days late because ads arrive late. Discount and ad spend are the app's own daily figures; ads include the 18% GST the app adds.
+      App fees and tax come from paid statements. Days that are not paid yet use the outlet's own rate from its latest paid orders, so they are estimated. Client gets is before Hyperpure, display ads and old dues, which are listed apart when you open an outlet. An outlet with something missing shows no split.</p></details></div>${pfTabs("wallet")}</div>
+    <div class="act-pick act-bar"><div class="seg">${[["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn light" data-wsapp="${k}">${l}</button>`).join("")}</div>
+      <select id="wsTeam" class="pf-metric" aria-label="Team">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <input type="search" id="wsFind" placeholder="Find a client, brand or outlet" value="${esc(walletPage.q)}"><div id="wsOnly" class="pf-needchips"></div></div>
+    <div id="wsBody"><p class="muted">Working it out…</p></div><dialog id="wsBox" class="pf-needs ws-box" aria-label="Try a different split"></dialog>`;
+  pfTabClicks(page);
+  const box = page.querySelector("#wsBox");
+  box.addEventListener("click", (e) => { if (e.target === box) box.close(); });
+  page.querySelectorAll("[data-wsapp]").forEach((b) => b.addEventListener("click", () => { Object.assign(walletPage, { app: b.dataset.wsapp, shown: 50 }); drawWallet(page); }));
+  page.querySelector("#wsTeam").addEventListener("change", (e) => {
+    portfolioPage.team = e.target.value; walletPage.shown = 50;
+    portfolioPage.options.filter((c) => !pfInTeam(c)).forEach((c) => c.brands.forEach((b) => b.outlets.forEach((o) => portfolioPage.pick.delete(o.id))));
+    drawWallet(page);
+  });
+  page.querySelector("#wsFind").addEventListener("input", (e) => { walletPage.q = e.target.value; walletPage.shown = 50; drawWallet(page); });
+  try { walletPage.data = await api("/staff/wallet-share"); }
+  catch (e) { if (ask === walletPage.ask && portfolioPage.tab === "wallet") page.querySelector("#wsBody").innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(e))}</p></div>`; return; }
+  if (ask === walletPage.ask && portfolioPage.tab === "wallet" && page.querySelector("#wsBody")) drawWallet(page);
+}
+
+function drawWallet(page) {
+  const d = walletPage.data, body = page.querySelector("#wsBody");
+  if (!d || !body) return;
+  page.querySelectorAll("[data-wsapp]").forEach((b) => { b.classList.toggle("blue", b.dataset.wsapp === walletPage.app); b.classList.toggle("light", b.dataset.wsapp !== walletPage.app); });
+  const q = walletPage.q.trim().toLowerCase();
+  const mine = d.outlets.filter((x) => x.platform === walletPage.app && pfInTeam(x) && (!q || [x.brand, x.area, x.city, x.client].some((t) => t.toLowerCase().includes(q))));
+  const ready = mine.filter((x) => !x.missing.length), gaps = mine.filter((x) => x.missing.length);
+  const only = page.querySelector("#wsOnly");
+  only.innerHTML = [["ready", "Ready", ready.length], ["gaps", "Data missing", gaps.length]].map(([k, l, n]) => `<button type="button" class="pf-needchip ${walletPage.only === k ? "sel" : ""}" data-wsonly="${k}">${l} <b>${n}</b></button>`).join("");
+  only.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { Object.assign(walletPage, { only: b.dataset.wsonly, shown: 50 }); drawWallet(page); }));
+  const more = (n) => (n > walletPage.shown ? `<button class="btn light" id="wsMore">Show ${Math.min(50, n - walletPage.shown)} more</button>` : "");
+  if (walletPage.only === "gaps") {
+    const list = [...gaps].sort((a, b) => a.missing.length - b.missing.length || wsName(a).localeCompare(wsName(b)));
+    body.innerHTML = `<p class="muted">${Object.entries(d.need).map(([k, l]) => `${l}: missing at <b>${gaps.filter((x) => x.missing.includes(k)).length}</b>`).join(" · ")}</p>
+      ${list.length ? `<div class="table-wrap"><table class="ws-table"><thead><tr><th>Outlet</th><th>What is missing</th></tr></thead><tbody>${list.slice(0, walletPage.shown).map((x) => `<tr><td><b>${esc(wsName(x))}</b><small>${esc(x.client)}${x.city ? ` · ${esc(x.city)}` : ""}</small></td><td>${x.missing.map((k) => esc(d.need[k])).join("<br>")}</td></tr>`).join("")}</tbody></table></div>${more(list.length)}` : '<p class="muted">Nothing is missing here.</p>'}`;
+  } else if (!ready.length) {
+    body.innerHTML = `<div class="card empty-state"><h3>No outlet is ready here</h3><p>${q ? "Nothing matches with every figure in." : "Look under Data missing to see what is not in yet."}</p></div>`;
+  } else {
+    const { key, dir } = walletPage.sort, val = (x) => (key === "name" ? wsName(x) : key === "food" ? x.food / x.days : wsShare(x, key));
+    ready.sort((a, b) => dir * (key === "name" ? val(a).localeCompare(val(b)) : val(a) - val(b)));
+    const sum = Object.fromEntries(["food", ...WS_PARTS.map(([k]) => k)].map((k) => [k, ready.reduce((t, x) => t + x[k], 0)]));
+    const heads = [["name", "Outlet"], ["food", "Food a week"], ["", "Out of every ₹100"], ...WS_PARTS];
+    body.innerHTML = `<div class="card ws-total"><b>${plural(ready.length, "outlet")} together, out of every ₹100 of food</b>${wsBar((k) => wsShare(sum, k))}<div class="ws-key">${WS_PARTS.map(([k, l]) => `<span><i class="${k}"></i>${l} <b>${wsPct(wsShare(sum, k))}</b></span>`).join("")}</div></div>
+      <div class="table-wrap"><table class="ws-table"><thead><tr>${heads.map(([k, l]) => `<th class="${["name", ""].includes(k) ? "" : "num"}">${k ? `<button type="button" data-wssort="${k}">${l}${key === k ? (dir > 0 ? " ▲" : " ▼") : ""}</button>` : l}</th>`).join("")}</tr></thead>
+      <tbody>${ready.slice(0, walletPage.shown).map((x) => `<tr class="ws-row" data-ws="${x.id}"><td><button type="button"><b>${esc(wsName(x))}</b></button><small>${esc(x.client)}${x.city ? ` · ${esc(x.city)}` : ""}</small></td><td class="num">${apMoney((x.food / x.days) * 7)}</td><td class="ws-barcell">${wsBar((k) => wsShare(x, k))}</td>${WS_PARTS.map(([k]) => `<td class="num ${k === "keeps" ? "ws-keeps" : ""}">${wsPct(wsShare(x, k))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${more(ready.length)}`;
+    body.querySelectorAll("[data-wssort]").forEach((b) => b.addEventListener("click", () => {
+      const k = b.dataset.wssort;
+      walletPage.sort = { key: k, dir: walletPage.sort.key === k ? -walletPage.sort.dir : ["name", "keeps"].includes(k) ? 1 : -1 };
+      drawWallet(page);
+    }));
+    body.querySelectorAll("[data-ws]").forEach((r) => r.addEventListener("click", () => openWallet(page, ready.find((x) => x.id === Number(r.dataset.ws)))));
+  }
+  body.querySelector("#wsMore")?.addEventListener("click", () => { walletPage.shown += 50; drawWallet(page); });
+}
+
+// Fees and tax are charged on what is left after the discount, so they move with it: gets = (100 - discount) x (1 - rate) - ads.
+const WS_MAX = { discount: 70, ads: 60, keeps: 100 };
+function wsSolve(p, moved, value) {
+  const left = 1 - p.rate, third = ["keeps", "discount", "ads"].find((k) => k !== p.hold && k !== moved);
+  const find = {
+    keeps: (v) => (100 - v.discount) * left - v.ads,
+    ads: (v) => (100 - v.discount) * left - v.keeps,
+    discount: (v) => 100 - (v.keeps + v.ads) / left,
+  };
+  const v = { ...p.now, [moved]: Math.min(WS_MAX[moved], Math.max(0, value)) };
+  v[third] = find[third](v);
+  const kept = Math.min(WS_MAX[third], Math.max(0, v[third]));  // the part that gives way has run out: the one being moved stops there
+  if (Math.abs(kept - v[third]) > 1e-9) { v[third] = kept; v[moved] = find[moved](v); }
+  return v;
+}
+// what this outlet's own earlier weeks say about the new spend: {log, notes}. log is null when they can't tell
+function wsPast(x, p) {
+  const week = (x.food / x.days) * 7, tell = { few: `there are only ${x.past.weeks} full weeks to compare, and 12 are needed`, same: "it hardly changed before", unclear: "earlier weeks show no clear link" };
+  let log = 0;
+  const notes = [];
+  for (const [k, word, at, was] of [["ads", "Ads", (p.now.ads * week) / 1e5, (p.was.ads * week) / 1e5], ["discount", "Discount", p.now.discount, p.was.discount]]) {
+    if (Math.abs(p.now[k] - p.was[k]) < 0.05) continue;
+    const e = x.past[k];
+    if (e.says !== "clear") { notes.push(`${word}: ${tell[e.says]}.`); log = null; continue; }
+    if (at < e.low || at > e.high) { notes.push(`${word}: this outlet has only tried ${k === "ads" ? `${apMoney(e.low * 1000)} to ${apMoney(e.high * 1000)} a week` : `${wsPct(e.low)} to ${wsPct(e.high)}`}.`); log = null; continue; }
+    if (log !== null) log += e.effect * (at - was);
+  }
+  return { log, notes };
+}
+
+function openWallet(page, x) {
+  const box = page.querySelector("#wsBox"), week = (x.food / x.days) * 7;
+  const was = Object.fromEntries(["discount", "ads", "keeps"].map((k) => [k, wsShare(x, k)]));
+  const p = walletPage.plan = { hold: "keeps", rate: (x.fees + x.other) / (x.food - x.discount), was, now: { ...was } };
+  const names = { keeps: "Client gets", discount: "Discount", ads: "Ads (with GST)" };
+  box.innerHTML = `<header><div><h3>${esc(wsName(x))}</h3><small class="muted">${apApp(x.platform)} ${esc(x.client)} · ${apDay(x.from)} to ${apDay(x.till)} · food worth ${apMoney(week)} a week</small></div><button type="button" class="btn light" id="wsShut">Close</button></header>
+    <div class="ws-in"><div id="wsNowBar"></div>
+      <p class="ws-hold"><b>Keep the same:</b> ${Object.entries(names).map(([k, l]) => `<label><input type="radio" name="wsHold" value="${k}" ${k === p.hold ? "checked" : ""}> ${l}</label>`).join("")}</p>
+      ${Object.entries(names).map(([k, l]) => `<div class="ws-slide" data-part="${k}"><span>${l}</span><input type="range" min="0" max="${WS_MAX[k]}" step="0.5" aria-label="${l}, out of ₹100"><output></output></div>`).join("")}
+      <div id="wsSays"></div>
+      <p class="muted ws-note">${x.exact ? `App fees are exact for ${x.exact} of the ${x.days} days, from paid statements. The rest use` : "App fees use"} this outlet's own rate from ${plural(x.paid_orders, "paid order")}, up to ${apDay(x.paid_till)}.</p>
+      ${x.apart.length ? `<p class="muted ws-note"><b>Also in its latest paid statements, not counted above:</b> ${x.apart.map((a) => `${esc(a.label)} ${apMoney(a.amount)}`).join(" · ")}</p>` : ""}
+      <button type="button" class="btn light" id="wsReset">Back to today's split</button></div>`;
+  const draw = (moving) => {
+    const now = p.now, after = 100 - now.discount, fees = after * p.rate, get = (now.keeps * week) / 100, had = (was.keeps * week) / 100, changed = ["discount", "ads", "keeps"].some((k) => Math.abs(now[k] - was[k]) >= 0.05);
+    const share = (k) => (k === "fees" ? (fees * x.fees) / (x.fees + x.other || 1) : k === "other" ? (fees * x.other) / (x.fees + x.other || 1) : now[k]);
+    box.querySelector("#wsNowBar").innerHTML = `${wsBar(share)}<div class="ws-key">${WS_PARTS.map(([k, l]) => `<span><i class="${k}"></i>${l} <b>${wsPct(share(k))}</b></span>`).join("")}</div>`;
+    box.querySelectorAll(".ws-slide").forEach((r) => {
+      const k = r.dataset.part, i = r.querySelector("input"), diff = now[k] - was[k];
+      i.disabled = p.hold === k;
+      if (moving !== i) i.value = now[k];
+      r.classList.toggle("held", p.hold === k);
+      r.querySelector("output").innerHTML = `<b>${wsPct(now[k])}</b> ${apMoney((now[k] * week) / 100)} a week${Math.abs(diff) >= 0.05 ? `<small>${diff > 0 ? "+" : "−"}${wsPct(Math.abs(diff))} · was ${wsPct(was[k])}</small>` : ""}`;
+    });
+    const says = box.querySelector("#wsSays");
+    if (!changed) { says.innerHTML = '<p class="muted">Move a slider to see what changes.</p>'; return; }
+    const need = get > 0 ? 100 * (had / get - 1) : null, past = wsPast(x, p);
+    // the new ad money is a fixed amount: extra orders bring food, and the discount, fees and tax that go with it
+    const grown = past.log === null ? null : Math.exp(past.log), then = grown === null ? null : (week * grown * after * (1 - p.rate)) / 100 - (now.ads * week) / 100;
+    says.innerHTML = `<ul class="ws-says"><li><b>If sales stay the same,</b> the client gets ${apMoney(get)} a week, ${Math.abs(get - had) < 1 ? "the same as today" : `against ${apMoney(had)} today`}.</li>
+      ${Math.abs(get - had) < 1 ? "" : need === null || had <= 0 ? "" : `<li><b>To leave the client with the same money,</b> food sold ${need > 0 ? `must grow by ${wsPct(need)}` : `could fall by ${wsPct(-need)}`}.</li>`}
+      <li><b>Will sales change?</b> ${grown === null ? `We can't tell from this outlet's past. ${past.notes.map(esc).join(" ")}` : `Its earlier weeks point to about ${wsPct(Math.abs(100 * (grown - 1)))} ${grown >= 1 ? "more" : "fewer"} orders, which would leave the client ${apMoney(then)} a week. This is an estimate from ${x.past.weeks} weeks, not a promise.`}</li></ul>`;
+  };
+  box.querySelector("#wsShut").addEventListener("click", () => box.close());
+  box.querySelector("#wsReset").addEventListener("click", () => { p.now = { ...was }; draw(); });
+  box.querySelectorAll('[name="wsHold"]').forEach((r) => r.addEventListener("change", () => { Object.assign(p, { hold: r.value, now: { ...was } }); draw(); }));
+  box.querySelectorAll(".ws-slide input").forEach((i) => {
+    i.addEventListener("input", () => { p.now = wsSolve(p, i.closest(".ws-slide").dataset.part, Number(i.value)); draw(i); });
+    i.addEventListener("change", () => draw());  // let go: the handle goes back to where the split stopped
+  });
+  draw();
+  if (!box.open) box.showModal();
 }
 
 // monthly net sales targets by res ID, divided over the days by weekday, against what was sold
@@ -5407,6 +5565,7 @@ function drawTargets(body, d) {
 
 async function renderPortfolio(page) {
   if (portfolioPage.tab === "targets") return renderTargets(page);
+  if (portfolioPage.tab === "wallet") return renderWallet(page);
   const dining = pfDining();
   page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">${dining ? "Dine-in sales on Zomato District, every client on one sheet." : "Every client on one sheet."} Click a day to compare it.</p>
       <details class="muted"><summary>How to read this</summary><p>Every client on one sheet, a column for each day. Click a day to compare it with the same day last week, the same date last month, and the week and month so far (weeks run Monday to Sunday). Week on week sets the week so far against the same days last week; month on month sets the month so far against the same dates last month. A * means a day or two is missing on one side (hover to see); with more missing, a dash is shown. Press Weeks to see every week of the month, each against the week before it.

@@ -43,7 +43,7 @@ from apps.competition import menu_changes_api
 from apps.competition import menu_report
 from apps.competition import price_compare
 from apps.activity import api as activity
-from apps.consult import action_points
+from apps.consult import action_points, wallet
 from apps.consult import api as consult
 from apps.consult import menu_api as consult_menu
 from apps.consult import leads_api as consult_leads
@@ -86,6 +86,7 @@ api = [
     path("staff/consultations/settings", consult.settings_view),
     path("staff/consultations/advice", consult.advice),
     path("staff/action-points", action_points.all_action_points),
+    path("staff/wallet-share", wallet.wallet_share),
     path("staff/brands/<int:brand_id>/action-points", action_points.action_points),
     path("staff/report-opens", report_opens.report_opens),
     path("staff/portfolio", portfolio.portfolio),
