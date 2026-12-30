@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 
-from django.db import connection
+from django.db import connection, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
@@ -32,6 +32,7 @@ from .portfolio import _SQL, month_days, read_filter
 
 APPS = ("zomato", "swiggy")
 HISTORY_DAYS = 56
+MAX_LATE = 3  # days an app's figures may lag: until then a day without them is "not in yet"
 MIN_DAYS_TO_GUESS = 5  # a likely month end from fewer days would be a guess
 
 
@@ -100,6 +101,21 @@ def _add(rows: list[dict], n: int) -> dict:
     return out
 
 
+def both_apps(sales: list[dict], recent: list[dict], over: list[date]) -> tuple[dict, int]:
+    """One outlet's days on its apps as one: ({day: net sales}, days on which an app had none). over: the days of the month that are over.
+    A day an app is still late with is left out whole, or one app's sales would stand against the target of both; an older gap is just missing.
+    An app that sold nothing this month nor in the last weeks before it is not waited for."""
+    apps = [s for s, r in zip(sales, recent) if s or r]
+    out, missing = {}, 0
+    for i, d in enumerate(over):
+        have = [s[d] for s in apps if d in s]
+        whole = bool(apps) and len(have) == len(apps)
+        missing += not whole
+        if have and (whole or len(over) - i > MAX_LATE):
+            out[d] = sum(have)
+    return out, missing
+
+
 def build(month: date, today: date | None = None, platform: str | None = None, only: set[int] | None = None) -> dict:
     today = today or timezone.localdate()
     days = month_days(month)
@@ -123,13 +139,19 @@ def build(month: date, today: date | None = None, platform: str | None = None, o
                if wanted(t.outlet_id, t.platform_id)]
     clients: dict = {}
     for t in targets:
-        k = (t.outlet_id, t.platform_id)
-        per_day = spread(float(t.amount), days, _shape([history[k]]) if k in history else None, shared)
-        actual = [sales[k].get(d) if k in sales else None for d in days]
+        ks = [(t.outlet_id, a) for a in ([t.platform_id] if t.platform_id else APPS)]
+        past = defaultdict(float)
+        for k in ks:
+            for d, v in history.get(k, {}).items():
+                past[d] += v
+        per_day = spread(float(t.amount), days, _shape([past]) if past else None, shared)
+        recent = [{d: v for d, v in history.get(k, {}).items() if d >= history_end - timedelta(days=14)} for k in ks]
+        got, missing = both_apps([sales.get(k, {}) for k in ks], recent, days[:elapsed])
+        actual = [got.get(d) for d in days]
         o, c = t.outlet, t.outlet.brand.client
         entry = clients.setdefault(c.id, {"id": c.id, "name": c.name, "outlets": {}})["outlets"].setdefault(o.id, {"id": o.id, "name": o.display_name, "rows": []})
         entry["rows"].append({"target": per_day, "actual": actual, "counted": [x if a is not None else 0.0 for x, a in zip(per_day, actual)],
-                              "missing": sum(a is None for a in actual[:elapsed])})
+                              "missing": missing})
     n, everything, out = len(days), [], []
     done = lambda r: {**progress(r["target"], r["counted"], r["actual"], elapsed), "missing": r["missing"]}
     for c in sorted(clients.values(), key=lambda c: c["name"].lower()):
@@ -137,9 +159,9 @@ def build(month: date, today: date | None = None, platform: str | None = None, o
         everything += rows
         out.append({"id": c["id"], "name": c["name"], **done(_add(rows, n)),
                     "outlets": sorted(({"id": o["id"], "name": o["name"], **done(_add(o["rows"], n))} for o in c["outlets"].values()), key=lambda o: o["name"].lower())})
-    have = {(t.outlet_id, t.platform_id) for t in targets}
+    have = {(t.outlet_id, a) for t in targets for a in ([t.platform_id] if t.platform_id else APPS)}
     return {"month": month.isoformat()[:7], "days": [d.isoformat() for d in days], "elapsed": elapsed, "clients": out,
-            "total": done(_add(everything, n)) if everything else None, "no_target": sum(wanted(*k) and k not in have for k in sales)}
+            "total": done(_add(everything, n)) if everything else None, "no_target": len({k[0] for k in sales if wanted(*k) and k not in have})}
 
 
 # ---------- the sheet ----------
@@ -260,15 +282,26 @@ def targets(request):
     return Response({**store(found), "blank": blank, "problems": problems})
 
 
+@transaction.atomic
 def store(found: dict) -> dict:
-    """Save {(outlet id, app, month): amount}; 0 removes a target."""
+    """Save {(outlet id, app or None for both together, month): amount}; 0 removes a target.
+    An outlet has one target for both apps or one per app, never the two: what comes in replaces the other kind."""
     removed = 0
+    both = {(o, m): v for (o, a, m), v in found.items() if a is None}
+    found = {k: v for k, v in found.items() if k[1]}
+    keep_both = [SalesTarget(outlet_id=o, platform_id=None, month=m, amount=v, updated_at=timezone.now()) for (o, m), v in both.items() if v]
+    for (outlet_id, m), amount in both.items():
+        gone = SalesTarget.objects.filter(outlet_id=outlet_id, month=m).delete()[0]
+        removed += bool(gone and not amount)
+    SalesTarget.objects.bulk_create(keep_both)
     for (outlet_id, app, m), amount in found.items():
         if not amount:
             removed += SalesTarget.objects.filter(outlet_id=outlet_id, platform_id=app, month=m).delete()[0]
     keep = [SalesTarget(outlet_id=o, platform_id=a, month=m, amount=v, updated_at=timezone.now()) for (o, a, m), v in found.items() if v]
     SalesTarget.objects.bulk_create(keep, update_conflicts=True, unique_fields=["outlet", "platform", "month"], update_fields=["amount", "updated_at"])
-    return {"saved": len(keep), "removed": removed, "months": sorted({t.month.isoformat()[:7] for t in keep})}
+    for t in keep:
+        SalesTarget.objects.filter(outlet_id=t.outlet_id, month=t.month, platform__isnull=True).delete()
+    return {"saved": len(keep) + len(keep_both), "removed": removed, "months": sorted({t.month.isoformat()[:7] for t in [*keep, *keep_both]})}
 
 
 @api_view(["GET"])

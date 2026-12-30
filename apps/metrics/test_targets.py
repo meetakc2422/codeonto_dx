@@ -159,6 +159,37 @@ class Page(TestCase):
         for c in d["clients"]:  # Beta has no history: the shared pattern
             self.assertAlmostEqual(c["days"][1][0] / c["days"][3][0], 2, places=2)
 
+    def test_one_target_for_both_apps(self):
+        SalesTarget.objects.create(outlet=self.a, month=JAN, amount=310000)
+        for d in range(1, 11):
+            if d != 2:  # an old gap of one app is just missing
+                self.sold(self.a, "zomato", date(2027, 1, d), 6000)
+            if d < 10:  # Swiggy's last day is late: that day waits for it
+                self.sold(self.a, "swiggy", date(2027, 1, d), 4000)
+        d = targets.build(JAN, today=date(2027, 1, 11))
+        a = d["clients"][0]
+        self.assertEqual((a["target"], a["sold"], a["due"], a["missing"], a["last_sold"]), (310000, 84000, 90000, 2, None))
+        self.assertEqual((a["pct"], d["no_target"], len(a["outlets"])), (93.3, 0, 1))
+
+    def test_an_app_an_outlet_is_not_on_is_not_waited_for(self):
+        SalesTarget.objects.create(outlet=self.a, month=JAN, amount=310000)
+        self.sold(self.a, "swiggy", date(2026, 11, 20), 500)  # stopped there long ago
+        for d in (1, 2):
+            self.sold(self.a, "zomato", date(2027, 1, d), 10000)
+        a = targets.build(JAN, today=date(2027, 1, 3))["clients"][0]
+        self.assertEqual((a["sold"], a["pct"], a["missing"]), (20000, 100, 0))
+        self.sold(self.a, "swiggy", date(2026, 12, 30), 500)  # still sells there: its January is only late
+        a = targets.build(JAN, today=date(2027, 1, 3))["clients"][0]
+        self.assertEqual((a["sold"], a["missing"]), (None, 2))
+
+    def test_an_outlet_has_one_kind_of_target(self):
+        SalesTarget.objects.create(outlet=self.a, month=JAN, amount=5)
+        self.upload(("Zomato", "111", "Jan 2027", 700))
+        self.assertEqual(self.saved(), {("A", "zomato"): 700})
+        targets.store({(self.a.id, None, JAN): 900})
+        self.assertEqual(self.saved(), {("A", None): 900})
+        self.assertEqual((targets.store({(self.a.id, None, JAN): 0})["removed"], self.saved()), (1, {}))
+
     def test_team_filter_and_staff_only(self):
         self.upload(("Zomato", "111", "Jan 2027", 1000), ("Zomato", "333", "Jan 2027", 1000))
         with mock.patch("django.utils.timezone.localdate", return_value=date(2027, 1, 5)):

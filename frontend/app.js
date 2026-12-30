@@ -4979,7 +4979,7 @@ function pfTabClicks(page) {
 }
 
 // monthly net sales targets by res ID, divided over the days by weekday, against what was sold
-const targetPage = { by: "brand", q: "", only: "", shown: new Set(), sort: { key: "pace", dir: 1 }, brandResult: null, month: "", platform: "", open: new Set(), days: new Set(), result: null, ask: 0 };
+const targetPage = { by: "brand", q: "", only: "", shown: new Set(), sort: { key: "pace", dir: 1 }, brandResult: null, month: "", open: new Set(), days: new Set(), result: null, ask: 0 };
 const tgBy = () => `<div class="seg">${[["brand", "By brand"], ["outlet", "By outlet"]].map(([k, l]) => `<button class="btn ${k === targetPage.by ? "blue" : "light"}" data-tgby="${k}">${l}</button>`).join("")}</div>`;
 const tgTeams = () => `<select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>`;
 // Safari has no month picker, it shows "2026-12" as plain text: a list of months instead
@@ -5156,11 +5156,10 @@ async function renderTargets(page) {
   const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   if (!targetPage.month) targetPage.month = ym(new Date());
   if (targetPage.by === "brand") return renderBrandTargets(page);
-  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Each outlet's monthly net sales target, divided over the days, and how much of it is reached.</p>
+  page.innerHTML = `<div class="page-head"><div><h2>Client portfolio</h2><p class="muted">Each outlet's monthly net sales target, Zomato and Swiggy together, divided over the days, and how much of it is reached.</p>
       <details class="muted"><summary>How to read this</summary><p>Press Download target format, fill in the months on the sheet By outlet and upload it. The month is divided by weekday: a Monday gets less than a Saturday, following how each outlet and all outlets together sold in the 8 weeks before the month. The days add up to the month's target.
-      Net sales is the same figure as in Delivery. Today is not counted until it is over. A day whose sales are not in yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
+      Net sales is the same figure as in Delivery. Today is not counted until it is over. A day that Zomato or Swiggy has not sent yet is left out of the percentage and taken as on target for what is still needed. "Needed per day" is the average for the days left; the day by day view shows it for each day.</p></details></div>${pfTabs("targets")}</div>
     <div class="act-pick act-bar">${tgBy()}${tgMonths()}
-      <div class="seg">${[["", "Both"], ["zomato", "Zomato"], ["swiggy", "Swiggy"]].map(([k, l]) => `<button class="btn ${k === targetPage.platform ? "blue" : "light"}" data-tgplat="${k}">${l}</button>`).join("")}</div>
       <select id="tgTeam" class="pf-metric">${[["", "All teams"], ...TEAMS.map(([k, l]) => [k, `${l} team`]), ["none", "No team yet"]].map(([k, l]) => `<option value="${k}" ${k === portfolioPage.team ? "selected" : ""}>${l}</option>`).join("")}</select>
       ${tgFormatBtn}
       <button class="btn blue" id="tgUp">Upload targets</button><input type="file" id="tgFile" accept=".xlsx" hidden></div>
@@ -5169,7 +5168,6 @@ async function renderTargets(page) {
   const again = () => renderPortfolio(page).catch((err) => toast(userMessage(err)));
   page.querySelector("#tgMonth").addEventListener("change", (e) => { if (e.target.value) { targetPage.month = e.target.value; targetPage.result = null; again(); } });
   page.querySelectorAll("[data-tgby]").forEach((b) => b.addEventListener("click", () => { targetPage.by = b.dataset.tgby; again(); }));
-  page.querySelectorAll("[data-tgplat]").forEach((b) => b.addEventListener("click", () => { targetPage.platform = b.dataset.tgplat; again(); }));
   page.querySelector("#tgTeam").addEventListener("change", (e) => {
     portfolioPage.team = e.target.value;
     portfolioPage.options.filter((c) => !pfInTeam(c)).forEach((c) => c.brands.forEach((b) => b.outlets.forEach((o) => portfolioPage.pick.delete(o.id))));
@@ -5196,7 +5194,7 @@ async function renderTargets(page) {
   const body = page.querySelector("#tgBody"), ask = ++targetPage.ask;
   body.innerHTML = '<div class="card"><p class="muted">Loading…</p></div>';
   let d;
-  try { d = await api("/staff/targets", { month: targetPage.month, platform: targetPage.platform, team: portfolioPage.team }); }
+  try { d = await api("/staff/targets", { month: targetPage.month, team: portfolioPage.team }); }
   catch (err) { if (ask === targetPage.ask) body.innerHTML = `<div class="card empty-state"><h3>Couldn't load this</h3><p>${esc(userMessage(err))}</p></div>`; return; }
   if (ask === targetPage.ask && body.isConnected) drawTargets(body, d);
 }
@@ -5225,7 +5223,7 @@ function drawTargets(body, d) {
       return `<tr><td class="pf-name pf-can" data-tgopen="${c.id}"><button class="pf-tog" aria-expanded="${open}" aria-label="Show outlets">${open ? "▾" : "▸"}</button><b>${esc(c.name)}</b>${daysBtn(k)}</td>${cells(c)}</tr>${targetPage.days.has(k) ? strip(c) : ""}
         ${open ? c.outlets.map((o) => `<tr class="pf-outlet"><td class="pf-name pf-oname"><span>${esc(o.name)}</span>${daysBtn(`o${o.id}`)}</td>${cells(o)}</tr>${targetPage.days.has(`o${o.id}`) ? strip(o) : ""}`).join("") : ""}`;
     }).join("");
-    body.innerHTML = `${d.no_target ? `<p class="muted">${d.no_target} res ID${d.no_target === 1 ? " has" : "s have"} sales this month but no target, and ${d.no_target === 1 ? "is" : "are"} not counted here.</p>` : ""}
+    body.innerHTML = `${d.no_target ? `<p class="muted">${d.no_target} outlet${d.no_target === 1 ? " has" : "s have"} sales this month but no target, and ${d.no_target === 1 ? "is" : "are"} not counted here.</p>` : ""}
       <div class="pf-wrap"><table class="pf-table tg-table"><thead><tr><th class="pf-name">Client</th><th>${esc(month)} target</th><th>Target so far${last ? `<small>till ${esc(last)}</small>` : ""}</th><th>Net sales so far</th><th>Reached</th>
       ${d.elapsed ? `<th>Target<small>${esc(last)}</small></th><th>Net sales<small>${esc(last)}</small></th><th>Reached<small>${esc(last)}</small></th>` : ""}${over ? "" : "<th>Needed per day<small>for the days left</small></th><th>Likely month end</th>"}</tr></thead>
       <tbody>${rows}<tr class="pf-total"><td class="pf-name">All clients (${d.clients.length})${daysBtn("all")}</td>${cells(d.total)}</tr>${targetPage.days.has("all") ? strip(d.total) : ""}</tbody></table></div>`;

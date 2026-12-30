@@ -154,17 +154,18 @@ class EazyDinerOutlet(models.Model):
 
 
 class SalesTarget(models.Model):
-    """The net sales we want from one outlet on one app in one month, from the sheet staff upload in Client portfolio (targets.py)."""
+    """The net sales we want from one outlet in one month, from the sheet staff upload in Client portfolio (targets.py): Zomato and Swiggy together, or on one app when platform is set."""
 
     outlet = models.ForeignKey("outlets.BrandOutlet", on_delete=models.CASCADE, related_name="sales_targets")
-    platform = models.ForeignKey("masters.Platform", on_delete=models.PROTECT, related_name="+", db_column="platform")
+    platform = models.ForeignKey("masters.Platform", on_delete=models.PROTECT, null=True, blank=True, related_name="+", db_column="platform", help_text="Empty = both apps together")
     month = models.DateField(help_text="The first day of the month")
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "sales_targets"
-        constraints = [models.UniqueConstraint(fields=["outlet", "platform", "month"], name="uniq_sales_target")]
+        constraints = [models.UniqueConstraint(fields=["outlet", "platform", "month"], name="uniq_sales_target"),
+                       models.UniqueConstraint(fields=["outlet", "month"], condition=models.Q(platform__isnull=True), name="uniq_sales_target_both_apps")]
         indexes = [models.Index(fields=["month"])]
 
 
