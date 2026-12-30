@@ -5,7 +5,11 @@ Zomato builds the dining payout statement as an Excel report and emails it, so t
   2. wait for the email in the mailbox the report is sent to, and download the attachment,
   3. read its "Transactions summary" sheet and save one row per bill.
 
-Run:  python run.py zomato dining_payouts --account codeonto --res-id 111,222 --start 2026-07-01 --end 2026-11-18
+Run:  python run.py zomato dining_payouts --account main
+      Every day, for every mapped Zomato id marked as dining: the bills of the last DINING_REPORT_LOOKBACK_DAYS days (default 10) up to
+      yesterday, which is where the daily dining sales come from. What was read for which outlet is kept in dining_report_reads, so a
+      day without bills can be told from a day not read.
+      python run.py zomato dining_payouts --account paras --res-id 111,222 --start 2026-07-01 --end 2026-11-18
       A long range is split into windows of DINING_REPORT_DAYS (default 92, about a quarter), one email per window.
 Load a report you already have, without asking Zomato again:
       python -m zomato.dining_payouts load path/to/Consolidated_payout_report.xlsx [--res-id 111,222]
@@ -20,26 +24,34 @@ Load a report you already have, without asking Zomato again:
 import email
 import imaplib
 import os
+import random
 import re
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timedelta
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
 import requests
 
-from core import config as cfg, db
+from core import alerts, config as cfg, db
 from core.common import ConfigError, log, require_env
 
 from .outlets import _cookies
 
 SITE = cfg.text("ZOMATO_ORIGIN", "https://www.zomato.com")
-GENERATE_URL = f"{SITE}/dining-gw/merchant/web/payouts/soa-report/multi-outlet/generate?service_type=dine_out"
+GENERATE_URL = cfg.text("ZOMATO_DINING_REPORT_URL", "https://api.zomato.com/dining-gw/merchant/web/payouts/soa-report/multi-outlet/generate?service_type=dine_out")
+FILTERS_URL = cfg.text("ZOMATO_DINING_OUTLETS_URL", f"{SITE}/dining-gw/merchant/web/filters/get")
 SUBJECT = "Consolidated payout report"
 WINDOW_DAYS = cfg.integer("DINING_REPORT_DAYS", 92)
+LOOKBACK_DAYS = cfg.integer("DINING_REPORT_LOOKBACK_DAYS", 10)
+OUTLETS_PER_REPORT = cfg.integer("DINING_REPORT_OUTLETS", 500)
+ASK_PAUSE_SEC = cfg.numbers("DINING_REPORT_PAUSE_SEC", "10,20")
+IST = timezone(timedelta(hours=5, minutes=30))
+INFO_SHEET, INFO_HEADER = "Outlet info", "res id"
 SHEET = "Transactions summary"
 HEADER_ROW = 7  # the column names sit on the 7th row of the sheet
 
@@ -82,6 +94,43 @@ def _when(v):
     return None
 
 
+def _ist(v):
+    """A bill's time: the report writes Indian time without saying so, and the database may think in another zone."""
+    at = _when(v)
+    return at.replace(tzinfo=IST) if at and at.tzinfo is None else at
+
+
+def report_outlets(path: str) -> set[str]:
+    """The Zomato ids a report covers (its 'Outlet info' sheet): an outlet without a single bill is listed there too."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(path, read_only=True, data_only=True)
+    out, col = set(), None
+    for row in wb[INFO_SHEET].iter_rows(values_only=True) if INFO_SHEET in wb.sheetnames else ():
+        names = [_str(c).lower() for c in row]
+        if col is None:
+            col = names.index(INFO_HEADER) if INFO_HEADER in names else None
+        elif len(row) > col and _id(row[col]).isdigit():
+            out.add(_id(row[col]))
+    wb.close()
+    return out
+
+
+def report_period(path: str) -> tuple[date, date] | None:
+    """The dates a report was asked for ('Report period' on its Summary sheet, 2026-10-21 - 2026-11-18)."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(path, read_only=True, data_only=True)
+    found = None
+    for row in wb["Summary"].iter_rows(values_only=True, max_row=10) if "Summary" in wb.sheetnames else ():
+        m = re.search(r"(\d{4}-\d{2}-\d{2}) - (\d{4}-\d{2}-\d{2})", " ".join(_str(c) for c in row)) if any("report period" in _str(c).lower() for c in row) else None
+        if m:
+            found = date.fromisoformat(m[1]), date.fromisoformat(m[2])
+            break
+    wb.close()
+    return found
+
+
 def parse_report(path: str) -> list[dict]:
     """One dict per bill from the report's 'Transactions summary' sheet."""
     from openpyxl import load_workbook
@@ -103,7 +152,7 @@ def parse_report(path: str) -> list[dict]:
         if not tx or not rid or r.get("s.no.") in (None, ""):
             continue
         out.append({
-            "res_id": rid, "transaction_id": tx, "occurred_at": _when(r.get("date and time")),
+            "res_id": rid, "transaction_id": tx, "occurred_at": _ist(r.get("date and time")),
             "transaction_type": _str(r.get("transaction type")), "kind": _str(r.get("type")),
             "bill_amount": _num(r.get("bill amount")), "cover_charge": _num(r.get("cover charge")),
             "discount_type": _str(r.get("discount type")), "instant_discount": _num(r.get("instant discount")),
@@ -191,6 +240,15 @@ def save(rows: list[dict], only: set[str] | None = None) -> int:
     return len(unique)
 
 
+def save_reads(res_ids: set[str], start: date, end: date) -> None:
+    """Note that every bill of these outlets from start to end is in the database now."""
+    if not res_ids:
+        return
+    with db.transaction() as cur:
+        cur.executemany("""INSERT INTO dining_report_reads (res_id, day, read_at) SELECT %s, d::date, now() FROM generate_series(%s::date, %s::date, '1 day') d
+                           ON CONFLICT (res_id, day) DO UPDATE SET read_at = EXCLUDED.read_at""", [(r, start, end) for r in sorted(res_ids)])
+
+
 # ---- asking Zomato for the report, and fetching it from the mailbox ---------------------------------------------
 
 def _mailbox():
@@ -200,23 +258,55 @@ def _mailbox():
     return user, pw, os.getenv("DINING_REPORT_IMAP_HOST", "imap.secureserver.net")
 
 
-def trigger(cookies: dict, res_ids: list[str], start: str, end: str, recipient: str) -> bool:
-    csrf = cookies.get("csrf", "")
-    headers = {
-        "Content-Type": "application/json", "Accept": "application/json, text/plain, */*", "Origin": SITE,
+class SessionOver(PermissionError):
+    """Zomato no longer accepts this login's session."""
+
+
+class Blocked(Exception):
+    """Zomato said to slow down (429) or shut the door (403, or a web page instead of an answer): nothing more is asked in this run."""
+
+
+def _headers(cookies: dict, res_id: str) -> dict:
+    return {
+        "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Origin": SITE,
         "User-Agent": cfg.user_agent(), "x-zomato-app-version": "2", "x-client-id": "zomato_web_merchant",
-        "x-zomato-csrft": csrf, "x-zomato-zdcsrf-token": cookies.get("__Host-zdcsrft", ""),
+        "x-zomato-csrft": cookies.get("csrf", ""), "x-zomato-zdcsrf-token": cookies.get("__Host-zdcsrft", ""),
         "Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items()),
-        "Referer": f"{SITE}/partners/go-out/dining/payouts/consolidated-statement?resId={res_ids[0]}",
+        "Referer": f"{SITE}/partners/go-out/dining/payouts/consolidated-statement?resId={res_id}",
     }
-    body = {"res_ids": [str(r) for r in res_ids], "recipient_email_id": recipient, "start_date": start, "end_date": end, "res_id": int(res_ids[0])}
-    resp = requests.post(GENERATE_URL, headers=headers, json=body, timeout=cfg.http_timeout())
-    if resp.status_code in (401, 403):
-        raise PermissionError("Zomato web login refused the dining report request; refresh this account's session")
+
+
+def _answer(resp) -> dict:
+    if resp.status_code == 401:
+        raise SessionOver("Zomato session expired")
+    if resp.status_code in (403, 429):
+        raise Blocked(f"Zomato answered {resp.status_code}")
     try:
-        ok = resp.status_code == 200 and resp.json().get("status") == "success"
+        body = resp.json()
     except ValueError:
-        ok = False
+        if resp.status_code >= 500:
+            return {}
+        raise Blocked(f"Zomato sent a web page instead of an answer ({resp.status_code})")
+    return body if resp.status_code == 200 and isinstance(body, dict) else {}
+
+
+def login_outlets(cookies: dict, res_id: str) -> set[str]:
+    """The dining outlets this login has, in one request: the outlet picker of the partner site's payouts page."""
+    resp = requests.get(FILTERS_URL, params={"res_id": res_id, "service_type": "dine_out"}, headers=_headers(cookies, res_id), timeout=cfg.http_timeout())
+    out = set()
+    for group in _answer(resp).get("filters") or []:
+        for sub in (group.get("sub_filters") or []) if group.get("filter_key") == "entity" else []:
+            for entity in (sub.get("entities") or []) if sub.get("filter_key") == "res_id" else []:
+                ids = entity.get("res_id")
+                out |= {_id(x) for x in (ids if isinstance(ids, list) else [ids]) if _id(x)}
+    return out
+
+
+def trigger(cookies: dict, res_ids: list[str], start: str, end: str, recipient: str) -> bool:
+    """Ask for one report. Never repeated on a failure: Zomato may have taken the request, and repeats are what gets a login blocked."""
+    body = {"res_ids": [str(r) for r in res_ids], "recipient_email_id": recipient, "start_date": start, "end_date": end, "res_id": int(res_ids[0])}
+    resp = requests.post(GENERATE_URL, headers={**_headers(cookies, res_ids[0]), "Content-Type": "application/json"}, json=body, timeout=cfg.http_timeout())
+    ok = _answer(resp).get("status") == "success"
     if not ok:
         log.warning("zomato dining_payouts: Zomato did not accept the %s to %s report (%s %s)", start, end, resp.status_code, resp.text[:200])
     return ok
@@ -264,7 +354,8 @@ def fetch_reports(since: datetime, expected: int, wait_sec: int = 30, tries: int
             log.warning("zomato dining_payouts: mailbox check %s/%s failed: %s", attempt, tries, e)
         if len(saved) >= expected:
             return saved
-        time.sleep(wait_sec)
+        if attempt < tries:
+            time.sleep(wait_sec)
     return saved
 
 
@@ -277,35 +368,125 @@ def windows(start: date, end: date) -> list[tuple[str, str]]:
     return out
 
 
-def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
-    require_env("CODEONTO_DATABASE_URL")
+def _stores(accounts: list[str]) -> dict[str, list[str]]:
+    """{login label: [res ids]}: the outlets to ask for. Those named with --res-id go to the first login, as they always did; otherwise every
+    mapped Zomato id marked as dining, with the login it was found under when that one is in this run, else the first."""
     only = cfg.only_res_ids()
-    if not only:
-        log.error("zomato dining_payouts: pass --res-id with the dining outlets (this report is per outlet)")
-        return False
-    start, end = cfg.date_range(date.today() - timedelta(days=150), date.today() - timedelta(days=1))
-    user, _, _ = _mailbox()
+    if only:
+        return {accounts[0]: sorted(only)}
+    out = defaultdict(list)
     with db.transaction() as cur:
-        acc = db.get_account(cur, "zomato", accounts[0])
-    cookies = _cookies(db.load_credentials(acc))
-    started, expected = datetime.now().astimezone(), 0
-    for s, e in windows(start, end):
-        if trigger(cookies, sorted(only), s, e, user):
-            expected += 1
-            log.info("zomato dining_payouts: asked Zomato for %s to %s (%d outlets)", s, e, len(only))
-        time.sleep(10)
-    if not expected:
-        return False
-    files = fetch_reports(started, expected)
-    saved = 0
+        label = {db.get_account(cur, "zomato", a)["id"]: a for a in accounts}
+        cur.execute("""SELECT DISTINCT bo.zomato_res_id AS res_id, z.account_id FROM brand_outlets bo JOIN zomato_outlets z ON z.res_id = bo.zomato_res_id
+                       WHERE bo.is_active AND z.is_active AND z.is_dining ORDER BY 1""")
+        for r in cur.fetchall():
+            out[label.get(r["account_id"], accounts[0])].append(str(r["res_id"]))
+    return dict(out)
+
+
+def _already_read(day: date) -> set[str]:
+    with db.transaction() as cur:
+        cur.execute("SELECT res_id FROM dining_report_reads WHERE day = %s", (day,))
+        return {str(r["res_id"]) for r in cur.fetchall()}
+
+
+def _take(files: list[str], wanted: set[str], end: date, today: date) -> tuple[set[str], int]:
+    """Save the bills of these reports. Returns the outlets that now have every bill up to `end`, and how many bills were saved."""
+    read, saved = set(), 0
     for f in files:
         rows = parse_report(f)
-        n = save(rows, only)
-        ads = save_ads(parse_ads(f), only)
+        n = save(rows, wanted)
+        ads = save_ads(parse_ads(f), wanted)
         saved += n
+        covered, period = report_outlets(f) & wanted, report_period(f)
+        if period:  # noted only after its bills are saved, and never for today, which is not over
+            save_reads(covered, period[0], min(period[1], today - timedelta(days=1)))
+            if period[1] >= end:
+                read |= covered
         log.info("zomato dining_payouts: %s: %d of its %d bills and %d ad lines are for these outlets", os.path.basename(f), n, len(rows), ads)
-    log.info("zomato dining_payouts: %d reports of %d expected, %d bills saved", len(files), expected, saved)
-    return len(files) >= expected
+    return read, saved
+
+
+def _pause() -> None:
+    time.sleep(random.uniform(*ASK_PAUSE_SEC))
+
+
+def run_all(accounts: list[str], headless: bool = False, force: bool = False) -> bool:
+    """Few requests on purpose: per login one to see its outlets and one for the report (up to OUTLETS_PER_REPORT outlets each). A later run
+    the same day asks only for outlets still without yesterday, after looking for a mail that came late. A block ends the run at once."""
+    require_env("CODEONTO_DATABASE_URL")
+    today = datetime.now(IST).date()
+    named = bool(cfg.only_res_ids())
+    start, end = cfg.date_range(today - timedelta(days=150 if named else LOOKBACK_DAYS), today - timedelta(days=1))
+    daily = not force and not named and not cfg.text("BACKFILL_FROM") and not cfg.text("BACKFILL_TO")
+    user, _, _ = _mailbox()
+    stores = _stores(accounts)
+    if not stores:
+        log.warning("zomato dining_payouts: no active Zomato ids marked as dining are mapped to stores")
+        return True
+    wanted = {r for ids in stores.values() for r in ids}
+    read, saved = set(), 0
+    if daily:
+        read = _already_read(end) & wanted
+        if wanted - read:
+            late = fetch_reports(datetime.combine(today, datetime.min.time(), IST), expected=1, tries=1)
+            got, saved = _take(late, wanted, end, today)
+            read |= got
+        if not wanted - read:
+            log.info("zomato dining_payouts: all %d outlets already have their bills up to %s", len(wanted), end)
+            return True
+
+    started, expected, not_ours, ok = datetime.now().astimezone(), 0, set(), True
+    for account, ids in stores.items():
+        ids = [r for r in ids if r not in read]
+        if not ids:
+            continue
+        try:
+            with db.transaction() as cur:
+                cookies = _cookies(db.load_credentials(db.get_account(cur, "zomato", account)))
+            has = login_outlets(cookies, ids[0])
+            if not has:
+                ok = False
+                log.error("zomato dining_payouts (login %s): Zomato gave no list of outlets; nothing asked", account)
+                alerts.incident(f"Zomato dining outlets not readable: {account}", "The partner site's outlet list came back empty, so no report was asked for",
+                                "Check that the login opens the dining payouts page; if it does, Zomato changed the format of the list.")
+                continue
+            not_ours |= set(ids) - has
+            ids = [r for r in ids if r in has]
+            for s, e in windows(start, end) if ids else ():
+                for i in range(0, len(ids), OUTLETS_PER_REPORT):
+                    part = ids[i:i + OUTLETS_PER_REPORT]
+                    _pause()
+                    expected += trigger(cookies, part, s, e, user)
+                    log.info("zomato dining_payouts: asked Zomato for %s to %s (%d outlets, login %s)", s, e, len(part), account)
+        except SessionOver as e:
+            ok = False
+            log.error("zomato dining_payouts (login %s): %s", account, e)
+            alerts.incident(f"Zomato session expired: {account}", str(e), "Run `python run.py zomato session` for this login, then run dining_payouts again.")
+        except Blocked as e:
+            ok = False
+            log.error("zomato dining_payouts: %s; nothing more is asked in this run", e)
+            alerts.incident("Zomato is refusing the dining report", str(e), "Nothing more was asked. Do not run it again by hand; the next scheduled run tries once.")
+            break
+        except requests.RequestException as e:
+            ok = False
+            log.error("zomato dining_payouts (login %s): no answer from Zomato (%s)", account, type(e).__name__)
+    if not_ours:
+        log.warning("zomato dining_payouts: the login does not have these outlets: %s", ", ".join(sorted(not_ours)))
+    if expected:
+        got, n = _take(fetch_reports(started, expected), wanted, end, today)
+        read |= got
+        saved += n
+        missing = wanted - not_ours - read
+        if missing:
+            ok = False
+            log.error("zomato dining_payouts: no report came for %s", ", ".join(sorted(missing)))
+            alerts.incident("Zomato dining report not received", f"{len(missing)} of {len(wanted)} dining outlets have no bills up to {end}",
+                            "Check that the report mails reach the DINING_REPORT_EMAIL mailbox; the next run looks for them before asking again.")
+    elif wanted - not_ours - read:
+        ok = False
+    log.info("zomato dining_payouts: %d bills saved; %d of %d outlets have their bills up to %s", saved, len(read), len(wanted), end)
+    return ok
 
 
 if __name__ == "__main__":

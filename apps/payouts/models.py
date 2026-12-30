@@ -158,6 +158,19 @@ class DiningPayoutTransaction(models.Model):
         indexes = [models.Index(fields=["res_id", "occurred_at"]), models.Index(fields=["outlet", "settlement_status"])]
 
 
+class DiningReportRead(models.Model):
+    """A day of one Zomato id whose dining bills were all read from the emailed report (collector zomato.dining_payouts), so a day without
+    bills is known to be a day without sales, not a day that was never read."""
+
+    res_id = models.CharField(max_length=32)
+    day = models.DateField()
+    read_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "dining_report_reads"
+        constraints = [models.UniqueConstraint(fields=["res_id", "day"], name="uniq_dining_report_read")]
+
+
 class DiningAdLine(models.Model):
     """One line of the dining report's "Additions & deductions" sheet: an ad charge (deduction) or credit (addition) on a
     campaign and order, with its settlement status."""
