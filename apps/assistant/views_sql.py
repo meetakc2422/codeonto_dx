@@ -2,29 +2,15 @@
 assistant.scope_ok / outlet_ok / brand_ok, which accept a scope only when it carries a signature made with a secret the
 assistant's database role cannot read, so a query cannot widen its own scope to another client or outlet."""
 
-SQL = r"""
-CREATE SCHEMA IF NOT EXISTS assistant;
-
-CREATE TABLE IF NOT EXISTS assistant.scope_secret (secret text NOT NULL);
-
--- who the signed scope names: '*', '<client>' or '<client>/<outlet>,<outlet>'; NULL if the signature is wrong
-CREATE OR REPLACE FUNCTION assistant.scope_who() RETURNS text
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
-DECLARE s text := current_setting('app.scope', true); who text; sig text; sec text;
-BEGIN
-  IF s IS NULL OR s = '' THEN RETURN NULL; END IF;
-  who := split_part(s, ':', 1); sig := split_part(s, ':', 2);
-  SELECT secret INTO sec FROM assistant.scope_secret LIMIT 1;
-  IF sec IS NULL OR md5(sec || ':' || who) <> sig THEN RETURN NULL; END IF;
-  RETURN who;
-END $$;
-
+# Which rows a signed scope may see. In its own constant so a migration can renew the functions alone.
+SCOPE_SQL = r"""
 CREATE OR REPLACE FUNCTION assistant.scope_ok(cid bigint) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 DECLARE who text := assistant.scope_who();
 BEGIN
   IF who IS NULL THEN RETURN false; END IF;
-  RETURN who = '*' OR split_part(who, '/', 1) = cid::text;
+  IF left(who, 1) = '*' THEN RETURN who = '*' OR cid <> ALL(string_to_array(substr(who, 3), ',')::bigint[]); END IF;
+  RETURN split_part(who, '/', 1) = cid::text;
 END $$;
 
 CREATE OR REPLACE FUNCTION assistant.outlet_ok(cid bigint, oid bigint) RETURNS boolean
@@ -32,7 +18,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS
 DECLARE who text := assistant.scope_who();
 BEGIN
   IF who IS NULL THEN RETURN false; END IF;
-  IF who = '*' THEN RETURN true; END IF;
+  IF left(who, 1) = '*' THEN RETURN who = '*' OR cid <> ALL(string_to_array(substr(who, 3), ',')::bigint[]); END IF;
   IF split_part(who, '/', 1) <> cid::text THEN RETURN false; END IF;
   IF strpos(who, '/') = 0 THEN RETURN true; END IF;
   RETURN oid = ANY(string_to_array(split_part(who, '/', 2), ',')::bigint[]);
@@ -43,13 +29,31 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS
 DECLARE who text := assistant.scope_who();
 BEGIN
   IF who IS NULL THEN RETURN false; END IF;
-  IF who = '*' THEN RETURN true; END IF;
+  IF left(who, 1) = '*' THEN RETURN who = '*' OR cid <> ALL(string_to_array(substr(who, 3), ',')::bigint[]); END IF;
   IF split_part(who, '/', 1) <> cid::text THEN RETURN false; END IF;
   IF strpos(who, '/') = 0 THEN RETURN true; END IF;
   RETURN EXISTS (SELECT 1 FROM brand_outlets o WHERE o.brand_id = bid
                  AND o.id = ANY(string_to_array(split_part(who, '/', 2), ',')::bigint[]));
 END $$;
+"""
 
+SQL = r"""
+CREATE SCHEMA IF NOT EXISTS assistant;
+
+CREATE TABLE IF NOT EXISTS assistant.scope_secret (secret text NOT NULL);
+
+-- who the signed scope names: '*' (every client), '*-<client>,<client>' (every client but these), '<client>' or '<client>/<outlet>,<outlet>'; NULL if the signature is wrong
+CREATE OR REPLACE FUNCTION assistant.scope_who() RETURNS text
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+DECLARE s text := current_setting('app.scope', true); who text; sig text; sec text;
+BEGIN
+  IF s IS NULL OR s = '' THEN RETURN NULL; END IF;
+  who := split_part(s, ':', 1); sig := split_part(s, ':', 2);
+  SELECT secret INTO sec FROM assistant.scope_secret LIMIT 1;
+  IF sec IS NULL OR md5(sec || ':' || who) <> sig THEN RETURN NULL; END IF;
+  RETURN who;
+END $$;
+""" + SCOPE_SQL + r"""
 CREATE OR REPLACE VIEW assistant.clients AS
   SELECT c.id AS client_id, c.name FROM clients c WHERE assistant.scope_ok(c.id);
 

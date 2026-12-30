@@ -53,6 +53,10 @@ def _prepare(request):
                 + (f", dates {ctx.get('start')} to {ctx.get('end')}" if ctx.get("start") and ctx.get("end") else "")
                 + (f", on the '{ctx['page']}' page" if ctx.get("page") else "")
                 + ". Questions like 'this month' or 'my outlets' refer to this view unless they say otherwise.")
+    if client_id is None and brand and brand.client.is_demo:  # showing the product on the demo client: its data alone, never next to real clients
+        client_id = brand.client_id
+        who = ("A SocialSpork staff member looking at the demo client, whose data is made up. Only the demo client can be seen from here: "
+               "for a question about real clients, tell them to pick a real brand at the top of the page first.")
     return None, {"user": request.user, "message": message, "client_id": client_id, "who": who, "page": page,
                   "outlet_ids": access.outlet_limit(request.user), "thread_id": str(request.data.get("thread_id") or uuid.uuid4())}
 
@@ -66,7 +70,7 @@ def _run(user, message, client_id, who, page, outlet_ids, thread_id):
     started = time.time()
     log = AssistantLog(user=user, client_id=client_id, question=message)
     # the outlets are part of the key so a thread can't recall answers from outlets the manager has since lost
-    scope = "" if outlet_ids is None else ",".join(map(str, sorted(outlet_ids)))
+    scope = f"c{client_id or ''}" + ("" if outlet_ids is None else "o" + ",".join(map(str, sorted(outlet_ids))))
     sent_text = False
     try:
         models = providers()

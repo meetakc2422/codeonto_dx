@@ -11,8 +11,15 @@ from .guard import check
 
 
 def scope_value(client_id, outlet_ids=None) -> str:
-    """'<client id or *>[/<outlet ids>]:<signature>'. Only the server can sign; the database role cannot read the secret."""
-    who = "*" if client_id is None else str(int(client_id))
+    """'<client id or *>[/<outlet ids>]:<signature>'. Only the server can sign; the database role cannot read the secret.
+    '*' is our own staff: every client except the demo ones ('*-<ids>'), whose made-up figures would spoil totals and rankings."""
+    if client_id is None:
+        from apps.outlets.models import Client
+
+        demo = sorted(Client.objects.filter(is_demo=True).values_list("id", flat=True))
+        who = "*" + ("-" + ",".join(map(str, demo)) if demo else "")
+    else:
+        who = str(int(client_id))
     if client_id is not None and outlet_ids is not None:
         who += "/" + ",".join(str(int(i)) for i in sorted(outlet_ids))
     return f"{who}:{hashlib.md5(f'{settings.ASSISTANT_SCOPE_SECRET}:{who}'.encode()).hexdigest()}"

@@ -209,3 +209,43 @@ class MakeLlmTests(SimpleTestCase):
     def test_claude_is_built_without_a_temperature_it_would_refuse(self):
         llm = graph.make_llm("anthropic")
         self.assertEqual(llm.model, "claude-sonnet-5-5")
+
+
+class DemoClientTests(TestCase):
+    """The demo client's made-up figures stay out of staff answers, and are the only ones seen while its brand is open."""
+
+    def setUp(self):
+        from apps.masters.models import Industry
+        from apps.outlets.models import Brand
+
+        industry, _ = Industry.objects.get_or_create(code="fnb", defaults={"name": "Food"})
+        self.real, self.demo = Client.objects.create(name="Acme"), Client.objects.create(name="Demo", is_demo=True)
+        self.brands = {c: Brand.objects.create(client=c, name=f"{c.name} Brand", industry=industry) for c in (self.real, self.demo)}
+        self.staff = get_user_model().objects.create_user("boss", password="x", is_staff=True)
+
+    def _seen(self, client_id):
+        from django.db import connection
+
+        from .db import scope_value
+
+        with override_settings(ASSISTANT_SCOPE_SECRET="s"), connection.cursor() as cur:
+            cur.execute("DELETE FROM assistant.scope_secret")
+            cur.execute("INSERT INTO assistant.scope_secret VALUES ('s')")
+            cur.execute("SELECT set_config('app.scope', %s, true)", [scope_value(client_id)])
+            cur.execute("SELECT name FROM assistant.clients UNION ALL SELECT brand FROM assistant.brands")
+            return {n for (n,) in cur.fetchall()} & {"Acme", "Demo", "Acme Brand", "Demo Brand"}
+
+    def test_the_database_leaves_the_demo_client_out_for_staff(self):
+        self.assertEqual(self._seen(None), {"Acme", "Acme Brand"})
+        self.assertEqual(self._seen(self.demo.pk), {"Demo", "Demo Brand"})
+        Client.objects.update(is_demo=False)
+        self.assertEqual(self._seen(None), {"Acme", "Demo", "Acme Brand", "Demo Brand"})
+
+    @override_settings(ANTHROPIC_API_KEY="a", ASSISTANT_DATABASE_URL="postgresql://x/y", ASSISTANT_SCOPE_SECRET="s")
+    def test_looking_at_the_demo_brand_shows_the_demo_only(self):
+        api = APIClient()
+        api.force_authenticate(self.staff)
+        for client, scope in ((self.real, None), (self.demo, self.demo.pk)):
+            with mock.patch("apps.assistant.graph.ask_stream", return_value=iter([("answer", ("Yes.", []))])) as asked, mock.patch("apps.assistant.graph.make_llm"):
+                api.post("/api/assistant/chat", {"message": "hi", "context": {"brand_id": self.brands[client].pk}}, format="json")
+            self.assertEqual(asked.call_args.args[2], scope)

@@ -17,7 +17,9 @@ def top_topics(client_id, outlet_ids=None, brand: str = "", outlet: str = "", ci
     """client_id None = Compass staff (every client); outlet_ids = the only outlets this user may see (None = no limit).
     start/end are YYYY-MM-DD and inclusive; a badly written date raises ValueError."""
     qs = Review.objects.all()
-    if client_id is not None:
+    if client_id is None:
+        qs = qs.filter(outlet__brand__client__is_demo=False)
+    else:
         qs = qs.filter(outlet__brand__client_id=client_id)
     if outlet_ids is not None:
         qs = qs.filter(outlet_id__in=outlet_ids)
