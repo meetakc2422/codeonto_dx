@@ -272,6 +272,12 @@ class PortfolioTests(TestCase):
         c.force_authenticate(self.user)
         self.assertEqual(set(c.get("/api/staff/portfolio", {"month": "2026-12", "date": "2026-12-16", "split": "1"}).json()["in_till"]), {"zomato", "swiggy"})
 
+    def test_side_by_side_has_the_stretch_before_a_picked_range(self):
+        first, last = date(2026, 10, 10), date(2026, 12, 16)
+        d = portfolio.build(date(2026, 12, 1), last, today=TODAY, split=True, start=first)
+        self.assertEqual((d["range_from"], d["days"][d["range_from"]]), ((last - first).days + 1, "2026-10-10"))
+        self.assertEqual(portfolio.build(date(2026, 12, 1), last, today=TODAY, start=first)["days"][0], "2026-10-10")
+
     def test_split_page_carries_online_percentages_as_sums_and_counts(self):
         day = date(2026, 12, 16)
         self.put(self.z, "zomato", day, online_pct=96)

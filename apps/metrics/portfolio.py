@@ -241,7 +241,8 @@ def build(month: date, ref: date, today: date | None = None, platform: str | Non
     last = min(month_days(month)[-1], today)
     week_start = ref - timedelta(days=ref.weekday())  # weeks run Monday to Sunday
     # the month before is loaded whole too: the same weekday last week and the same date last month are compared with each day
-    first = min((month - timedelta(days=1)).replace(day=1), week_start - timedelta(days=7), *([start] if start else []))
+    first = min((month - timedelta(days=1)).replace(day=1), week_start - timedelta(days=7), *([start] if start else []),
+                *([start - (ref - start) - timedelta(days=1)] if start and split else []))  # side by side sets a picked stretch against the one just before it
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     index = {d: i for i, d in enumerate(days)}
     shown_from = min(month, week_start, *([start] if start else []))  # a client with figures only before this (the earlier days are there for comparing) is not listed
