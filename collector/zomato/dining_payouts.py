@@ -22,6 +22,7 @@ Load a report you already have, without asking Zomato again:
 
 import email
 import imaplib
+import json
 import os
 import random
 import re
@@ -50,6 +51,8 @@ LOOKBACK_DAYS = cfg.integer("DINING_REPORT_LOOKBACK_DAYS", 10)
 OUTLETS_PER_REPORT = cfg.integer("DINING_REPORT_OUTLETS", 500)
 ASK_PAUSE_SEC = cfg.numbers("DINING_REPORT_PAUSE_SEC", "10,20")
 IST = timezone(timedelta(hours=5, minutes=30))
+ASK_AGAIN_MIN = cfg.integer("DINING_REPORT_ASK_AGAIN_MIN", 120)  # the scheduled run never asks Zomato twice within this time
+LAST_ASK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reports", "last_dining_ask.json")
 MAX_AGE_SEC = 120  # a mail may be stamped this long before our request (clocks differ); anything older is not read
 INFO_SHEET, INFO_HEADER = "Outlet info", "res id"
 SHEET = "Transactions summary"
@@ -420,6 +423,21 @@ def _already_read(day: date) -> set[str]:
         return {str(r["res_id"]) for r in cur.fetchall()}
 
 
+def _last_ask() -> dict:
+    """What the last scheduled run left: {"at": when it asked, "day": the day it asked up to, "unlisted": outlets Zomato left out of the report}."""
+    try:
+        with open(LAST_ASK) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _note_ask(**what) -> None:
+    os.makedirs(os.path.dirname(LAST_ASK), exist_ok=True)
+    with open(LAST_ASK, "w") as f:
+        json.dump(what, f)
+
+
 def _take(files: list[str], wanted: set[str], end: date, today: date) -> tuple[set[str], int]:
     """Save the bills of these reports. Returns the outlets that now have every bill up to `end`, and how many bills were saved."""
     read, saved = set(), 0
@@ -464,9 +482,17 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     read, saved = set(), 0
     if daily:
         read = _already_read(end) & wanted
-        if not wanted - read:
-            log.info("zomato dining_payouts: all %d outlets already have their bills up to %s", len(wanted), end)
+        last = _last_ask()
+        unlisted = set(last.get("unlisted") or ()) if last.get("day") == str(end) else set()
+        if not wanted - read - unlisted:
+            log.info("zomato dining_payouts: nothing left to ask: %d of %d outlets have their bills up to %s", len(read), len(wanted), end)
             return True
+        ago = (time.time() - float(last.get("at") or 0)) / 60
+        if 0 <= ago < ASK_AGAIN_MIN:  # also when Windows starts a failed task again, minute after minute
+            log.warning("zomato dining_payouts: Zomato was asked %d minutes ago; not asking again before %d", ago, ASK_AGAIN_MIN)
+            return True
+        read |= unlisted
+        _note_ask(at=time.time(), day=str(end), unlisted=sorted(unlisted))  # before the first request, so a crash counts too
 
     started, expected, not_ours, ok = datetime.now().astimezone(), 0, set(), True
     for account, ids in stores.items():
@@ -506,17 +532,23 @@ def run_all(accounts: list[str], headless: bool = False, force: bool = False) ->
     if not_ours:
         log.warning("zomato dining_payouts: the login does not have these outlets: %s", ", ".join(sorted(not_ours)))
     if expected:
-        got, n = _take(fetch_reports(started, expected, account=accounts[0]), wanted, end, today)
+        files = fetch_reports(started, expected, account=accounts[0])
+        got, n = _take(files, wanted, end, today)
         read |= got
         saved += n
         missing = wanted - not_ours - read
-        if missing:
+        if missing and ok and len(files) >= expected:  # every report came, without these: Zomato leaves out an outlet with no bills in the dates
+            log.warning("zomato dining_payouts: Zomato left these out of the report, they may have had no bills: %s", ", ".join(sorted(missing)))
+            if daily:
+                _note_ask(at=time.time(), day=str(end), unlisted=sorted(unlisted | missing | not_ours))
+        elif missing:
             ok = False
             log.error("zomato dining_payouts: no report came for %s", ", ".join(sorted(missing)))
             alerts.incident("Zomato dining report not received", f"{len(missing)} of {len(wanted)} dining outlets have no bills up to {end}",
                             "Check that the report mails reach the mailbox (the login's own one); the next scheduled run asks once more.")
     elif wanted - not_ours - read:
         ok = False
+    read -= unlisted if daily else set()
     log.info("zomato dining_payouts: %d bills saved; %d of %d outlets have their bills up to %s", saved, len(read), len(wanted), end)
     return ok
 

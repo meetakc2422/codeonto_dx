@@ -5,6 +5,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
@@ -130,13 +131,14 @@ class Inbox(unittest.TestCase):
 
 
 class Daily(unittest.TestCase):
-    def run_job(self, stores, files=(), has=("11", "22"), already=(), asks=True, accounts=("main",), ads=None):
+    def run_job(self, stores, files=(), has=("11", "22"), already=(), asks=True, accounts=("main",), ads=None, last=None):
+        self.notes = []
         saved, reads = [], []
         outlets = mock.Mock(side_effect=has) if isinstance(has, Exception) else mock.Mock(return_value=set(has))
         trigger = mock.Mock(side_effect=asks) if isinstance(asks, Exception) else mock.Mock(return_value=asks)
         mails = mock.Mock(return_value=list(files))
         with mock.patch.multiple(job, _pause=lambda: None, require_env=mock.DEFAULT, trigger=trigger, login_outlets=outlets, _mailbox=lambda a: ("a", "b", "c", 993),
-                                 _stores=lambda a: stores, _cookies=lambda c: {}, _already_read=lambda d: set(already), db=mock.MagicMock(), alerts=mock.DEFAULT,
+                                 _stores=lambda a: stores, _cookies=lambda c: {}, _already_read=lambda d: set(already), _last_ask=lambda: last or {}, _note_ask=lambda **k: self.notes.append(k), db=mock.MagicMock(), alerts=mock.DEFAULT,
                                  fetch_reports=mails, save=lambda rows, only: saved.extend(rows) or len(rows), save_ads=mock.Mock(side_effect=ads, return_value=0),
                                  save_reads=lambda *a: reads.append(a)) as m, mock.patch.dict(os.environ, {"ONLY_RES_IDS": "", "BACKFILL_FROM": "", "BACKFILL_TO": ""}):
             ok = job.run_all(list(accounts))
@@ -183,10 +185,27 @@ class Daily(unittest.TestCase):
         ok, _, _, incidents, _, trigger = self.run_job({"main": ["11"]}, has=job.SessionOver("over"))
         self.assertEqual((ok, incidents, trigger.call_count), (False, ["Zomato session expired: main"], 0))
 
-    def test_an_outlet_whose_report_did_not_come_is_said(self):
+    def test_a_report_that_did_not_come_is_said(self):
+        ok, _, reads, incidents, *_ = self.run_job({"main": ["11", "22"]}, [])
+        self.assertEqual((ok, incidents, reads), (False, ["Zomato dining report not received"], []))
+
+    def test_an_outlet_zomato_left_out_is_not_asked_again_that_day_nor_called_read(self):
         f = report(["11"], [], YESTERDAY, YESTERDAY)
         ok, _, reads, incidents, *_ = self.run_job({"main": ["11", "22"]}, [f])
-        self.assertEqual((ok, incidents, reads), (False, ["Zomato dining report not received"], [({"11"}, YESTERDAY, YESTERDAY)]))
+        self.assertEqual((ok, incidents, reads), (True, [], [({"11"}, YESTERDAY, YESTERDAY)]))
+        self.assertEqual(self.notes[-1]["unlisted"], ["22"])
+        ok, *_, trigger = self.run_job({"main": ["11", "22"]}, already=["11"], last={**self.notes[-1], "at": 0})
+        self.assertEqual((ok, trigger.call_count), (True, 0))
+        *_, trigger = self.run_job({"main": ["11", "22"]}, already=["11"], last={"day": "2026-01-01", "unlisted": ["22"], "at": 0})
+        self.assertEqual(trigger.call_args.args[1], ["22"])  # another day: asked for again
+
+    def test_zomato_is_never_asked_twice_in_a_row(self):
+        ok, *_, outlets, trigger = self.run_job({"main": ["11"]}, last={"at": time.time() - 60, "day": str(YESTERDAY), "unlisted": []})
+        self.assertEqual((ok, outlets.call_count, trigger.call_count), (True, 0, 0))
+
+    def test_the_ask_is_noted_even_when_blocked(self):
+        self.run_job({"main": ["11"]}, has=job.Blocked("429"))
+        self.assertEqual(self.notes[0]["day"], str(YESTERDAY))
 
     def test_today_is_never_noted_as_read(self):
         f = report(["11"], [], YESTERDAY, YESTERDAY + timedelta(days=1))
