@@ -58,27 +58,28 @@ def build() -> tuple[bytes, str]:
     wb = Workbook()
     wb.remove(wb.active)
     red = lambda o: o["no_photo"] or o["no_desc"] or o["changes"]
+    res_id = lambda oid, app: str(getattr(names[oid], f"{app}_id") or "")  # as text, so Excel keeps every digit
     ordered = sorted(outlets.values(), key=lambda o: (not red(o), o["brand"], o["name"]))
     scores = _scores(list(outlets))
     rows = []
     for o in ordered:
-        row = [names[o["id"]].brand.client.name, o["brand"], o["name"]]
+        row = [names[o["id"]].brand.client.name, o["brand"], o["name"], res_id(o["id"], "zomato"), res_id(o["id"], "swiggy")]
         for app in ("zomato", "swiggy"):
             sc = scores.get((o["id"], app))
             a = o["apps"].get(app)
             row += [sc[0] if sc else None] + ([sc[1] if sc else None] if app == "zomato" else [])  # only Zomato says what top restaurants nearby score
             row += [a["no_photo"] if a else None, a["no_desc"] if a else None, a["changes"] if a else None]
         rows.append(row + ["Needs attention" if red(o) else "All good", o["checked_at"].replace(tzinfo=None) if o["checked_at"] else None])
-    _sheet(wb, "Outlets", ["Client", "Brand", "Outlet",
+    _sheet(wb, "Outlets", ["Client", "Brand", "Outlet", "Zomato res ID", "Swiggy res ID",
                            "Zomato menu score", "Zomato: top nearby", "Zomato: no photo", "Zomato: no description", "Zomato: changes",
                            "Swiggy menu score", "Swiggy: no photo", "Swiggy: no description", "Swiggy: changes",
-                           "Status", "Last checked"], rows, (24, 24, 34, 11, 11, 11, 13, 11, 11, 11, 13, 11, 16, 18))
+                           "Status", "Last checked"], rows, (24, 24, 34, 14, 14, 11, 11, 11, 13, 11, 11, 11, 13, 11, 16, 18))
     dishes = []
     for m in OutletMenu.objects.filter(outlet_id__in=outlets).order_by("platform"):
         o = outlets[m.outlet_id]
-        dishes += [[o["brand"], o["name"], APP.get(m.platform, m.platform), x["name"], "Missing" if x["photo"] else "Yes", "Missing" if x["desc"] else "Yes"] for x in gaps(m.items)]
-    dishes.sort(key=lambda r: (r[0], r[1], r[2], r[4] != "Missing", r[3]))
-    _sheet(wb, "Dishes to fix", ["Brand", "Outlet", "App", "Dish", "Photo", "Description"], dishes, (24, 34, 10, 40, 10, 12))
+        dishes += [[o["brand"], o["name"], APP.get(m.platform, m.platform), res_id(o["id"], m.platform), x["name"], "Missing" if x["photo"] else "Yes", "Missing" if x["desc"] else "Yes"] for x in gaps(m.items)]
+    dishes.sort(key=lambda r: (r[0], r[1], r[2], r[5] != "Missing", r[4]))
+    _sheet(wb, "Dishes to fix", ["Brand", "Outlet", "App", "Res ID", "Dish", "Photo", "Description"], dishes, (24, 34, 10, 14, 40, 10, 12))
     buf = io.BytesIO()
     wb.save(buf)
 

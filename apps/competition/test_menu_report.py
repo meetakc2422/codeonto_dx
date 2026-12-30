@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 from rest_framework.test import APIClient
 
 from apps.masters.models import Industry
-from apps.outlets.models import Brand, BrandOutlet, Client
+from apps.outlets.models import Brand, BrandOutlet, Client, SwiggyOutlet, ZomatoOutlet
 
 from .models import MenuChange, MenuWatch, OutletMenu
 
@@ -20,7 +20,8 @@ class MenuReportShare(TestCase):
         self.dir = tempfile.mkdtemp()
         brand = Brand.objects.create(client=Client.objects.create(name="C"), name="Tandoor", industry=Industry.objects.first())
         self.ok = BrandOutlet.objects.create(brand=brand, outlet_name="Good", area="A")
-        self.bad = BrandOutlet.objects.create(brand=brand, outlet_name="Bad", area="B")
+        self.bad = BrandOutlet.objects.create(brand=brand, outlet_name="Bad", area="B", zomato=ZomatoOutlet.objects.create(res_id="22870568", name="Bad"),
+                                              swiggy=SwiggyOutlet.objects.create(swiggy_id="1445838", name="Bad"))
         for o in (self.ok, self.bad):
             MenuWatch.objects.create(outlet=o)
         OutletMenu.objects.create(outlet=self.ok, platform="zomato", checked_at=now(), items={"1": {"name": "Ramen", "photo": True, "desc": True}})
@@ -56,12 +57,12 @@ class MenuReportShare(TestCase):
             self.assertIn("attachment", f["Content-Disposition"])
             wb = load_workbook(io.BytesIO(b"".join(f.streaming_content)))
         outlets = list(wb["Outlets"].values)
-        self.assertEqual(outlets[0][3:6], ("Zomato menu score", "Zomato: top nearby", "Zomato: no photo"))
-        self.assertEqual([x[3:5] for x in outlets[1:]], [(72, 85), (None, None)])  # the outlet with a saved score
-        self.assertEqual(outlets[1][5], 1)  # Gyoza has no photo on Zomato
-        self.assertEqual(outlets[1][8], 55)  # Swiggy score from the business report
+        self.assertEqual(outlets[0][3:8], ("Zomato res ID", "Swiggy res ID", "Zomato menu score", "Zomato: top nearby", "Zomato: no photo"))
+        self.assertEqual([x[3:7] for x in outlets[1:]], [("22870568", "1445838", 72, 85), (None, None, None, None)])  # the outlet with a saved score
+        self.assertEqual(outlets[1][7], 1)  # Gyoza has no photo on Zomato
+        self.assertEqual(outlets[1][10], 55)  # Swiggy score from the business report
         self.assertEqual([x[2].split(" · ")[1] for x in outlets[1:]], ["Bad", "Good"])  # the one needing attention first
-        self.assertEqual([x[3] for x in wb["Dishes to fix"].values][1:], ["Gyoza"])
+        self.assertEqual([x[3:5] for x in wb["Dishes to fix"].values][1:], [("22870568", "Gyoza")])
         self.assertEqual(wb.sheetnames, ["Outlets", "Dishes to fix"])
         self.assertNotIn("Swiggy: top nearby", outlets[0])
 
